@@ -1,0 +1,590 @@
+"""Gate 2: Independent mechanical geometry, collision, and CDXML hygiene checker."""
+
+from __future__ import annotations
+
+import math
+import xml.etree.ElementTree as ET
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Set, Tuple
+
+from ..core.rich_text import estimate_spans_bbox
+from ..scaffolds.pyranose_chair import chair_exo_lobes
+from ..scaffolds.templates import CHAIR_1C4_REL, CHAIR_4C1_REL
+from .identity_gate import _find_simple_cycles, _parse_xy
+
+
+def _seg_intersect_strict(p1, p2, p3, p4) -> bool:
+    x1, y1 = p1
+    x2, y2 = p2
+    x3, y3 = p3
+    x4, y4 = p4
+    denom = (x1 - x2) * (y3 - y4) - (y1 - y2) * (x3 - x4)
+    if abs(denom) < 1e-8:
+        return False
+    t = ((x1 - x3) * (y3 - y4) - (y1 - y3) * (x3 - x4)) / denom
+    u = -((x1 - x2) * (y1 - y3) - (y1 - y2) * (x1 - x3)) / denom
+    return 0.03 < t < 0.97 and 0.03 < u < 0.97
+
+
+def _seg_intersects_rect(p1, p2, rect: Tuple[float, float, float, float]) -> bool:
+    x0, y0, x1, y1 = rect
+    # Shrink rect slightly so endpoint touching is ignored (non-incident bonds are tested)
+    if (x0 <= p1[0] <= x1 and y0 <= p1[1] <= y1) or (x0 <= p2[0] <= x1 and y0 <= p2[1] <= y1):
+        return True
+    edges = [
+        ((x0, y0), (x1, y0)),
+        ((x1, y0), (x1, y1)),
+        ((x1, y1), (x0, y1)),
+        ((x0, y1), (x0, y0)),
+    ]
+    return any(_seg_intersect_strict(p1, p2, e1, e2) for e1, e2 in edges)
+
+
+def _rect_clearance(r1: Tuple[float, float, float, float], r2: Tuple[float, float, float, float]) -> float:
+    dx = max(0.0, r1[0] - r2[2], r2[0] - r1[2])
+    dy = max(0.0, r1[1] - r2[3], r2[1] - r1[3])
+    if dx > 0 or dy > 0:
+        return math.hypot(dx, dy)
+    ox = min(r1[2], r2[2]) - max(r1[0], r2[0])
+    oy = min(r1[3], r2[3]) - max(r1[1], r2[1])
+    return -min(ox, oy)
+
+
+def _fit_chair_canonical(
+    nodes: Dict[str, Dict[str, Any]],
+    bonds: List[Dict[str, Any]],
+    cyc: List[str],
+    adj: Dict[str, Set[str]],
+) -> Optional[Tuple[List[str], bool, bool, float, Tuple[float, float]]]:
+    """Fit a bold-marked 6-membered chair ring to canonical 4C1/1C4 frame (order, is_1c4, is_xflip, rot_rad, centroid)."""
+    bmap: Dict[Tuple[str, str], Dict[str, Any]] = {}
+    for bd in bonds:
+        bmap[(bd["b"], bd["e"])] = bd
+        bmap[(bd["e"], bd["b"])] = bd
+    bold_pair = None
+    for k in range(6):
+        u, v = cyc[k], cyc[(k + 1) % 6]
+        if (bmap.get((u, v), {}).get("display") or "").lower() == "bold":
+            bold_pair = (u, v)
+            break
+    if bold_pair is None:
+        return None
+    o_nodes = [nid for nid in cyc if nodes[nid].get("element") == 8]
+    if len(o_nodes) != 1:
+        return None
+    o5 = o_nodes[0]
+    rset = set(cyc)
+    nbs_o = [x for x in adj[o5] if x in rset]
+    if len(nbs_o) != 2:
+        return None
+
+    is_xflip = o5 in bold_pair
+    if is_xflip:
+        c5 = bold_pair[1] if bold_pair[0] == o5 else bold_pair[0]
+        c1 = [x for x in nbs_o if x != c5][0]
+        order = [o5, c1]
+        while len(order) < 6:
+            cur = order[-1]
+            nxts = [x for x in adj[cur] if x in rset and x != order[-2]]
+            if not nxts:
+                return None
+            order.append(nxts[0])
+        if (bmap.get((order[0], order[5]), {}).get("display") or "").lower() != "bold":
+            return None
+        pts = {nid: (nodes[nid]["x"], -nodes[nid]["y"]) for nid in order}
+    else:
+        order = [o5, nbs_o[0]]
+        while len(order) < 6:
+            cur = order[-1]
+            nxts = [x for x in adj[cur] if x in rset and x != order[-2]]
+            if not nxts:
+                return None
+            order.append(nxts[0])
+        pts = {nid: (nodes[nid]["x"], nodes[nid]["y"]) for nid in order}
+        area2 = sum(
+            pts[order[i]][0] * pts[order[(i + 1) % 6]][1] - pts[order[(i + 1) % 6]][0] * pts[order[i]][1]
+            for i in range(6)
+        )
+        if area2 < 0:
+            order = [o5] + list(reversed(order[1:]))
+        if (bmap.get((order[2], order[3]), {}).get("display") or "").lower() != "bold":
+            return None
+
+    roles = ("O5", "C1", "C2", "C3", "C4", "C5")
+    cx = sum(pts[n][0] for n in order) / 6.0
+    cy = sum(pts[n][1] for n in order) / 6.0
+    obs_c = [(pts[n][0] - cx, pts[n][1] - cy) for n in order]
+    r_obs = math.sqrt(sum(x * x + y * y for x, y in obs_c) / 6.0) or 1.0
+    obs_n = [(x / r_obs, y / r_obs) for x, y in obs_c]
+
+    def _fit(tpl: Dict[str, Tuple[float, float]]) -> Tuple[float, float]:
+        tx = sum(tpl[r][0] for r in roles) / 6.0
+        ty = sum(tpl[r][1] for r in roles) / 6.0
+        tq = [(tpl[r][0] - tx, tpl[r][1] - ty) for r in roles]
+        rt = math.sqrt(sum(x * x + y * y for x, y in tq) / 6.0) or 1.0
+        qn = [(x / rt, y / rt) for x, y in tq]
+        num = sum(p[0] * q[1] - p[1] * q[0] for p, q in zip(obs_n, qn))
+        den = sum(p[0] * q[0] + p[1] * q[1] for p, q in zip(obs_n, qn))
+        rot = math.atan2(num, den)
+        cr, sr = math.cos(rot), math.sin(rot)
+        err = sum((cr * p[0] - sr * p[1] - q[0]) ** 2 + (sr * p[0] + cr * p[1] - q[1]) ** 2 for p, q in zip(obs_n, qn))
+        return rot, err
+
+    rot4, err4 = _fit(CHAIR_4C1_REL)
+    rot1, err1 = _fit(CHAIR_1C4_REL)
+    is_1c4 = err1 < err4
+    return order, is_1c4, is_xflip, (rot1 if is_1c4 else rot4), (cx, cy)
+
+
+def _label_rect_from_t(
+    text: str,
+    tx: float,
+    ty: float,
+    just: str,
+    size: float,
+) -> Tuple[float, float, float, float]:
+    # Calibrated sans-serif 14pt glyph bbox
+    w = max(0.55, len(text)) * 0.64 * size
+    top = ty - 0.72 * size
+    bottom = ty + 0.14 * size
+    if just.lower() == "right":
+        return (tx - w, top, tx, bottom)
+    if just.lower() == "center":
+        return (tx - 0.5 * w, top, tx + 0.5 * w, bottom)
+    return (tx, top, tx + w, bottom)
+
+
+def _rect_from_t_elem(
+    t_elem: ET.Element,
+    tx: float,
+    ty: float,
+    just: str,
+    default_size: float,
+) -> Tuple[Tuple[float, float, float, float], str]:
+    s_elems = t_elem.findall(".//s")
+    if s_elems:
+        spans = [
+            {
+                "text": se.text or "",
+                "size": float(se.attrib.get("size", default_size)),
+                "face": int(se.attrib.get("face", "0")),
+            }
+            for se in s_elems
+            if se.text
+        ]
+        txt = "".join(sp["text"] for sp in spans)
+        if txt:
+            return estimate_spans_bbox(spans, tx, ty, just, default_size), txt
+    txt = (t_elem.attrib.get("UTF8Text") or "")
+    return _label_rect_from_t(txt, tx, ty, just, default_size), txt
+
+
+def run_geometry_gate(cdxml_path: str | Path) -> Dict[str, Any]:
+    """Read CDXML from disk and verify hygiene, bond lengths, clearances, labels, and crossings."""
+    path = Path(cdxml_path)
+    root = ET.parse(str(path)).getroot()
+    bl = float(root.attrib.get("BondLength", "25.2"))
+    default_size = float(root.attrib.get("LabelSize", "14.0"))
+
+    errors: List[Dict[str, Any]] = []
+    warnings: List[Dict[str, Any]] = []
+
+    # 1. Header & CDXML hygiene
+    if root.find("colortable") is None:
+        errors.append({"code": "missing_colortable", "detail": "CDXML root missing <colortable>"})
+    ft = root.find("fonttable")
+    if ft is None:
+        errors.append({"code": "missing_fonttable", "detail": "CDXML root missing <fonttable>"})
+    else:
+        fmap = {f.attrib.get("id"): f.attrib.get("name") for f in ft.findall("font")}
+        if fmap.get("3") != "Arial" or fmap.get("7") != "Symbol":
+            errors.append({"code": "invalid_fonttable", "detail": f"Expected id=3 Arial & id=7 Symbol, got {fmap}"})
+
+    # Check Z positive integer across page elements
+    for elem in root.iter():
+        if "Z" in elem.attrib:
+            try:
+                zv = int(elem.attrib["Z"])
+                if zv <= 0:
+                    errors.append({"code": "non_positive_z", "detail": f"Element {elem.tag} id={elem.attrib.get('id')} has Z={zv}"})
+            except ValueError:
+                errors.append({"code": "invalid_z", "detail": f"Element {elem.tag} has non-integer Z={elem.attrib['Z']}"})
+
+
+    # Check zero raw Unicode Greek in <s> text elements (must use font="7" Symbol ASCII)
+    for elem in root.iter():
+        if elem.tag in ("s", "t") and elem.text:
+            for ch in elem.text:
+                if 0x0370 <= ord(ch) <= 0x03FF:
+                    errors.append({
+                        "code": "raw_unicode_greek",
+                        "detail": f"Raw Unicode Greek {ch!r} in <{elem.tag}>; encode via Symbol font='7'",
+                    })
+                    break
+
+    page = root.find("page")
+    if page is None:
+        errors.append({"code": "missing_page", "detail": "No <page> element"})
+        return {"ok": False, "errors": errors, "warnings": warnings}
+
+    all_label_rects: List[Tuple[str, Tuple[float, float, float, float], str]] = []  # (owner_id, rect, text)
+
+    for frag_idx, frag in enumerate(page.findall("fragment")):
+        nodes: Dict[str, Dict[str, Any]] = {}
+        bonds: List[Dict[str, Any]] = []
+        bond_by_id: Dict[str, Dict[str, Any]] = {}
+        adj: Dict[str, Set[str]] = {}
+
+        for child in frag:
+            if child.tag == "n":
+                nid = child.attrib["id"]
+                x, y = _parse_xy(child.attrib.get("p"))
+                el = int(child.attrib.get("Element", "6"))
+                nt = child.attrib.get("NodeType", "")
+                nodes[nid] = {"id": nid, "x": x, "y": y, "element": el, "node_type": nt, "z": int(child.attrib.get("Z", "1"))}
+                adj[nid] = set()
+                t = child.find("t")
+                if t is not None:
+                    tx, ty = _parse_xy(t.attrib.get("p"))
+                    just = t.attrib.get("Justification", t.attrib.get("LabelJustification", "Left"))
+                    rect_t, txt = _rect_from_t_elem(t, tx, ty, just, default_size)
+                    if txt:
+                        all_label_rects.append((nid, rect_t, txt))
+            elif child.tag == "b":
+                bid = child.attrib.get("id", "")
+                b_id = child.attrib["B"]
+                e_id = child.attrib["E"]
+                disp = child.attrib.get("Display", "")
+                ord_str = child.attrib.get("Order", "1.0")
+                try:
+                    ord_v = float(ord_str)
+                except ValueError:
+                    ord_v = 1.0
+                cb = set((child.attrib.get("CrossingBonds") or "").split())
+                bd = {"id": bid, "b": b_id, "e": e_id, "order": ord_v, "display": disp, "cb": cb, "z": int(child.attrib.get("Z", "1"))}
+                bonds.append(bd)
+                if bid:
+                    bond_by_id[bid] = bd
+
+        for bd in bonds:
+            if bd["b"] in adj and bd["e"] in adj:
+                adj[bd["b"]].add(bd["e"])
+                adj[bd["e"]].add(bd["b"])
+
+        # Add implicit heteroatom label rects so label collisions against O/OH/HO are caught too!
+        pt_syms = {7: "N", 8: "O", 9: "F", 15: "P", 16: "S", 17: "Cl", 35: "Br", 53: "I"}
+        for nid, nd in nodes.items():
+            if nd["node_type"] != "Fragment" and nd["element"] in pt_syms and not any(o == nid for o, _, _ in all_label_rects):
+                deg = len(adj[nid])
+                sym = pt_syms[nd["element"]]
+                if nd["element"] in (8, 16) and deg == 1:
+                    par_id = next(iter(adj[nid]))
+                    dx_bond = nd["x"] - nodes[par_id]["x"]
+                    top = nd["y"] - 0.65 * default_size
+                    bot = nd["y"] + 0.13 * default_size
+                    if dx_bond < -0.5:
+                        all_label_rects.append((nid, (nd["x"] - 1.15 * default_size, top, nd["x"] + 0.42 * default_size, bot), f"H{sym}"))
+                    elif dx_bond > 0.5:
+                        all_label_rects.append((nid, (nd["x"] - 0.42 * default_size, top, nd["x"] + 1.15 * default_size, bot), f"{sym}H"))
+                    else:
+                        all_label_rects.append((nid, (nd["x"] - 0.85 * default_size, top, nd["x"] + 0.85 * default_size, bot), f"{sym}H"))
+                else:
+                    all_label_rects.append((nid, _label_rect_from_t(sym, nd["x"], nd["y"] + 0.35 * default_size, "Center", default_size * 0.9), sym))
+
+        # Identify Haworth & Chair ring edges to apply canonical perspective & angle checks
+        haworth_ring_edges: Set[Tuple[str, str]] = set()
+        chair_c23_up_bonds: Set[Tuple[str, str]] = set()
+        chair_ring_edges: Set[Tuple[str, str]] = set()
+        chair_bold_edges: Set[Tuple[str, str]] = set()
+        chair_o5c5_edges: Set[Tuple[str, str]] = set()
+        chair_exo_c23: Set[Tuple[str, str]] = set()
+        ring_atom_owner: Dict[str, int] = {}
+        all_ring_bonds: Set[Tuple[str, str]] = set()
+        ring_idx_seq = 0
+
+        chair_rings = _find_simple_cycles(nodes, bonds, 6)
+        fitted_chairs: List[Tuple[List[str], bool, bool, float, Tuple[float, float]]] = []
+        for cyc in chair_rings:
+            for k in range(6):
+                all_ring_bonds.add(tuple(sorted((cyc[k], cyc[(k + 1) % 6]))))
+            for rn in cyc:
+                ring_atom_owner.setdefault(rn, ring_idx_seq)
+            ring_idx_seq += 1
+
+            fit = _fit_chair_canonical(nodes, bonds, cyc, adj)
+            if fit is not None:
+                fitted_chairs.append(fit)
+                order, is_1c4, is_xflip, _, _ = fit
+                for j in range(6):
+                    chair_ring_edges.add(tuple(sorted((order[j], order[(j + 1) % 6]))))
+                if is_xflip:
+                    chair_bold_edges.add(tuple(sorted((order[0], order[5]))))
+                    chair_o5c5_edges.add(tuple(sorted((order[2], order[3]))))
+                    front_exo_nodes = (order[5],)
+                else:
+                    chair_bold_edges.add(tuple(sorted((order[2], order[3]))))
+                    chair_o5c5_edges.add(tuple(sorted((order[0], order[5]))))
+                    front_exo_nodes = (order[2], order[3])
+                cyc_set = set(order)
+                for rnode in order:
+                    for ex in adj[rnode] - cyc_set:
+                        chair_c23_up_bonds.add(tuple(sorted((rnode, ex))))
+                for rnode in front_exo_nodes:
+                    for ex in adj[rnode] - cyc_set:
+                        chair_exo_c23.add(tuple(sorted((rnode, ex))))
+
+        for cyc in _find_simple_cycles(nodes, bonds, 5):
+            for k in range(5):
+                all_ring_bonds.add(tuple(sorted((cyc[k], cyc[(k + 1) % 5]))))
+            for rn in cyc:
+                ring_atom_owner.setdefault(rn, ring_idx_seq)
+            ring_idx_seq += 1
+            for k in range(5):
+                u, v = cyc[k], cyc[(k + 1) % 5]
+                if any((b["b"] == u and b["e"] == v or b["b"] == v and b["e"] == u) and b["display"] == "Bold" for b in bonds):
+                    for j in range(5):
+                        haworth_ring_edges.add(tuple(sorted((cyc[j], cyc[(j + 1) % 5]))))
+                    break
+
+        # Detect inter-ring glycosidic bridge bonds (including 1->6 via C6)
+        glycosidic_bridge_bonds: Set[Tuple[str, str]] = set()
+        glycosidic_bridge_atoms: List[Tuple[str, str, str]] = []
+        for nid, nd in nodes.items():
+            if nid in ring_atom_owner or nd["element"] not in (7, 8, 16) or len(adj[nid]) != 2:
+                continue
+            nb_list = sorted(adj[nid])
+            reached_rings: List[int] = []
+            for nb in nb_list:
+                if nb in ring_atom_owner:
+                    reached_rings.append(ring_atom_owner[nb])
+                else:
+                    r2 = [ring_atom_owner[x] for x in adj[nb] if x != nid and x in ring_atom_owner]
+                    if r2:
+                        reached_rings.append(r2[0])
+            if len(reached_rings) == 2 and reached_rings[0] != reached_rings[1]:
+                glycosidic_bridge_bonds.add(tuple(sorted((nid, nb_list[0]))))
+                glycosidic_bridge_bonds.add(tuple(sorted((nid, nb_list[1]))))
+                glycosidic_bridge_atoms.append((nid, nb_list[0], nb_list[1]))
+
+        # 2. Bond lengths check
+        for bd in bonds:
+            u, v = bd["b"], bd["e"]
+            if u not in nodes or v not in nodes:
+                continue
+            d_bl = math.hypot(nodes[u]["x"] - nodes[v]["x"], nodes[u]["y"] - nodes[v]["y"]) / bl
+            ksort = tuple(sorted((u, v)))
+            if ksort in haworth_ring_edges:
+                if not (0.65 <= d_bl <= 1.80):
+                    errors.append({"code": "bond_length_out_of_bounds", "bond_id": bd["id"], "len_bl": round(d_bl, 3)})
+            elif ksort in chair_ring_edges:
+                if not (0.75 <= d_bl <= 1.25):
+                    errors.append({"code": "bond_length_out_of_bounds", "bond_id": bd["id"], "len_bl": round(d_bl, 3)})
+            elif ksort in glycosidic_bridge_bonds:
+                if not (0.65 <= d_bl <= 1.65):
+                    errors.append({"code": "bond_length_out_of_bounds", "bond_id": bd["id"], "len_bl": round(d_bl, 3)})
+                elif d_bl < 0.70 or d_bl > 1.52:
+                    warnings.append({"code": "bond_length_deviation", "bond_id": bd["id"], "len_bl": round(d_bl, 3)})
+            elif ksort in chair_c23_up_bonds and 1.05 <= d_bl <= 1.28:
+                # Whitelisted chair axial-up / C5-down lengthened crossing bond
+                pass
+            else:
+                if d_bl < 0.70 or d_bl > 1.32:
+                    errors.append({"code": "bond_length_out_of_bounds", "bond_id": bd["id"], "len_bl": round(d_bl, 3)})
+                elif d_bl < 0.85 or d_bl > 1.15:
+                    warnings.append({"code": "bond_length_deviation", "bond_id": bd["id"], "len_bl": round(d_bl, 3)})
+
+        # 2b. Chair axial/equatorial bond angle fidelity check
+        sp2_ring_nodes: Set[str] = set()
+        for bd in bonds:
+            if float(bd.get("order", 1.0)) >= 2.0:
+                sp2_ring_nodes.add(bd["b"])
+                sp2_ring_nodes.add(bd["e"])
+
+        chair_axial_bonds: Set[Tuple[str, str]] = set()
+        for order, is_1c4, is_xflip, rot_to_tpl, _ in fitted_chairs:
+            lobes_ref = chair_exo_lobes("1C4" if is_1c4 else "4C1", "default")
+            roles = ("O5", "C1", "C2", "C3", "C4", "C5")
+            rset = set(order)
+            for idx_r in range(1, 6):
+                role = roles[idx_r]
+                cid = order[idx_r]
+                if cid in sp2_ring_nodes:
+                    continue
+                for ex in adj[cid] - rset:
+                    ksort = tuple(sorted((cid, ex)))
+                    if ksort in all_ring_bonds:
+                        continue
+                    vx = nodes[ex]["x"] - nodes[cid]["x"]
+                    vy = nodes[ex]["y"] - nodes[cid]["y"]
+                    nrm = math.hypot(vx, vy) or 1.0
+                    vy_canon = -vy if is_xflip else vy
+                    # Rotate observed exocyclic vector into canonical chair frame
+                    cr, sr = math.cos(rot_to_tpl), math.sin(rot_to_tpl)
+                    cx_u = (cr * vx - sr * vy_canon) / nrm
+                    cy_u = (sr * vx + cr * vy_canon) / nrm
+                    up_lobes, _, up_ax = lobes_ref[role]["up"]
+                    dn_lobes, _, dn_ax = lobes_ref[role]["down"]
+                    is_wavy_exo = any(
+                        ((b["b"] == cid and b["e"] == ex) or (b["b"] == ex and b["e"] == cid))
+                        and (b.get("display") or "").lower() == "wavy"
+                        for b in bonds
+                    )
+                    if role == "C1" and is_wavy_exo:
+                        bis_a = 0.5 * (up_lobes[0] + dn_lobes[0])
+                        wavy_refs = (bis_a, up_lobes[0], 0.0)
+                        chosen_dot = max(-1.0, min(1.0, max(cx_u * math.cos(math.radians(a)) + cy_u * math.sin(math.radians(a)) for a in wavy_refs)))
+                        dev_deg = math.degrees(math.acos(chosen_dot))
+                        is_ax = False
+                    else:
+                        dot_up = max(cx_u * math.cos(math.radians(a)) + cy_u * math.sin(math.radians(a)) for a in up_lobes)
+                        dot_dn = max(cx_u * math.cos(math.radians(a)) + cy_u * math.sin(math.radians(a)) for a in dn_lobes)
+                        is_ax = up_ax if dot_up >= dot_dn else dn_ax
+                        chosen_dot = max(-1.0, min(1.0, max(dot_up, dot_dn)))
+                        dev_deg = math.degrees(math.acos(chosen_dot))
+                    if is_ax:
+                        chair_axial_bonds.add(ksort)
+                    if is_ax and dev_deg > 28.0:
+                        errors.append({
+                            "code": "chair_axial_angle_distorted",
+                            "atom": cid,
+                            "role": role,
+                            "dev_deg": round(dev_deg, 1),
+                        })
+                    elif (is_ax and dev_deg > 18.0) or ((not is_ax) and dev_deg > 35.0):
+                        warnings.append({
+                            "code": "chair_bond_angle_deviation",
+                            "atom": cid,
+                            "role": role,
+                            "dev_deg": round(dev_deg, 1),
+                        })
+                    # Check collinearity with either incoming ring-bond extension at this chair vertex
+                    p_cid = (nodes[cid]["x"], nodes[cid]["y"])
+                    p_prev = (nodes[order[idx_r - 1]]["x"], nodes[order[idx_r - 1]]["y"])
+                    p_next = (nodes[order[(idx_r + 1) % 6]]["x"], nodes[order[(idx_r + 1) % 6]]["y"])
+                    exo_deg = math.degrees(math.atan2(vy, vx))
+                    ext1 = math.degrees(math.atan2(p_cid[1] - p_prev[1], p_cid[0] - p_prev[0]))
+                    ext2 = math.degrees(math.atan2(p_cid[1] - p_next[1], p_cid[0] - p_next[0]))
+                    diff1 = abs((exo_deg - ext1 + 180.0) % 360.0 - 180.0)
+                    diff2 = abs((exo_deg - ext2 + 180.0) % 360.0 - 180.0)
+                    min_ext_diff = min(diff1, diff2)
+                    if min_ext_diff < 13.5:
+                        errors.append({
+                            "code": "chair_bond_collinear_with_ring",
+                            "atom": cid,
+                            "role": role,
+                            "min_ext_diff_deg": round(min_ext_diff, 1),
+                        })
+
+        # 2c. Glycosidic sp3 bridge angle check (prevent near-linear 170+ deg ether links)
+        for bid_at, nb0, nb1 in glycosidic_bridge_atoms:
+            pb = (nodes[bid_at]["x"], nodes[bid_at]["y"])
+            v1 = (nodes[nb0]["x"] - pb[0], nodes[nb0]["y"] - pb[1])
+            v2 = (nodes[nb1]["x"] - pb[0], nodes[nb1]["y"] - pb[1])
+            n1 = math.hypot(*v1) or 1.0
+            n2 = math.hypot(*v2) or 1.0
+            cos_v = max(-1.0, min(1.0, (v1[0] * v2[0] + v1[1] * v2[1]) / (n1 * n2)))
+            v_deg = math.degrees(math.acos(cos_v))
+            k0 = tuple(sorted((bid_at, nb0)))
+            k1 = tuple(sorted((bid_at, nb1)))
+            both_axial = (k0 in chair_axial_bonds) and (k1 in chair_axial_bonds)
+            if v_deg > 168.0 or (both_axial and v_deg > 158.0):
+                errors.append({
+                    "code": "glycosidic_bridge_too_linear",
+                    "atom": bid_at,
+                    "angle_deg": round(v_deg, 1),
+                })
+
+        # 3. Non-bonded atom clearance (>= 0.50 BL)
+        nids = sorted(nodes.keys())
+        for i in range(len(nids)):
+            a = nids[i]
+            pa = (nodes[a]["x"], nodes[a]["y"])
+            for j in range(i + 1, len(nids)):
+                b = nids[j]
+                if b in adj[a]:
+                    continue
+                pb = (nodes[b]["x"], nodes[b]["y"])
+                d_bl = math.hypot(pa[0] - pb[0], pa[1] - pb[1]) / bl
+                if d_bl < 0.48:
+                    errors.append({"code": "atom_collision", "atoms": [a, b], "dist_bl": round(d_bl, 3)})
+                elif d_bl < 0.60:
+                    warnings.append({"code": "tight_atom_clearance", "atoms": [a, b], "dist_bl": round(d_bl, 3)})
+
+        # 4. Crossing bonds check (every interior crossing must be mutually recorded in CrossingBonds and distinct Z!)
+        for i in range(len(bonds)):
+            b1 = bonds[i]
+            p1 = (nodes[b1["b"]]["x"], nodes[b1["b"]]["y"])
+            p2 = (nodes[b1["e"]]["x"], nodes[b1["e"]]["y"])
+            for j in range(i + 1, len(bonds)):
+                b2 = bonds[j]
+                if {b1["b"], b1["e"]} & {b2["b"], b2["e"]}:
+                    continue
+                p3 = (nodes[b2["b"]]["x"], nodes[b2["b"]]["y"])
+                p4 = (nodes[b2["e"]]["x"], nodes[b2["e"]]["y"])
+                if _seg_intersect_strict(p1, p2, p3, p4):
+                    if b2["id"] not in b1["cb"] or b1["id"] not in b2["cb"]:
+                        errors.append({"code": "unmarked_crossing", "bonds": [b1["id"], b2["id"]]})
+                    if b1["z"] == b2["z"]:
+                        errors.append({"code": "crossing_equal_z", "bonds": [b1["id"], b2["id"]]})
+                    k1 = tuple(sorted((b1["b"], b1["e"])))
+                    k2 = tuple(sorted((b2["b"], b2["e"])))
+                    # Verify foreground vs background Z depth matches 3D chair perspective!
+                    if k1 in chair_bold_edges and k2 not in chair_ring_edges:
+                        if b1["z"] <= b2["z"]:
+                            errors.append({"code": "crossing_wrong_z_order", "front": b1["id"], "rear": b2["id"]})
+                    elif k2 in chair_bold_edges and k1 not in chair_ring_edges:
+                        if b2["z"] <= b1["z"]:
+                            errors.append({"code": "crossing_wrong_z_order", "front": b2["id"], "rear": b1["id"]})
+                    elif k1 in chair_o5c5_edges and k2 in chair_exo_c23:
+                        if b2["z"] <= b1["z"]:
+                            errors.append({"code": "crossing_wrong_z_order", "front": b2["id"], "rear": b1["id"]})
+                    elif k2 in chair_o5c5_edges and k1 in chair_exo_c23:
+                        if b1["z"] <= b2["z"]:
+                            errors.append({"code": "crossing_wrong_z_order", "front": b1["id"], "rear": b2["id"]})
+
+        # 5. Check Fragment superatom label bbox vs non-incident bonds in same fragment
+        frag_rects = [(o, r, t) for o, r, t in all_label_rects if o in nodes]
+        for owner_id, rect, txt in frag_rects:
+            is_frag_sa = nodes[owner_id].get("node_type") == "Fragment"
+            if (not is_frag_sa) or len(txt) < 2:
+                continue
+            inset_rect = (rect[0] + 1.0, rect[1] + 1.0, rect[2] - 1.0, rect[3] - 1.0)
+            for bd in bonds:
+                if owner_id in (bd["b"], bd["e"]):
+                    continue
+                p1 = (nodes[bd["b"]]["x"], nodes[bd["b"]]["y"])
+                p2 = (nodes[bd["e"]]["x"], nodes[bd["e"]]["y"])
+                if _seg_intersects_rect(p1, p2, inset_rect):
+                    errors.append({"code": "label_bond_overlap", "label": txt, "node": owner_id, "bond": bd["id"]})
+
+    # 6. Check standalone page-level <t> captions too
+    for t in page.findall("t"):
+        tx, ty = _parse_xy(t.attrib.get("p"))
+        just = t.attrib.get("Justification", t.attrib.get("LabelJustification", "Left"))
+        rect_t, txt = _rect_from_t_elem(t, tx, ty, just, default_size)
+        if txt:
+            all_label_rects.append((f"cap_{t.attrib.get('id', '')}", rect_t, txt))
+
+    # 7. All pairs of explicit/atom label bboxes must not overlap (and warn on < 1.5 pt margin)
+    for i in range(len(all_label_rects)):
+        id1, r1, t1 = all_label_rects[i]
+        for j in range(i + 1, len(all_label_rects)):
+            id2, r2, t2 = all_label_rects[j]
+            clr_pt = _rect_clearance(r1, r2)
+            if clr_pt < 0.0:
+                errors.append({
+                    "code": "label_collision",
+                    "items": [{"id": id1, "text": t1}, {"id": id2, "text": t2}],
+                })
+            elif clr_pt < 1.5:
+                warnings.append({
+                    "code": "tight_label_clearance",
+                    "items": [{"id": id1, "text": t1}, {"id": id2, "text": t2}],
+                    "clearance_pt": round(clr_pt, 2),
+                })
+
+    return {
+        "ok": len(errors) == 0,
+        "errors": errors,
+        "warnings": warnings,
+    }

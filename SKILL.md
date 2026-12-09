@@ -1,0 +1,90 @@
+---
+name: chemsmith
+description: Clean-room chemistry vector drawing engine for publication-grade stereochemistry, carbohydrates (chairs, Haworth, half-chairs, oxocarbeniums, [3.3.0] envelopes), reaction schemes, catalytic cycles, and substrate scope grids exporting strict DTD CDXML, SVG, and PNG.
+---
+
+# ChemSmith Agent Skill
+
+ChemSmith converts `SMILES`, carbohydrate `sugar_spec`, `ChemIR`, or declarative YAML/JSON recipes into **verified** `.cdxml`, `.svg`, and `.png` figures via four converged MCP tools (`chem_draw`, `chem_verify`, `chem_read`, `chem_catalog`) or the `chemsmith` CLI.
+
+## 0. Interactive Coaching Protocol (For Non-CS Chemistry Users)
+
+Most ChemSmith users are synthetic or carbohydrate chemists with zero coding background. Whenever you draw figures for a user:
+- **Speak plain language**: Use clear chemistry terminology (`4C1` chair, `1,2`-orthoester, `[C···Br···C]‡`, SMILES), and **never** dump raw YAML/JSON configs or Python stack traces unless the user explicitly asks.
+- **Accept all 4 molecular input styles** seamlessly: (1) ChemDraw `Edit -> Copy As -> SMILES`, (2) paper screenshot / hand-drawn sketch photo, (3) existing `.cdxml` file via `chem_read`, or (4) plain-language description + standard protecting-group abbreviations.
+- **Follow the 4-step interactive loop on every request**:
+  1. **Confirm chemistry first**: Summarize the intended substrate/product, key stereocenters (`alpha`/`beta`, `R`/`S`, `E`/`Z`), migration bond-forming/breaking pairs (e.g., `1,4-Br` or `Smiles [C...N...C]`), and style preset (`standard_acs` / `rsc` / `angew`) before or right alongside drafting so misunderstandings are caught early.
+  2. **Reference gold templates & self-verify**: Inspect the closest matching working example in `examples/` before composing complex scenes, call `chem_draw` (or `chemsmith render` CLI fallback), and check `result["ok"] == True`. Resolve any Gate 1 / Gate 2 errors yourself before showing output.
+  3. **Deliver visually with exact paths**: Show/inspect the `.png` preview and give exact file paths to both `.png` (for PPT/Word) and `.cdxml` (editable in ChemDraw); offer to copy files to the Desktop or open the output folder if helpful.
+  4. **Offer quick tweaks + stereo check**: Suggest 2–3 relevant next tweaks (switch `standard_acs`/`rsc`/`angew`, expand/fold abbreviations, adjust cards/yields/arrows) and remind the user to double-check stereochemistry and arrow connectivity in ChemDraw before presentations or publication.
+
+### Gold Example Template Index (`examples/`)
+- `examples/01_glucopyranose_chair.yml`: Single `4C1` carbohydrate chair
+- `examples/02_lewis_x_trisaccharide.yml`: Multi-residue branched oligosaccharide
+- `examples/03_bicyclic_330_orbital.yml`: `[3.3.0]` bicyclic envelope + `orbital_2p` + `attack_arrow`
+- `examples/04_orthoester_oxocarbenium_eq.yml`: Dual colored cards + `equilibrium` (`⇌`) arrows
+- `examples/05_three_line_scope_balls.yml`: `three_line_scope` table + SNFG `Man` balls
+- `examples/06_catalytic_cycle.yml`: `catalytic_cycle` with tangential I/O arrows
+- `examples/07_condition_table.yml`: `condition_optimization` reaction + highlighted table
+- `examples/08_markush_pon_divergent.yml`: `divergent` route + Markush `(PO)n` bracket
+- `examples/09_halogen_migration.yml`: Halogen migration (`1,4-Br` partial-bond TS)
+- `examples/10_amino_migration_smiles.yml`: Amino migration / Smiles rearrangement (`[C...N...C]` TS)
+
+## 1. Converged MCP Tools (DSH / Claude / Cursor / Antigravity)
+
+> **Onboarding a coding/CLI beginner?** Follow [`AI_SETUP.md`](AI_SETUP.md) step-by-step and point the user to [`docs/BEGINNER_GUIDE_ZH.md`](docs/BEGINNER_GUIDE_ZH.md).
+
+1. `chem_catalog(section="all")`:
+   Discover available style presets (`standard_acs`, `rsc`, `angew`), `RingTemplate` projections (`chair_4C1`, `chair_1C4`, `half_chair_4H5`, `oxo_half_chair_4H3`, `furanose_haworth`, ...), superatom abbreviations (`OBn`, `OBz`, `OAc`, `OTf`, `Bpin`, `UDP`, ...), and scene layouts.
+2. `chem_draw(...)`:
+   Pass either a declarative `recipe` (path, YAML/JSON string, or dict) OR `smiles` / `sugar_spec` / `items` + `intent` + `out_cdxml`.
+   Runs **Gate 1** (independent disk re-read verifying formula, connectivity, and R/S + E/Z CIP stereo parity) and **Gate 2** (bond lengths, non-bonded clearances, label collisions, crossing-bond Z-order, zero raw Unicode Greek, zero non-DTD `GenericName`), then exports `.cdxml`, `.svg`, and `.png`.
+3. `chem_verify(...)`:
+   Validate SMILES / `sugar_spec` before drawing, or verify an existing `.cdxml` file with Gate 2 + optional Gate 1.
+4. `chem_read(cdxml_path)`:
+   Re-read an existing `.cdxml` file back into verified structures, SMILES, formulas, InChIKeys, and superatom/fragment annotations.
+
+## 2. Declarative YAML Recipe Format
+
+```yaml
+output: my_scheme.cdxml
+style_pack: standard_acs   # standard_acs | rsc | angew
+items:
+  - sugar_spec:
+      sugar: alpha-D-Glcp
+      subs: { C1: OMe, C2: OBn, C3: OBn, C4: OBn, C6: OBn }
+  - smiles: "CO[C@@H]1O[C@H](CO)[C@@H](O)[C@H](O)[C@H]1O"
+scene:
+  kind: reaction            # single | reaction | divergent | composite | row | col | grid | three_line_scope | condition_optimization | catalytic_cycle | panel_grid | text_card
+  titles: ["Donor", "Product"]
+```
+
+### Carbohydrate `sugar_spec` Quick Reference
+- Single residue: `{"sugar": "alpha-D-Glcp", "conformer": "4C1", "subs": {"C1": "OMe", "C2": "OBn", ...}, "acetals": [{"sites": ["C4", "C6"], "kind": "benzylidene"}]}`
+- Multi-residue / glycosidic linkage:
+  ```yaml
+  sugar_spec:
+    residues:
+      a: { sugar: beta-D-Galp }
+      b: { sugar: alpha-D-Glcp, subs: { C1: OMe } }
+    linkages:
+      - { from: a.C1, to: b.C4 }
+  ```
+
+### Key `DisplayIntent` Presentation Knobs
+- `orientations.<match_id>`:
+  - `view`: `"default"` | `"x_flip"` | `"left_anomer"` | `"envelope_330"` | `"haworth"`
+  - `conformer`: `"4C1"` | `"1C4"` | `"4H5"` | `"5H4"` | `"4H3"` | `"3H4"`
+  - `anomeric_bond_style`: `"auto"` | `"stereo"` | `"plain"` | `"wavy"`
+- `balls`: Replace an intact sugar/substituent subgraph with a shaded sphere (`label`, `color: "ball_pink"|"ball_blue"`, `cut_style: "R"|"wavy"`, `legend_symbol: "="|"≡"`, `legend_box: true|false`).
+- `highlights`: Highlight bonds or semantic atom sites (`semantic: "anomeric_h" | "quaternary_branch" | "group:<label>"`, or `style: "halo"`).
+- `annotations`: `orbital_2p`, `noesy`, `curved_arrow`, `steric_shield`, `attack_arrow`, `bracket` / `pair_bracket`, `pi_coord`, `electron_push`, `ring_circle`.
+- `scene.arrows[].style`: `"solid"` | `"equilibrium"` (`⇌` dual opposing half-barbs) | `"dashed"` | `"retrosynthetic"` | `"hollow"` | `"no_go"` | `"continuum"`.
+
+## 3. Practical Chemical Rules
+- Always keep real stereocenters `@`/`@@` and explicit alkene `E`/`Z` bonds (`/` `\`) in input SMILES whenever true chiral/geometric purity is intended (`anomeric_bond_style="wavy"` is reserved for explicitly racemic/anomeric mixtures).
+- Use `BondIR(..., kind="partial")` or `kind="hbond"` in `ChemIR` for cyclic transition-state dashed bonds (`[C···Br···C]‡`, `[C···NR2···C]‡`, HAT `[C···H···N]‡`).
+- `60` built-in organic/ligand/sugar protecting-group abbreviations fold automatically cleanly (incl. `NHTs`, `NHNs`, `NHMs`, `NHCbz`, `NPhth`, `NHBoc`, `OTs`, `OMs`, `OTf`, `PPh3`, `OCF3`, `SCF3`, `SF5`, `Bpin`, `OBn`, `OBz`, `OAc`, ...).
+- Never hand-write raw Unicode Greek (`α`, `β`, `Δ`) inside `.cdxml`; ChemSmith automatically encodes Greek as Symbol `font="7"` ASCII in `.cdxml` while rendering crisp Unicode Greek inside `.svg` and `.png`.
+- Use `chemsmith render recipe.yml` or `chem_draw` and check `result["ok"] == True` before delivering figures.
+- Before rendering plain-language requests, summarize the molecular formula and key stereocenters for user confirmation, and show the final `.png` for visual verification.

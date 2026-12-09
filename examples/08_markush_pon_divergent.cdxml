@@ -1,0 +1,143 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE CDXML SYSTEM "http://www.cambridgesoft.com/xml/cdxml.dtd" >
+<CDXML CreationProgram="chemsmith" BondLength="25.20" LabelFont="3" LabelSize="14.0" CaptionFont="3" CaptionSize="14.0" LineWidth="1.59" BoldWidth="3.66" BondSpacing="16" HashSpacing="5.05" MarginWidth="2.01" color="3" bgcolor="2" BoundingBox="40.00 40.00 727.76 680.00">
+<colortable>
+  <color r="1.0000" g="1.0000" b="1.0000"/>
+  <color r="0.0000" g="0.0000" b="0.0000"/>
+  <color r="0.1137" g="0.3059" b="0.8471"/>
+  <color r="0.7608" g="0.2549" b="0.0471"/>
+  <color r="0.4275" g="0.1569" b="0.8510"/>
+  <color r="0.0588" g="0.4627" b="0.4314"/>
+  <color r="0.7451" g="0.0941" b="0.3647"/>
+  <color r="0.9608" g="0.8157" b="0.8392"/>
+  <color r="0.3765" g="0.6471" b="0.9804"/>
+  <color r="0.3922" g="0.4549" b="0.5451"/>
+  <color r="1.0000" g="0.8000" b="0.6980"/>
+  <color r="0.1373" g="0.2471" b="0.5412"/>
+  <color r="0.2902" g="0.4275" b="0.5608"/>
+  <color r="0.5569" g="0.6667" b="0.8588"/>
+  <color r="0.8863" g="0.8941" b="0.9098"/>
+  <color r="0.9529" g="0.9647" b="0.9804"/>
+  <color r="0.7961" g="0.8353" b="0.8824"/>
+  <color r="0.8627" g="0.1490" b="0.1490"/>
+  <color r="0.0824" g="0.5020" b="0.2392"/>
+  <color r="0.9451" g="0.9608" b="0.9765"/>
+  <color r="0.9961" g="0.9490" b="0.9490"/>
+  <color r="0.9373" g="0.9647" b="1.0000"/>
+  <color r="0.1176" g="0.2275" b="0.5412"/>
+</colortable>
+<fonttable>
+  <font id="3" charset="iso-8859-1" name="Arial"/>
+  <font id="4" charset="iso-8859-1" name="Times New Roman"/>
+  <font id="7" charset="x-mac-roman" name="Symbol"/>
+</fonttable>
+<page id="100" BoundingBox="0 0 767.76 720.00" Width="767.76" Height="720.00" HeaderPosition="36" FooterPosition="36" DrawingSpace="poster">
+  <graphic id="101" Z="1" GraphicType="Rectangle" RectangleType="Filled" FillType="Solid" BoundingBox="442.40 84.00 636.72 214.93" color="23" LineWidth="0.00"/>
+  <graphic id="102" Z="2" GraphicType="Rectangle" BoundingBox="442.40 84.00 636.72 214.93" color="7" LineWidth="1.60"/>
+  <graphic id="103" Z="3" GraphicType="Rectangle" RectangleType="Shadow" ShadowSize="400" BoundingBox="442.40 252.73 683.76 383.66" color="13" LineWidth="1.60"/>
+  <fragment id="140">
+    <n id="141" p="218.21 242.22" Z="4"/>
+    <n id="142" p="193.98 235.84" Z="5"/>
+    <n id="143" p="169.59 242.22" Z="6"/>
+    <n id="144" p="156.99 218.60" Z="7"/>
+    <n id="145" p="181.22 224.98" Z="8"/>
+    <n id="146" p="169.35 202.76" Z="9"/>
+    <n id="147" p="242.58 235.83" Z="10" Element="8"/>
+    <n id="148" p="205.61 218.60" Z="11" Element="8"/>
+    <n id="149" p="191.18 190.16" Z="12" NodeType="GenericNickname">
+      <t p="186.14 195.62" Justification="Left" LabelJustification="Left"><s font="3" size="14.0" color="3">PGO</s></t>
+    </n>
+    <n id="150" p="205.85 258.07" Z="13" NodeType="GenericNickname">
+      <t p="200.81 263.53" Justification="Left" LabelJustification="Left"><s font="3" size="14.0" color="3">OPG</s></t>
+    </n>
+    <n id="151" p="145.23 235.79" Z="14" NodeType="Nickname">
+      <t p="150.27 241.25" Justification="Right" LabelJustification="Right"><s font="3" size="14.0" color="3">(PO)</s><s font="3" size="14.0" face="32" color="3">n</s></t>
+    </n>
+    <n id="152" p="155.68 193.43" Z="15" NodeType="GenericNickname">
+      <t p="160.72 198.89" Justification="Right" LabelJustification="Right"><s font="3" size="14.0" color="3">PGO</s></t>
+    </n>
+    <b id="104" Z="16" B="142" E="141" Display="WedgeEnd"/>
+    <b id="105" Z="27" B="143" E="142" Display="Bold"/>
+    <b id="106" Z="17" B="144" E="143" Display="WedgeBegin"/>
+    <b id="107" Z="18" B="145" E="144"/>
+    <b id="108" Z="19" B="148" E="145"/>
+    <b id="109" Z="20" B="141" E="148"/>
+    <b id="110" Z="21" B="145" E="146"/>
+    <b id="111" Z="22" B="146" E="149"/>
+    <b id="112" Z="23" B="142" E="150"/>
+    <b id="113" Z="24" B="143" E="151"/>
+    <b id="114" Z="25" B="144" E="152"/>
+    <b id="115" Z="26" B="141" E="147"/>
+  </fragment>
+  <fragment id="153">
+    <n id="154" p="511.53 159.19" Z="28"/>
+    <n id="155" p="488.51 156.44" Z="29" Element="8"/>
+    <n id="156" p="535.92 152.80" Z="30"/>
+    <n id="157" p="547.79 175.03" Z="31" Element="8"/>
+    <n id="158" p="584.52 152.79" Z="32" NodeType="Fragment" NeedsClean="yes" color="3" LabelJustification="Left">
+      <fragment id="166">
+        <n id="167" p="560.15 159.19" Z="52" NodeType="ExternalConnectionPoint" ExternalConnectionNum="1"/>
+        <n id="168" p="584.52 152.79" Z="53" Element="8"/>
+        <n id="169" p="591.17 128.49" Z="54" Element="6"/>
+        <b id="170" Z="55" B="167" E="168"/>
+        <b id="171" Z="56" B="168" E="169"/>
+      </fragment>
+      <t p="579.06 158.25" Justification="Left" LabelJustification="Left"><s font="3" size="14.0" color="3">OMe</s></t>
+    </n>
+    <n id="159" p="560.15 159.19" Z="33"/>
+    <n id="160" p="547.55 135.56" Z="34" Element="8"/>
+    <n id="161" p="523.16 141.95" Z="35"/>
+    <n id="162" p="511.29 119.72" Z="36"/>
+    <n id="163" p="486.09 119.72" Z="37" Element="8"/>
+    <n id="164" p="498.93 135.56" Z="38"/>
+    <n id="165" p="474.56 141.96" Z="39" Element="8"/>
+    <b id="116" Z="40" B="158" E="159"/>
+    <b id="117" Z="41" B="159" E="160"/>
+    <b id="118" Z="42" B="160" E="161"/>
+    <b id="119" Z="43" B="161" E="162"/>
+    <b id="120" Z="44" B="162" E="163"/>
+    <b id="121" Z="45" B="161" E="164"/>
+    <b id="122" Z="46" B="164" E="165"/>
+    <b id="123" Z="47" B="164" E="154" Display="WedgeBegin"/>
+    <b id="124" Z="48" B="154" E="155"/>
+    <b id="125" Z="51" B="154" E="156" Display="Bold"/>
+    <b id="126" Z="49" B="156" E="157"/>
+    <b id="127" Z="50" B="156" E="159" Display="WedgeEnd"/>
+  </fragment>
+  <fragment id="172">
+    <n id="173" p="522.05 325.17" Z="57" Element="8"/>
+    <n id="174" p="618.06 321.52" Z="58" Element="9"/>
+    <n id="175" p="569.46 321.53" Z="59"/>
+    <n id="176" p="581.33 343.76" Z="60" Element="8"/>
+    <n id="177" p="545.07 327.92" Z="61"/>
+    <n id="178" p="532.47 304.29" Z="62"/>
+    <n id="179" p="508.10 310.69" Z="63" Element="8"/>
+    <n id="180" p="556.70 310.68" Z="64"/>
+    <n id="181" p="544.83 288.45" Z="65"/>
+    <n id="182" p="519.63 288.45" Z="66" Element="8"/>
+    <n id="183" p="581.09 304.29" Z="67" Element="8"/>
+    <n id="184" p="593.69 327.92" Z="68"/>
+    <b id="128" Z="69" B="173" E="177"/>
+    <b id="129" Z="70" B="178" E="177" Display="WedgeBegin"/>
+    <b id="130" Z="71" B="178" E="179"/>
+    <b id="131" Z="72" B="180" E="178"/>
+    <b id="132" Z="73" B="180" E="181"/>
+    <b id="133" Z="74" B="181" E="182"/>
+    <b id="134" Z="75" B="183" E="180"/>
+    <b id="135" Z="76" B="184" E="183"/>
+    <b id="136" Z="77" B="184" E="174"/>
+    <b id="137" Z="78" B="175" E="184" Display="WedgeEnd"/>
+    <b id="138" Z="79" B="175" E="176"/>
+    <b id="139" Z="80" B="177" E="175" Display="Bold"/>
+  </fragment>
+  <arrow id="185" Z="81" Tail3D="286.02 233.83 0" Head3D="433.58 149.47 0" ArrowheadHead="Full" ArrowheadType="Solid" HeadSize="1000" LineWidth="1.50" color="7"/>
+  <arrow id="186" Z="82" Tail3D="286.02 233.83 0" Head3D="433.58 318.20 0" ArrowheadHead="Full" ArrowheadType="Solid" HeadSize="1000" LineWidth="1.50" color="13"/>
+  <t id="187" Z="83" p="178.08 289.09" CaptionJustification="Center" Justification="Center" LabelJustification="Center"><s font="3" size="14.0" face="1" color="3">Protected Pyranose Donor</s></t>
+  <t id="188" Z="84" p="539.56 196.59" CaptionJustification="Center" Justification="Center" LabelJustification="Center"><s font="3" size="14.0" face="1" color="3">Path A: O-Glycoside</s></t>
+  <t id="189" Z="85" p="563.08 365.32" CaptionJustification="Center" Justification="Center" LabelJustification="Center"><s font="3" size="14.0" face="1" color="3">Path B: Glycosyl Fluoride</s></t>
+  <t id="190" Z="86" p="348.00 160.58" CaptionJustification="Center" Justification="Center" LabelJustification="Center"><s font="3" size="13.5" color="7">MeOH, promoter</s></t>
+  <t id="191" Z="87" p="374.56 231.48" CaptionJustification="Center" Justification="Center" LabelJustification="Center"><s font="3" size="13.5" color="3">Glycosylation</s></t>
+  <t id="192" Z="88" p="348.00 313.23" CaptionJustification="Center" Justification="Center" LabelJustification="Center"><s font="3" size="13.5" color="13">HF•pyridine</s></t>
+  <t id="193" Z="89" p="348.00 332.27" CaptionJustification="Center" Justification="Center" LabelJustification="Center"><s font="3" size="13.5" color="3">Fluoride trap</s></t>
+</page>
+</CDXML>

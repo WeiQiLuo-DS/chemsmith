@@ -1,0 +1,286 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE CDXML SYSTEM "http://www.cambridgesoft.com/xml/cdxml.dtd" >
+<CDXML CreationProgram="chemsmith" BondLength="25.20" LabelFont="3" LabelSize="14.0" CaptionFont="3" CaptionSize="14.0" LineWidth="1.59" BoldWidth="3.66" BondSpacing="16" HashSpacing="5.05" MarginWidth="2.01" color="3" bgcolor="2" BoundingBox="40.00 40.00 516.33 680.00">
+<colortable>
+  <color r="1.0000" g="1.0000" b="1.0000"/>
+  <color r="0.0000" g="0.0000" b="0.0000"/>
+  <color r="0.1137" g="0.3059" b="0.8471"/>
+  <color r="0.7608" g="0.2549" b="0.0471"/>
+  <color r="0.4275" g="0.1569" b="0.8510"/>
+  <color r="0.0588" g="0.4627" b="0.4314"/>
+  <color r="0.7451" g="0.0941" b="0.3647"/>
+  <color r="0.9608" g="0.8157" b="0.8392"/>
+  <color r="0.3765" g="0.6471" b="0.9804"/>
+  <color r="0.3922" g="0.4549" b="0.5451"/>
+  <color r="1.0000" g="0.8000" b="0.6980"/>
+  <color r="0.1373" g="0.2471" b="0.5412"/>
+  <color r="0.2902" g="0.4275" b="0.5608"/>
+  <color r="0.5569" g="0.6667" b="0.8588"/>
+  <color r="0.8863" g="0.8941" b="0.9098"/>
+  <color r="0.9529" g="0.9647" b="0.9804"/>
+  <color r="0.7961" g="0.8353" b="0.8824"/>
+  <color r="0.8627" g="0.1490" b="0.1490"/>
+  <color r="0.0824" g="0.5020" b="0.2392"/>
+  <color r="0.9451" g="0.9608" b="0.9765"/>
+  <color r="0.9961" g="0.9490" b="0.9490"/>
+  <color r="0.9373" g="0.9647" b="1.0000"/>
+  <color r="0.1176" g="0.2275" b="0.5412"/>
+</colortable>
+<fonttable>
+  <font id="3" charset="iso-8859-1" name="Arial"/>
+  <font id="4" charset="iso-8859-1" name="Times New Roman"/>
+  <font id="7" charset="x-mac-roman" name="Symbol"/>
+</fonttable>
+<page id="100" BoundingBox="0 0 556.33 720.00" Width="556.33" Height="720.00" HeaderPosition="36" FooterPosition="36" DrawingSpace="poster">
+  <fragment id="125">
+    <n id="126" p="198.01 137.01" Z="1"/>
+    <n id="127" p="126.38 134.26" Z="2" NodeType="Fragment" NeedsClean="yes" color="3" LabelJustification="Right">
+      <fragment id="138">
+        <n id="139" p="149.40 137.01" Z="25" NodeType="ExternalConnectionPoint" ExternalConnectionNum="1"/>
+        <n id="140" p="126.38 134.26" Z="26" Element="8"/>
+        <n id="141" p="116.45 111.10" Z="27" Element="6"/>
+        <n id="142" p="91.43 108.12" Z="28" Element="6"/>
+        <n id="143" p="81.50 84.95" Z="29" Element="6"/>
+        <n id="144" p="56.47 81.97" Z="30" Element="6"/>
+        <n id="145" p="41.38 102.15" Z="31" Element="6"/>
+        <n id="146" p="51.31 125.32" Z="32" Element="6"/>
+        <n id="147" p="76.33 128.30" Z="33" Element="6"/>
+        <b id="148" Z="34" B="139" E="140"/>
+        <b id="149" Z="35" B="140" E="141"/>
+        <b id="150" Z="36" B="141" E="142"/>
+        <b id="151" Z="37" B="142" E="143" Order="2"/>
+        <b id="152" Z="38" B="143" E="144"/>
+        <b id="153" Z="39" B="144" E="145" Order="2"/>
+        <b id="154" Z="40" B="145" E="146"/>
+        <b id="155" Z="41" B="146" E="147" Order="2"/>
+        <b id="156" Z="42" B="147" E="142"/>
+      </fragment>
+      <t p="131.84 139.72" Justification="Right" LabelJustification="Right"><s font="3" size="14.0" color="3">OBn</s></t>
+    </n>
+    <n id="128" p="173.78 130.62" Z="3"/>
+    <n id="129" p="112.04 118.06" Z="4" NodeType="Fragment" NeedsClean="yes" color="3" LabelJustification="Right">
+      <fragment id="157">
+        <n id="158" p="136.80 113.38" Z="43" NodeType="ExternalConnectionPoint" ExternalConnectionNum="1"/>
+        <n id="159" p="112.04 118.06" Z="44" Element="8"/>
+        <n id="160" p="95.60 98.96" Z="45" Element="6"/>
+        <n id="161" p="70.84 103.64" Z="46" Element="6"/>
+        <n id="162" p="54.40 84.53" Z="47" Element="6"/>
+        <n id="163" p="29.65 89.21" Z="48" Element="6"/>
+        <n id="164" p="21.31 113.00" Z="49" Element="6"/>
+        <n id="165" p="37.75 132.11" Z="50" Element="6"/>
+        <n id="166" p="62.51 127.42" Z="51" Element="6"/>
+        <b id="167" Z="52" B="158" E="159"/>
+        <b id="168" Z="53" B="159" E="160"/>
+        <b id="169" Z="54" B="160" E="161"/>
+        <b id="170" Z="55" B="161" E="162" Order="2"/>
+        <b id="171" Z="56" B="162" E="163"/>
+        <b id="172" Z="57" B="163" E="164" Order="2"/>
+        <b id="173" Z="58" B="164" E="165"/>
+        <b id="174" Z="59" B="165" E="166" Order="2"/>
+        <b id="175" Z="60" B="166" E="161"/>
+      </fragment>
+      <t p="117.50 123.52" Justification="Right" LabelJustification="Right"><s font="3" size="14.0" color="3">OBn</s></t>
+    </n>
+    <n id="130" p="149.40 137.01" Z="5"/>
+    <n id="131" p="149.16 97.54" Z="6"/>
+    <n id="132" p="123.96 97.54" Z="7" NodeType="Fragment" NeedsClean="yes" color="3" LabelJustification="Right">
+      <fragment id="176">
+        <n id="177" p="149.16 97.54" Z="61" NodeType="ExternalConnectionPoint" ExternalConnectionNum="1"/>
+        <n id="178" p="123.96 97.54" Z="62" Element="8"/>
+        <n id="179" p="111.36 75.72" Z="63" Element="6"/>
+        <n id="180" p="86.16 75.72" Z="64" Element="6"/>
+        <n id="181" p="73.55 53.89" Z="65" Element="6"/>
+        <n id="182" p="48.36 53.90" Z="66" Element="6"/>
+        <n id="183" p="35.75 75.72" Z="67" Element="6"/>
+        <n id="184" p="48.36 97.55" Z="68" Element="6"/>
+        <n id="185" p="73.56 97.54" Z="69" Element="6"/>
+        <b id="186" Z="70" B="177" E="178"/>
+        <b id="187" Z="71" B="178" E="179"/>
+        <b id="188" Z="72" B="179" E="180"/>
+        <b id="189" Z="73" B="180" E="181" Order="2"/>
+        <b id="190" Z="74" B="181" E="182"/>
+        <b id="191" Z="75" B="182" E="183" Order="2"/>
+        <b id="192" Z="76" B="183" E="184"/>
+        <b id="193" Z="77" B="184" E="185" Order="2"/>
+        <b id="194" Z="78" B="185" E="180"/>
+      </fragment>
+      <t p="129.42 103.00" Justification="Right" LabelJustification="Right"><s font="3" size="14.0" color="3">OBn</s></t>
+    </n>
+    <n id="133" p="136.80 113.38" Z="8"/>
+    <n id="134" p="161.03 119.77" Z="9"/>
+    <n id="135" p="185.41 113.38" Z="10" Element="8"/>
+    <n id="136" p="198.01 162.21" Z="11" NodeType="Fragment" NeedsClean="yes" color="3" LabelJustification="Left">
+      <fragment id="195">
+        <n id="196" p="198.01 137.01" Z="79" NodeType="ExternalConnectionPoint" ExternalConnectionNum="1"/>
+        <n id="197" p="198.01 162.21" Z="80" Element="8"/>
+        <n id="198" p="219.84 174.80" Z="81" Element="6"/>
+        <b id="199" Z="82" B="196" E="197"/>
+        <b id="200" Z="83" B="197" E="198"/>
+      </fragment>
+      <t p="192.55 167.67" Justification="Left" LabelJustification="Left"><s font="3" size="14.0" color="3">OMe</s></t>
+    </n>
+    <n id="137" p="167.26 154.96" Z="12" NodeType="Fragment" NeedsClean="yes" color="3" LabelJustification="Right">
+      <fragment id="201">
+        <n id="202" p="173.78 130.62" Z="84" NodeType="ExternalConnectionPoint" ExternalConnectionNum="1"/>
+        <n id="203" p="167.26 154.96" Z="85" Element="8"/>
+        <n id="204" p="142.92 161.49" Z="86" Element="6"/>
+        <n id="205" p="136.40 185.83" Z="87" Element="6"/>
+        <n id="206" p="112.05 192.35" Z="88" Element="6"/>
+        <n id="207" p="105.54 216.70" Z="89" Element="6"/>
+        <n id="208" p="123.35 234.52" Z="90" Element="6"/>
+        <n id="209" p="147.70 227.99" Z="91" Element="6"/>
+        <n id="210" p="154.22 203.65" Z="92" Element="6"/>
+        <b id="211" Z="93" B="202" E="203"/>
+        <b id="212" Z="94" B="203" E="204"/>
+        <b id="213" Z="95" B="204" E="205"/>
+        <b id="214" Z="96" B="205" E="206" Order="2"/>
+        <b id="215" Z="97" B="206" E="207"/>
+        <b id="216" Z="98" B="207" E="208" Order="2"/>
+        <b id="217" Z="99" B="208" E="209"/>
+        <b id="218" Z="100" B="209" E="210" Order="2"/>
+        <b id="219" Z="101" B="210" E="205"/>
+      </fragment>
+      <t p="172.72 160.42" Justification="Right" LabelJustification="Right"><s font="3" size="14.0" color="3">OBn</s></t>
+    </n>
+    <b id="101" Z="13" B="128" E="126" Display="WedgeEnd"/>
+    <b id="102" Z="24" B="130" E="128" Display="Bold"/>
+    <b id="103" Z="14" B="133" E="130" Display="WedgeBegin"/>
+    <b id="104" Z="15" B="134" E="133"/>
+    <b id="105" Z="16" B="135" E="134"/>
+    <b id="106" Z="17" B="126" E="135"/>
+    <b id="107" Z="18" B="126" E="136"/>
+    <b id="108" Z="19" B="128" E="137"/>
+    <b id="109" Z="20" B="130" E="127"/>
+    <b id="110" Z="21" B="133" E="129"/>
+    <b id="111" Z="22" B="134" E="131"/>
+    <b id="112" Z="23" B="131" E="132"/>
+  </fragment>
+  <fragment id="220">
+    <n id="221" p="416.89 141.69" Z="102"/>
+    <n id="222" p="345.26 138.94" Z="103" NodeType="Fragment" NeedsClean="yes" color="3" LabelJustification="Right">
+      <fragment id="233">
+        <n id="234" p="368.28 141.69" Z="126" NodeType="ExternalConnectionPoint" ExternalConnectionNum="1"/>
+        <n id="235" p="345.26 138.94" Z="127" Element="8"/>
+        <n id="236" p="335.33 115.78" Z="128" Element="6"/>
+        <n id="237" p="310.31 112.80" Z="129" Element="6"/>
+        <n id="238" p="300.38 89.63" Z="130" Element="6"/>
+        <n id="239" p="275.36 86.65" Z="131" Element="6"/>
+        <n id="240" p="260.26 106.83" Z="132" Element="6"/>
+        <n id="241" p="270.19 130.00" Z="133" Element="6"/>
+        <n id="242" p="295.21 132.98" Z="134" Element="6"/>
+        <b id="243" Z="135" B="234" E="235"/>
+        <b id="244" Z="136" B="235" E="236"/>
+        <b id="245" Z="137" B="236" E="237"/>
+        <b id="246" Z="138" B="237" E="238" Order="2"/>
+        <b id="247" Z="139" B="238" E="239"/>
+        <b id="248" Z="140" B="239" E="240" Order="2"/>
+        <b id="249" Z="141" B="240" E="241"/>
+        <b id="250" Z="142" B="241" E="242" Order="2"/>
+        <b id="251" Z="143" B="242" E="237"/>
+      </fragment>
+      <t p="350.72 144.40" Justification="Right" LabelJustification="Right"><s font="3" size="14.0" color="3">OBn</s></t>
+    </n>
+    <n id="223" p="392.66 135.30" Z="104"/>
+    <n id="224" p="330.92 122.74" Z="105" NodeType="Fragment" NeedsClean="yes" color="3" LabelJustification="Right">
+      <fragment id="252">
+        <n id="253" p="355.68 118.06" Z="144" NodeType="ExternalConnectionPoint" ExternalConnectionNum="1"/>
+        <n id="254" p="330.92 122.74" Z="145" Element="8"/>
+        <n id="255" p="314.48 103.64" Z="146" Element="6"/>
+        <n id="256" p="289.72 108.32" Z="147" Element="6"/>
+        <n id="257" p="273.28 89.21" Z="148" Element="6"/>
+        <n id="258" p="248.53 93.89" Z="149" Element="6"/>
+        <n id="259" p="240.19 117.68" Z="150" Element="6"/>
+        <n id="260" p="256.63 136.79" Z="151" Element="6"/>
+        <n id="261" p="281.39 132.10" Z="152" Element="6"/>
+        <b id="262" Z="153" B="253" E="254"/>
+        <b id="263" Z="154" B="254" E="255"/>
+        <b id="264" Z="155" B="255" E="256"/>
+        <b id="265" Z="156" B="256" E="257" Order="2"/>
+        <b id="266" Z="157" B="257" E="258"/>
+        <b id="267" Z="158" B="258" E="259" Order="2"/>
+        <b id="268" Z="159" B="259" E="260"/>
+        <b id="269" Z="160" B="260" E="261" Order="2"/>
+        <b id="270" Z="161" B="261" E="256"/>
+      </fragment>
+      <t p="336.38 128.20" Justification="Right" LabelJustification="Right"><s font="3" size="14.0" color="3">OBn</s></t>
+    </n>
+    <n id="225" p="368.28 141.69" Z="106"/>
+    <n id="226" p="368.04 102.22" Z="107"/>
+    <n id="227" p="342.84 102.22" Z="108" NodeType="Fragment" NeedsClean="yes" color="3" LabelJustification="Right">
+      <fragment id="271">
+        <n id="272" p="368.04 102.22" Z="162" NodeType="ExternalConnectionPoint" ExternalConnectionNum="1"/>
+        <n id="273" p="342.84 102.22" Z="163" Element="8"/>
+        <n id="274" p="330.24 80.40" Z="164" Element="6"/>
+        <n id="275" p="305.04 80.40" Z="165" Element="6"/>
+        <n id="276" p="292.43 58.57" Z="166" Element="6"/>
+        <n id="277" p="267.24 58.58" Z="167" Element="6"/>
+        <n id="278" p="254.63 80.40" Z="168" Element="6"/>
+        <n id="279" p="267.24 102.23" Z="169" Element="6"/>
+        <n id="280" p="292.44 102.22" Z="170" Element="6"/>
+        <b id="281" Z="171" B="272" E="273"/>
+        <b id="282" Z="172" B="273" E="274"/>
+        <b id="283" Z="173" B="274" E="275"/>
+        <b id="284" Z="174" B="275" E="276" Order="2"/>
+        <b id="285" Z="175" B="276" E="277"/>
+        <b id="286" Z="176" B="277" E="278" Order="2"/>
+        <b id="287" Z="177" B="278" E="279"/>
+        <b id="288" Z="178" B="279" E="280" Order="2"/>
+        <b id="289" Z="179" B="280" E="275"/>
+      </fragment>
+      <t p="348.30 107.68" Justification="Right" LabelJustification="Right"><s font="3" size="14.0" color="3">OBn</s></t>
+    </n>
+    <n id="228" p="355.68 118.06" Z="109"/>
+    <n id="229" p="379.91 124.45" Z="110"/>
+    <n id="230" p="404.29 118.06" Z="111" Element="8"/>
+    <n id="231" p="441.27 135.29" Z="112" NodeType="Fragment" NeedsClean="yes" color="3" LabelJustification="Left">
+      <fragment id="290">
+        <n id="291" p="416.89 141.69" Z="180" NodeType="ExternalConnectionPoint" ExternalConnectionNum="1"/>
+        <n id="292" p="441.27 135.29" Z="181" Element="8"/>
+        <n id="293" p="447.91 110.99" Z="182" Element="6"/>
+        <b id="294" Z="183" B="291" E="292"/>
+        <b id="295" Z="184" B="292" E="293"/>
+      </fragment>
+      <t p="435.81 140.75" Justification="Left" LabelJustification="Left"><s font="3" size="14.0" color="3">OMe</s></t>
+    </n>
+    <n id="232" p="404.53 157.53" Z="113" NodeType="Fragment" NeedsClean="yes" color="3" LabelJustification="Left">
+      <fragment id="296">
+        <n id="297" p="392.66 135.30" Z="185" NodeType="ExternalConnectionPoint" ExternalConnectionNum="1"/>
+        <n id="298" p="404.53 157.53" Z="186" Element="8"/>
+        <n id="299" p="391.22 178.93" Z="187" Element="6"/>
+        <n id="300" p="403.09 201.15" Z="188" Element="6"/>
+        <n id="301" p="389.77 222.56" Z="189" Element="6"/>
+        <n id="302" p="401.64 244.78" Z="190" Element="6"/>
+        <n id="303" p="426.83 245.62" Z="191" Element="6"/>
+        <n id="304" p="440.15 224.22" Z="192" Element="6"/>
+        <n id="305" p="428.28 201.99" Z="193" Element="6"/>
+        <b id="306" Z="194" B="297" E="298"/>
+        <b id="307" Z="195" B="298" E="299"/>
+        <b id="308" Z="196" B="299" E="300"/>
+        <b id="309" Z="197" B="300" E="301" Order="2"/>
+        <b id="310" Z="198" B="301" E="302"/>
+        <b id="311" Z="199" B="302" E="303" Order="2"/>
+        <b id="312" Z="200" B="303" E="304"/>
+        <b id="313" Z="201" B="304" E="305" Order="2"/>
+        <b id="314" Z="202" B="305" E="300"/>
+      </fragment>
+      <t p="399.07 162.99" Justification="Left" LabelJustification="Left"><s font="3" size="14.0" color="3">OBn</s></t>
+    </n>
+    <b id="113" Z="114" B="223" E="221" Display="WedgeEnd"/>
+    <b id="114" Z="125" B="225" E="223" Display="Bold"/>
+    <b id="115" Z="115" B="228" E="225" Display="WedgeBegin"/>
+    <b id="116" Z="116" B="229" E="228"/>
+    <b id="117" Z="117" B="230" E="229"/>
+    <b id="118" Z="118" B="221" E="230"/>
+    <b id="119" Z="119" B="221" E="231"/>
+    <b id="120" Z="120" B="223" E="232"/>
+    <b id="121" Z="121" B="225" E="222"/>
+    <b id="122" Z="122" B="228" E="224"/>
+    <b id="123" Z="123" B="229" E="226"/>
+    <b id="124" Z="124" B="226" E="227"/>
+  </fragment>
+  <t id="315" Z="203" p="155.03 195.89" CaptionJustification="Center" Justification="Center" LabelJustification="Center"><s font="7" size="14.0" face="1" color="3">a</s><s font="3" size="14.0" face="1" color="3">-D-Glcp(OBn)</s><s font="3" size="14.0" face="33" color="3">4</s><s font="3" size="14.0" face="1" color="3">-OMe</s></t>
+  <t id="316" Z="204" p="155.03 212.69" CaptionJustification="Center" Justification="Center" LabelJustification="Center"><s font="3" size="14.0" color="3">Axial </s><s font="7" size="14.0" color="3">a</s><s font="3" size="14.0" color="3">-OMe (4C1)</s></t>
+  <t id="317" Z="205" p="386.09 191.21" CaptionJustification="Center" Justification="Center" LabelJustification="Center"><s font="7" size="14.0" face="1" color="3">b</s><s font="3" size="14.0" face="1" color="3">-D-Glcp(OBn)</s><s font="3" size="14.0" face="33" color="3">4</s><s font="3" size="14.0" face="1" color="3">-OMe</s></t>
+  <t id="318" Z="206" p="386.09 208.01" CaptionJustification="Center" Justification="Center" LabelJustification="Center"><s font="3" size="14.0" color="3">Equatorial </s><s font="7" size="14.0" color="3">b</s><s font="3" size="14.0" color="3">-OMe (4C1)</s></t>
+</page>
+</CDXML>

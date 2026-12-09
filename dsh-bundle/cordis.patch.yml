@@ -1,0 +1,13 @@
+# ChemSmith native DeepSeek Harness (DSH) bundle.
+# Mounts `chemsmith-mcp` into `@deepseek-ai/dsh-mcp-client` with serverName `chemsmith`
+# so tools appear cleanly as `mcp__chemsmith__chem_draw`, `chem_verify`, `chem_read`, and `chem_catalog`.
+
+- insert:
+    - id: chemsmith
+      name: '@deepseek-ai/dsh-mcp-client'
+      config:
+        serverName: chemsmith
+        transport: stdio
+        command: !!js process.env.CHEMSMITH_MCP_COMMAND ?? 'chemsmith-mcp'
+        args: !!js (process.env.CHEMSMITH_MCP_ARGS ?? '').split(' ').filter(Boolean)
+        cwd: !!js process.cwd()

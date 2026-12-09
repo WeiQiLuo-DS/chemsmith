@@ -1,0 +1,28 @@
+output: 01_glucopyranose_chair.cdxml
+style_pack: standard_acs
+items:
+  - sugar_spec:
+      sugar: alpha-D-Glcp
+      subs:
+        C1: OMe
+        C2: OBn
+        C3: OBn
+        C4: OBn
+        C6: OBn
+  - sugar_spec:
+      sugar: beta-D-Glcp
+      subs:
+        C1: OMe
+        C2: OBn
+        C3: OBn
+        C4: OBn
+        C6: OBn
+scene:
+  kind: scope_grid
+  per_row: 2
+  titles:
+    - "α-D-Glcp(OBn)4-OMe"
+    - "β-D-Glcp(OBn)4-OMe"
+  subtitles:
+    - "Axial α-OMe (4C1)"
+    - "Equatorial β-OMe (4C1)"

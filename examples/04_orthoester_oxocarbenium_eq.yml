@@ -1,0 +1,18 @@
+output: 04_orthoester_oxocarbenium_eq.cdxml
+style_pack: standard_acs
+items:
+  - smiles: "CO[C@]1(C)O[C@@H]2[C@@H](O)[C@H](O)[C@H](CO)O[C@@H]2O1"
+  - smiles: "O[C@H]1[C@H](O)[C@@H](CO)[O+]=[CH][C@@H]1O"
+scene:
+  kind: reaction
+  arrows:
+    - style: equilibrium
+      reagent: "H^{+} / Lewis acid"
+      condition: "reversible ring-opening"
+      length_bl: 3.8
+  titles:
+    - "1,2-O-Methylorthoester (α-D-Glcp)"
+    - "Pyranosyl Oxocarbenium (^{4}H_{3} half-chair)"
+  subtitles:
+    - "Chiral ketal wedge projection"
+    - "Flattened C5-O5=C1-C2 half-chair"

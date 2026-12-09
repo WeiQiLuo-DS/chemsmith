@@ -1,0 +1,57 @@
+[build-system]
+requires = ["setuptools>=68.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "chemsmith"
+version = "0.1.0"
+description = "Clean-room chemistry vector drawing engine for publication-grade stereochemistry, CDXML, SVG, and PNG"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+authors = [
+  { name = "ChemSmith Contributors" }
+]
+keywords = [
+  "chemistry",
+  "cdxml",
+  "svg",
+  "rdkit",
+  "stereochemistry",
+  "carbohydrates",
+  "mcp",
+  "ai4s"
+]
+classifiers = [
+  "Development Status :: 4 - Beta",
+  "Intended Audience :: Science/Research",
+  "License :: OSI Approved :: MIT License",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.10",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Topic :: Scientific/Engineering :: Chemistry"
+]
+dependencies = [
+  "rdkit>=2023.9"
+]
+
+[project.optional-dependencies]
+yaml = ["PyYAML>=6.0"]
+png = ["Pillow>=10.0"]
+mcp = ["mcp>=1.0"]
+all = [
+  "PyYAML>=6.0",
+  "Pillow>=10.0",
+  "mcp>=1.0"
+]
+
+[project.scripts]
+chemsmith = "chemsmith.cli:main"
+chemsmith-mcp = "chemsmith.mcp_server:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+chemsmith = ["assets/standard/*.json"]

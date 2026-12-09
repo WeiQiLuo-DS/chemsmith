@@ -1,0 +1,61 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="490.72" height="218.72" viewBox="0 0 490.72 218.72">
+<defs>
+  <filter id="chemsmith-shadow" x="-5%" y="-5%" width="115%" height="115%">
+    <feDropShadow dx="2.0" dy="2.0" stdDeviation="2.2" flood-color="#94A3B8" flood-opacity="0.35"/>
+  </filter>
+</defs>
+<rect x="0" y="0" width="490.72" height="218.72" fill="#FFFFFF"/>
+<polygon points="204.61,77.42 180.84,69.27 179.57,74.09 204.27,78.71" fill="#000000" stroke="#000000" stroke-width="0.50" stroke-linejoin="round"/>
+<polygon points="142.64,54.76 153.63,79.24 158.02,76.90 143.82,54.13" fill="#000000" stroke="#000000" stroke-width="0.50" stroke-linejoin="round"/>
+<line x1="167.46" y1="60.83" x2="143.23" y2="54.44" stroke="#000000" stroke-width="1.59" stroke-linecap="round"/>
+<line x1="185.68" y1="56.06" x2="167.46" y2="60.83" stroke="#000000" stroke-width="1.59" stroke-linecap="round"/>
+<line x1="204.44" y1="78.07" x2="195.42" y2="61.16" stroke="#000000" stroke-width="1.59" stroke-linecap="round"/>
+<line x1="180.21" y1="71.68" x2="188.49" y2="87.19" stroke="#000000" stroke-width="1.59" stroke-linecap="round"/>
+<line x1="155.83" y1="78.07" x2="137.62" y2="73.26" stroke="#000000" stroke-width="1.59" stroke-linecap="round"/>
+<line x1="143.23" y1="54.44" x2="142.26" y2="36.00" stroke="#000000" stroke-width="1.59" stroke-linecap="round"/>
+<line x1="167.46" y1="60.83" x2="155.59" y2="38.60" stroke="#000000" stroke-width="1.59" stroke-linecap="round"/>
+<line x1="155.59" y1="38.60" x2="171.25" y2="29.56" stroke="#000000" stroke-width="1.59" stroke-linecap="round"/>
+<polygon points="246.59,109.72 232.38,132.49 236.77,134.83 247.77,110.35" fill="#000000" stroke="#000000" stroke-width="0.50" stroke-linejoin="round"/>
+<polygon points="186.14,134.31 210.83,129.68 209.56,124.87 185.80,133.02" fill="#000000" stroke="#000000" stroke-width="0.50" stroke-linejoin="round"/>
+<line x1="198.57" y1="110.03" x2="185.97" y2="133.66" stroke="#000000" stroke-width="1.59" stroke-linecap="round"/>
+<line x1="216.79" y1="114.81" x2="198.57" y2="110.03" stroke="#000000" stroke-width="1.59" stroke-linecap="round"/>
+<line x1="247.18" y1="110.03" x2="229.11" y2="114.80" stroke="#000000" stroke-width="1.59" stroke-linecap="round"/>
+<line x1="234.58" y1="133.66" x2="252.78" y2="128.85" stroke="#000000" stroke-width="1.59" stroke-linecap="round"/>
+<line x1="210.20" y1="127.27" x2="214.92" y2="144.89" stroke="#000000" stroke-width="1.59" stroke-linecap="round"/>
+<line x1="185.97" y1="133.66" x2="185.97" y2="152.14" stroke="#000000" stroke-width="1.59" stroke-linecap="round"/>
+<line x1="198.57" y1="110.03" x2="174.20" y2="116.47" stroke="#000000" stroke-width="1.59" stroke-linecap="round"/>
+<polygon points="315.01,80.84 291.25,72.69 289.98,77.50 314.67,82.13" fill="#000000" stroke="#000000" stroke-width="0.50" stroke-linejoin="round"/>
+<polygon points="253.04,58.17 264.04,82.65 268.43,80.31 254.22,57.54" fill="#000000" stroke="#000000" stroke-width="0.50" stroke-linejoin="round"/>
+<line x1="277.86" y1="64.24" x2="253.63" y2="57.86" stroke="#000000" stroke-width="1.59" stroke-linecap="round"/>
+<line x1="296.08" y1="59.47" x2="277.86" y2="64.24" stroke="#000000" stroke-width="1.59" stroke-linecap="round"/>
+<line x1="314.84" y1="81.48" x2="305.83" y2="64.58" stroke="#000000" stroke-width="1.59" stroke-linecap="round"/>
+<line x1="314.84" y1="81.48" x2="333.06" y2="76.70" stroke="#000000" stroke-width="1.59" stroke-linecap="round"/>
+<line x1="290.61" y1="75.09" x2="298.89" y2="90.60" stroke="#000000" stroke-width="1.59" stroke-linecap="round"/>
+<line x1="277.86" y1="64.24" x2="265.99" y2="42.01" stroke="#000000" stroke-width="1.59" stroke-linecap="round"/>
+<line x1="265.99" y1="42.01" x2="246.95" y2="42.01" stroke="#000000" stroke-width="1.59" stroke-linecap="round"/>
+<line x1="204.44" y1="78.07" x2="220.08" y2="67.64" stroke="#000000" stroke-width="1.59" stroke-linecap="round"/>
+<line x1="232.40" y1="62.25" x2="253.63" y2="57.86" stroke="#000000" stroke-width="1.59" stroke-linecap="round"/>
+<line x1="247.18" y1="110.03" x2="244.87" y2="83.62" stroke="#000000" stroke-width="1.59" stroke-linecap="round"/>
+<line x1="250.44" y1="78.18" x2="266.23" y2="81.48" stroke="#000000" stroke-width="1.59" stroke-linecap="round"/>
+<text x="172.37" y="30.90" text-anchor="start"><tspan font-family="Arial, Arial, sans-serif" font-size="14.00" fill="#000000">O</tspan><tspan font-family="Arial, Arial, sans-serif" font-size="14.00" fill="#000000">H</tspan></text>
+<text x="222.95" y="121.32" text-anchor="middle"><tspan font-family="Arial, Arial, sans-serif" font-size="14.00" fill="#000000">O</tspan></text>
+<text x="253.90" y="132.12" text-anchor="start"><tspan font-family="Arial, Arial, sans-serif" font-size="14.00" fill="#000000">O</tspan><tspan font-family="Arial, Arial, sans-serif" font-size="14.00" fill="#000000">H</tspan></text>
+<text x="211.68" y="156.51" text-anchor="start"><tspan font-family="Arial, Arial, sans-serif" font-size="14.00" fill="#000000">O</tspan><tspan font-family="Arial, Arial, sans-serif" font-size="14.00" fill="#000000">H</tspan></text>
+<text x="180.93" y="163.76" text-anchor="start"><tspan font-family="Arial, Arial, sans-serif" font-size="14.00" fill="#000000">O</tspan><tspan font-family="Arial, Arial, sans-serif" font-size="14.00" fill="#000000">H</tspan></text>
+<text x="302.24" y="62.76" text-anchor="middle"><tspan font-family="Arial, Arial, sans-serif" font-size="14.00" fill="#000000">O</tspan></text>
+<text x="333.76" y="80.55" text-anchor="start"><tspan font-family="Arial, Arial, sans-serif" font-size="14.00" fill="#000000">OMe</tspan></text>
+<text x="297.86" y="102.78" text-anchor="start"><tspan font-family="Arial, Arial, sans-serif" font-size="14.00" fill="#000000">NHAc</tspan></text>
+<text x="245.83" y="46.91" text-anchor="end"><tspan font-family="Arial, Arial, sans-serif" font-size="14.00" fill="#000000">H</tspan><tspan font-family="Arial, Arial, sans-serif" font-size="14.00" fill="#000000">O</tspan></text>
+<text x="226.24" y="68.43" text-anchor="middle"><tspan font-family="Arial, Arial, sans-serif" font-size="14.00" fill="#000000">O</tspan></text>
+<text x="244.28" y="81.80" text-anchor="middle"><tspan font-family="Arial, Arial, sans-serif" font-size="14.00" fill="#000000">O</tspan></text>
+<text x="191.84" y="59.34" text-anchor="middle"><tspan font-family="Arial, Arial, sans-serif" font-size="14.00" fill="#000000">O</tspan></text>
+<text x="187.04" y="98.81" text-anchor="start"><tspan font-family="Arial, Arial, sans-serif" font-size="14.00" fill="#000000">O</tspan><tspan font-family="Arial, Arial, sans-serif" font-size="14.00" fill="#000000">H</tspan></text>
+<text x="136.50" y="76.53" text-anchor="end"><tspan font-family="Arial, Arial, sans-serif" font-size="14.00" fill="#000000">H</tspan><tspan font-family="Arial, Arial, sans-serif" font-size="14.00" fill="#000000">O</tspan></text>
+<text x="146.95" y="34.18" text-anchor="end"><tspan font-family="Arial, Arial, sans-serif" font-size="14.00" fill="#000000">H</tspan><tspan font-family="Arial, Arial, sans-serif" font-size="14.00" fill="#000000">O</tspan></text>
+<line x1="155.83" y1="78.07" x2="180.21" y2="71.68" stroke="#000000" stroke-width="3.66" stroke-linecap="round"/>
+<line x1="210.20" y1="127.27" x2="234.58" y2="133.66" stroke="#000000" stroke-width="3.66" stroke-linecap="round"/>
+<line x1="266.23" y1="81.48" x2="290.61" y2="75.09" stroke="#000000" stroke-width="3.66" stroke-linecap="round"/>
+<text x="245.36" y="180.42" text-anchor="middle"><tspan font-family="Arial, Arial, sans-serif" font-size="14.00" fill="#000000" font-weight="bold">Lewis X (Gal</tspan><tspan font-family="Arial, Helvetica, sans-serif" font-size="14.00" fill="#000000" font-weight="bold">β</tspan><tspan font-family="Arial, Arial, sans-serif" font-size="14.00" fill="#000000" font-weight="bold">1-4[Fuc</tspan><tspan font-family="Arial, Helvetica, sans-serif" font-size="14.00" fill="#000000" font-weight="bold">α</tspan><tspan font-family="Arial, Arial, sans-serif" font-size="14.00" fill="#000000" font-weight="bold">1-3]GlcNAc</tspan><tspan font-family="Arial, Helvetica, sans-serif" font-size="14.00" fill="#000000" font-weight="bold">β</tspan><tspan font-family="Arial, Arial, sans-serif" font-size="14.00" fill="#000000" font-weight="bold">-OMe)</tspan></text>
+<text x="245.36" y="198.76" text-anchor="middle"><tspan font-family="Arial, Arial, sans-serif" font-size="14.00" fill="#000000">4C1 D-Gal / D-GlcNAc + 1C4 L-Fuc horizontal chair assembly</tspan></text>
+</svg>

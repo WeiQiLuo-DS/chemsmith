@@ -1,0 +1,449 @@
+"""Gate 1: Independent disk-reread chemical identity verification (zero self-check)."""
+
+from __future__ import annotations
+
+import math
+import xml.etree.ElementTree as ET
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Set, Tuple
+
+from rdkit import Chem
+from rdkit.Geometry import Point3D
+
+from ..core.ir import ChemIR, _perm_parity
+from ..scaffolds.furanose_haworth import FuranoseHaworthPlugin
+from ..scaffolds.pyranose_chair import PyranoseChairPlugin
+
+
+def _parse_xy(p_str: Optional[str]) -> Tuple[float, float]:
+    if not p_str:
+        return (0.0, 0.0)
+    parts = p_str.strip().split()
+    return (float(parts[0]), float(parts[1]))
+
+
+def _parse_order(o_str: Optional[str]) -> float:
+    if not o_str:
+        return 1.0
+    if o_str == "1.5":
+        return 1.5
+    try:
+        return float(o_str)
+    except ValueError:
+        return 1.0
+
+
+_ORD_TO_RDKIT = {
+    1.0: Chem.BondType.SINGLE,
+    1.5: Chem.BondType.AROMATIC,
+    2.0: Chem.BondType.DOUBLE,
+    3.0: Chem.BondType.TRIPLE,
+}
+
+
+def _extract_expanded_graph(
+    cdxml_path: Path,
+    ball_stitch_info: Optional[Dict[str, Any]] = None,
+) -> Tuple[Dict[str, Dict[str, Any]], List[Dict[str, Any]], List[Tuple[str, str, str]]]:
+    """Read CDXML from disk and expand all NodeType='Fragment' nodes via ExternalConnectionPoint."""
+    root = ET.parse(str(cdxml_path)).getroot()
+    nodes: Dict[str, Dict[str, Any]] = {}
+    bonds: List[Dict[str, Any]] = []
+    rewire: Dict[str, str] = {}
+
+    def walk_fragment(frag_elem: ET.Element, frag_idx: int) -> None:
+        for child in frag_elem:
+            if child.tag == "n":
+                nid = child.attrib["id"]
+                x, y = _parse_xy(child.attrib.get("p"))
+                nt = child.attrib.get("NodeType", "")
+                if nt == "Fragment":
+                    sub_frag = child.find("fragment")
+                    if sub_frag is not None:
+                        ext_ids: Set[str] = set()
+                        sub_nodes: Dict[str, Dict[str, Any]] = {}
+                        sub_bonds: List[Dict[str, Any]] = []
+                        for sc in sub_frag:
+                            if sc.tag == "n":
+                                sid = sc.attrib["id"]
+                                sx, sy = _parse_xy(sc.attrib.get("p"))
+                                snt = sc.attrib.get("NodeType", "")
+                                if snt == "ExternalConnectionPoint":
+                                    ext_ids.add(sid)
+                                else:
+                                    sub_nodes[sid] = {
+                                        "id": sid,
+                                        "x": sx,
+                                        "y": sy,
+                                        "element": int(sc.attrib.get("Element", "6")),
+                                        "charge": int(sc.attrib.get("Charge", "0")),
+                                        "isotope": int(sc.attrib["Isotope"]) if "Isotope" in sc.attrib else None,
+                                        "radical": 1 if sc.attrib.get("Radical") == "Doublet" else 0,
+                                        "custom_text": None,
+                                        "frag_idx": frag_idx,
+                                    }
+                            elif sc.tag == "b":
+                                sub_bonds.append({
+                                    "id": sc.attrib.get("id", ""),
+                                    "b": sc.attrib["B"],
+                                    "e": sc.attrib["E"],
+                                    "order": _parse_order(sc.attrib.get("Order")),
+                                    "display": sc.attrib.get("Display", ""),
+                                })
+                        # Locate internal atom connected to ExternalConnectionPoint
+                        int_attach = None
+                        kept_sub_bonds = []
+                        for sb in sub_bonds:
+                            if sb["b"] in ext_ids and sb["e"] in sub_nodes:
+                                int_attach = sb["e"]
+                            elif sb["e"] in ext_ids and sb["b"] in sub_nodes:
+                                int_attach = sb["b"]
+                            else:
+                                kept_sub_bonds.append(sb)
+                        if int_attach is not None:
+                            nodes.update(sub_nodes)
+                            bonds.extend(kept_sub_bonds)
+                            rewire[nid] = int_attach
+                            continue
+                custom_txt = child.attrib.get("GenericName")
+                if not custom_txt:
+                    t_child = child.find("t")
+                    if t_child is not None and nt in ("GenericNickname", "Nickname"):
+                        custom_txt = "".join(s.text or "" for s in t_child.findall(".//s")).strip()
+                nodes[nid] = {
+                    "id": nid,
+                    "x": x,
+                    "y": y,
+                    "element": 0 if nt == "GenericNickname" or custom_txt else int(child.attrib.get("Element", "6")),
+                    "charge": int(child.attrib.get("Charge", "0")),
+                    "isotope": int(child.attrib["Isotope"]) if "Isotope" in child.attrib else None,
+                    "radical": 1 if child.attrib.get("Radical") == "Doublet" else 0,
+                    "custom_text": custom_txt,
+                    "frag_idx": frag_idx,
+                }
+            elif child.tag == "b":
+                bonds.append({
+                    "id": child.attrib.get("id", ""),
+                    "b": child.attrib["B"],
+                    "e": child.attrib["E"],
+                    "order": _parse_order(child.attrib.get("Order")),
+                    "display": child.attrib.get("Display", ""),
+                })
+
+    page = root.find("page")
+    if page is None:
+        return nodes, bonds, []
+    top_frags = list(page.findall("fragment"))
+    for fidx, frag in enumerate(top_frags):
+        walk_fragment(frag, fidx)
+
+    # Rewire main bonds pointing to expanded superatoms
+    for b in bonds:
+        b["b"] = rewire.get(b["b"], b["b"])
+        b["e"] = rewire.get(b["e"], b["e"])
+
+    # Handle DisplayIntent.balls legend box stitching (works whether in 1 <fragment> or multiple!)
+    pending_stitches: List[Tuple[str, str, str]] = []  # (stub_id, legend_root_id, main_attach_id)
+    stub_ids = [nid for nid, nd in nodes.items() if nd.get("custom_text") == "R" or nd.get("element") == 0]
+    if stub_ids and ball_stitch_info:
+        adj: Dict[str, List[str]] = {nid: [] for nid in nodes}
+        for b in bonds:
+            if b["b"] in adj and b["e"] in adj:
+                adj[b["b"]].append(b["e"])
+                adj[b["e"]].append(b["b"])
+
+        def _component(start: str) -> Set[str]:
+            comp: Set[str] = set()
+            q = [start]
+            while q:
+                c = q.pop()
+                if c in comp:
+                    continue
+                comp.add(c)
+                for nb in adj.get(c, []):
+                    if nb not in comp:
+                        q.append(nb)
+            return comp
+
+        lines = [g for g in page.findall("graphic") if g.attrib.get("GraphicType") == "Line"]
+        line_pts: List[Tuple[float, float]] = []
+        for ln in lines:
+            bb = ln.attrib.get("BoundingBox", "").split()
+            if len(bb) >= 4:
+                x1, y1, x2, y2 = map(float, bb[:4])
+                line_pts.extend([(x1, y1), (x2, y2)])
+
+        for st_id in stub_ids:
+            st_comp = _component(st_id)
+            st_bonds = [b for b in bonds if b["b"] == st_id or b["e"] == st_id]
+            if len(st_bonds) != 1:
+                continue
+            sb = st_bonds[0]
+            legend_root = sb["e"] if sb["b"] == st_id else sb["b"]
+            main_candidates = [
+                nid for nid, nd in nodes.items()
+                if nid not in st_comp and any(math.hypot(nd["x"] - lx, nd["y"] - ly) < 1.5 for lx, ly in line_pts)
+            ]
+            if main_candidates:
+                main_attach = sorted(main_candidates)[0]
+                nodes[st_id]["element"] = 17
+                pending_stitches.append((st_id, legend_root, main_attach))
+
+    return nodes, bonds, pending_stitches
+
+
+def _find_simple_cycles(nodes: Dict[str, Any], bonds: List[Dict[str, Any]], length: int) -> List[List[str]]:
+    adj: Dict[str, List[str]] = {nid: [] for nid in nodes}
+    for b in bonds:
+        u, v = b["b"], b["e"]
+        if u in adj and v in adj and v not in adj[u]:
+            adj[u].append(v)
+            adj[v].append(u)
+
+    found: Set[Tuple[str, ...]] = set()
+    cycles: List[List[str]] = []
+
+    def dfs(start: str, path: List[str]):
+        cur = path[-1]
+        if len(path) == length:
+            if start in adj[cur]:
+                key = tuple(sorted(path))
+                if key not in found:
+                    found.add(key)
+                    cycles.append(list(path))
+            return
+        for nxt in adj[cur]:
+            if nxt not in path and nxt >= start:
+                dfs(start, path + [nxt])
+
+    for nid in sorted(nodes.keys()):
+        dfs(nid, [nid])
+    return cycles
+
+
+def _chiral_tag_from_star(
+    star: Dict[str, Any],
+    bond_nbr_ids: List[str],
+) -> Tuple[Chem.ChiralType, bool]:
+    """Compute exact RDKit ChiralTag for atom whose RDKit bond iteration matches bond_nbr_ids."""
+    rw = Chem.RWMol()
+    c_idx = rw.AddAtom(Chem.Atom(6))
+    pos = {c_idx: star["center"]}
+    distinct_z = [9, 17, 35, 53]
+    for k, nb_id in enumerate(bond_nbr_ids):
+        if nb_id not in star["neighbors"]:
+            return Chem.ChiralType.CHI_UNSPECIFIED, False
+        n_idx = rw.AddAtom(Chem.Atom(distinct_z[k % 4]))
+        rw.AddBond(c_idx, n_idx, Chem.BondType.SINGLE)
+        pos[n_idx] = star["neighbors"][nb_id]
+    added_h = False
+    if len(bond_nbr_ids) == 3 and star.get("implicit_h") is not None:
+        h_idx = rw.AddAtom(Chem.Atom(1))
+        rw.AddBond(c_idx, h_idx, Chem.BondType.SINGLE)
+        pos[h_idx] = star["implicit_h"]
+        added_h = True
+
+    mol = rw.GetMol()
+    conf = Chem.Conformer(mol.GetNumAtoms())
+    for k, p in pos.items():
+        conf.SetAtomPosition(k, Point3D(*p))
+    mol.AddConformer(conf, assignId=True)
+    Chem.SanitizeMol(mol)
+    Chem.AssignStereochemistryFrom3D(mol)
+    return mol.GetAtomWithIdx(c_idx).GetChiralTag(), added_h
+
+
+def run_identity_gate(
+    cdxml_path: str | Path,
+    expected_ir: ChemIR,
+    ball_stitch_info: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """Independent Gate 1: re-read disk CDXML, expand Fragment/ball, lift 3D, check InChIKey."""
+    path = Path(cdxml_path)
+    nodes, bonds, pending_stitches = _extract_expanded_graph(path, ball_stitch_info=ball_stitch_info)
+
+    # Non-closed-shell topology/conservation gate (organometallics, radicals, generic R groups)
+    if expected_ir.has_non_closed_shell_features():
+        exp_has_explicit_h = any(a.element == "H" for a in expected_ir.atoms)
+        if exp_has_explicit_h:
+            eff_nodes = nodes
+            eff_bonds = bonds
+        else:
+            disp_h_ids = {nid for nid, nd in nodes.items() if nd.get("element") == 1}
+            eff_nodes = {nid: nd for nid, nd in nodes.items() if nid not in disp_h_ids}
+            eff_bonds = [b for b in bonds if b["b"] not in disp_h_ids and b["e"] not in disp_h_ids]
+        exp_counts = expected_ir.identity.get("atom_counts", {})
+        pt = Chem.GetPeriodicTable()
+        act_counts: Dict[str, int] = {}
+        for nd in eff_nodes.values():
+            el = nd["element"]
+            sym = nd.get("custom_text") or (pt.GetElementSymbol(el) if el > 0 else "R")
+            act_counts[sym] = act_counts.get(sym, 0) + 1
+        ok = len(eff_nodes) == len(expected_ir.atoms) and len(eff_bonds) == len(expected_ir.bonds)
+        return {
+            "ok": ok,
+            "mode": "non_closed_shell",
+            "expected_counts": exp_counts,
+            "actual_counts": act_counts,
+            "errors": [] if ok else [f"Graph size mismatch: got ({len(eff_nodes)} nodes, {len(eff_bonds)} bonds) vs expected ({len(expected_ir.atoms)}, {len(expected_ir.bonds)})"],
+        }
+
+    # 1. Detect scaffold rings on disk graph and obtain exact 3D stars
+    pyr_plugin = PyranoseChairPlugin()
+    fur_plugin = FuranoseHaworthPlugin()
+    stars: Dict[str, Dict[str, Any]] = {}
+
+    for cyc6 in _find_simple_cycles(nodes, bonds, 6):
+        s = pyr_plugin.lift_3d(nodes, bonds, cyc6)
+        if s:
+            stars.update(s)
+
+    for cyc5 in _find_simple_cycles(nodes, bonds, 5):
+        if any(c in stars for c in cyc5):
+            continue
+        s = fur_plugin.lift_3d(nodes, bonds, cyc5)
+        if s:
+            stars.update(s)
+
+    wavy_nodes: Set[str] = set()
+    for b in bonds:
+        if (b.get("display") or "").lower() == "wavy":
+            wavy_nodes.add(b["b"])
+            wavy_nodes.add(b["e"])
+    for w_id in wavy_nodes:
+        stars.pop(w_id, None)
+
+    # 2. Construct RDKit Mol with 2D conformer + bond dirs for non-scaffold centers
+    rw = Chem.RWMol()
+    nid_to_idx: Dict[str, int] = {}
+    for nid, nd in nodes.items():
+        el = int(nd["element"])
+        if el <= 0:
+            return {"ok": False, "errors": [f"Unresolved non-element node {nid} in closed-shell Gate 1"]}
+        a = Chem.Atom(el)
+        if nd.get("charge"):
+            a.SetFormalCharge(int(nd["charge"]))
+        if nd.get("isotope"):
+            a.SetIsotope(int(nd["isotope"]))
+        if nd.get("radical"):
+            a.SetNumRadicalElectrons(int(nd["radical"]))
+        nid_to_idx[nid] = rw.AddAtom(a)
+
+    for b in bonds:
+        bt = _ORD_TO_RDKIT.get(float(b["order"]), Chem.BondType.SINGLE)
+        u_i = nid_to_idx[b["b"]]
+        v_i = nid_to_idx[b["e"]]
+        disp = (b.get("display") or "").lower()
+        if disp == "wedgeend":
+            # Arrow points from E -> B in ChemDraw WedgeEnd! Swap begin/end for RDKit BEGINWEDGE.
+            rw.AddBond(v_i, u_i, bt)
+            rb = rw.GetBondBetweenAtoms(v_i, u_i)
+            if b["b"] not in stars and b["e"] not in stars:
+                rb.SetBondDir(Chem.BondDir.BEGINWEDGE)
+        elif disp == "wedgedhashend":
+            rw.AddBond(v_i, u_i, bt)
+            rb = rw.GetBondBetweenAtoms(v_i, u_i)
+            if b["b"] not in stars and b["e"] not in stars:
+                rb.SetBondDir(Chem.BondDir.BEGINDASH)
+        else:
+            rw.AddBond(u_i, v_i, bt)
+            rb = rw.GetBondBetweenAtoms(u_i, v_i)
+            if disp == "wavy":
+                rb.SetBondDir(Chem.BondDir.UNKNOWN)
+            elif b["b"] not in stars and b["e"] not in stars:
+                if disp == "wedgebegin":
+                    rb.SetBondDir(Chem.BondDir.BEGINWEDGE)
+                elif disp in ("wedgedhashbegin", "hash"):
+                    rb.SetBondDir(Chem.BondDir.BEGINDASH)
+
+    # First assign 2D conformer (y-up!) & detect 2D wedge/hash stereo and E/Z double bonds
+    idx_to_nid = {v: k for k, v in nid_to_idx.items()}
+    mol = rw.GetMol()
+    conf2d = Chem.Conformer(mol.GetNumAtoms())
+    for nid, ix in nid_to_idx.items():
+        conf2d.SetAtomPosition(ix, Point3D(nodes[nid]["x"], -nodes[nid]["y"], 0.0))
+    conf_id = mol.AddConformer(conf2d, assignId=True)
+    Chem.SanitizeMol(mol)
+    Chem.DetectBondStereoChemistry(mol, mol.GetConformer(conf_id))
+    Chem.AssignChiralTypesFromBondDirs(mol, conf_id)
+    for w_id in wavy_nodes:
+        if w_id in nid_to_idx:
+            mol.GetAtomWithIdx(nid_to_idx[w_id]).SetChiralTag(Chem.ChiralType.CHI_UNSPECIFIED)
+
+    # Now override scaffold ring centers with exact 3D star chiral tags!
+    rw2 = Chem.RWMol(mol)
+    added_h_centers: List[Tuple[str, int, Chem.ChiralType]] = []
+    for cid, star in stars.items():
+        c_idx = nid_to_idx[cid]
+        atom = rw2.GetAtomWithIdx(c_idx)
+        cur_nbr_ids = [idx_to_nid[b.GetOtherAtom(atom).GetIdx()] for b in atom.GetBonds()]
+        tag, needs_h = _chiral_tag_from_star(star, cur_nbr_ids)
+        if needs_h:
+            h_idx = rw2.AddAtom(Chem.Atom(1))
+            rw2.AddBond(c_idx, h_idx, Chem.BondType.SINGLE)
+            added_h_centers.append((cid, c_idx, tag))
+        else:
+            atom.SetChiralTag(tag)
+
+    # For any star center that added an explicit H at the end of its bond list, bond order is [cur_nbrs..., H], matching mini-mol!
+    for _, c_idx, tag in added_h_centers:
+        rw2.GetAtomWithIdx(c_idx).SetChiralTag(tag)
+
+    # Perform pending legend-box ball stitches while preserving exact ChiralTag parity on legend_root!
+    stub_indices_to_remove: List[int] = []
+    for st_id, legend_root, main_attach in pending_stitches:
+        st_idx = nid_to_idx[st_id]
+        lr_idx = nid_to_idx[legend_root]
+        ma_idx = nid_to_idx[main_attach]
+        lr_atom = rw2.GetAtomWithIdx(lr_idx)
+        before_nbrs = [b.GetOtherAtom(lr_atom).GetIdx() for b in lr_atom.GetBonds()]
+        before_tag = lr_atom.GetChiralTag()
+        rw2.RemoveBond(lr_idx, st_idx)
+        rw2.AddBond(lr_idx, ma_idx, Chem.BondType.SINGLE)
+        after_nbrs = [b.GetOtherAtom(lr_atom).GetIdx() for b in lr_atom.GetBonds()]
+        expected_nbrs = [ma_idx if x == st_idx else x for x in before_nbrs]
+        if before_tag in (Chem.ChiralType.CHI_TETRAHEDRAL_CW, Chem.ChiralType.CHI_TETRAHEDRAL_CCW):
+            if _perm_parity(expected_nbrs, after_nbrs) % 2 == 1:
+                before_tag = (
+                    Chem.ChiralType.CHI_TETRAHEDRAL_CCW
+                    if before_tag == Chem.ChiralType.CHI_TETRAHEDRAL_CW
+                    else Chem.ChiralType.CHI_TETRAHEDRAL_CW
+                )
+            lr_atom.SetChiralTag(before_tag)
+        stub_indices_to_remove.append(st_idx)
+
+    for st_idx in sorted(stub_indices_to_remove, reverse=True):
+        rw2.RemoveAtom(st_idx)
+
+    mol_final = rw2.GetMol()
+    # Clean away wedge/hash BondDir before RemoveHs, preserving ENDUPRIGHT/ENDDOWNRIGHT double-bond dirs!
+    for b in mol_final.GetBonds():
+        if b.GetBondDir() in (Chem.BondDir.BEGINWEDGE, Chem.BondDir.BEGINDASH, Chem.BondDir.UNKNOWN):
+            b.SetBondDir(Chem.BondDir.NONE)
+
+    mol_no_h = Chem.RemoveHs(mol_final)
+    Chem.SanitizeMol(mol_no_h)
+    Chem.AssignStereochemistry(mol_no_h, cleanIt=True, force=True)
+
+    actual_ik = Chem.MolToInchiKey(mol_no_h)
+    actual_smi = Chem.MolToSmiles(mol_no_h, isomericSmiles=True)
+    expected_ik = expected_ir.identity.get("inchikey", "")
+    expected_smi = expected_ir.identity.get("smiles", "")
+    ok = (actual_ik == expected_ik) and bool(expected_ik)
+
+    errors: List[str] = []
+    if not ok:
+        errors.append(
+            f"GATE1_IDENTITY_MISMATCH: expected InChIKey={expected_ik} ({expected_smi}), "
+            f"got {actual_ik} ({actual_smi})"
+        )
+
+    return {
+        "ok": ok,
+        "expected_inchikey": expected_ik,
+        "actual_inchikey": actual_ik,
+        "expected_smiles": expected_smi,
+        "actual_smiles": actual_smi,
+        "scaffold_centers_lifted": sorted(stars.keys()),
+        "errors": errors,
+    }

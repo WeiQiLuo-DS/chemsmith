@@ -1,0 +1,48 @@
+output: 09_halogen_migration.cdxml
+style_pack: standard_acs
+items:
+  - smiles: "CC(Br)CC[CH]c1ccccc1"
+  - ir:
+      atoms:
+        - { id: c0, element: C }
+        - { id: c1, element: C }
+        - { id: c2, element: C }
+        - { id: c3, element: C }
+        - { id: c4, element: C }
+        - { id: br, element: Br, radical: 1 }
+        - { id: ph, element: "*", label: "Ph" }
+      bonds:
+        - { id: b0, a: c1, b: c0 }
+        - { id: b1, a: c1, b: c2 }
+        - { id: b2, a: c2, b: c3 }
+        - { id: b3, a: c3, b: c4 }
+        - { id: b4, a: c4, b: ph }
+        - { id: b5, a: c1, b: br, kind: partial, order: 1.0 }
+        - { id: b6, a: c4, b: br, kind: partial, order: 1.0 }
+  - smiles: "C[CH]CCC(Br)c1ccccc1"
+annotations:
+  - kind: bracket
+    mol: 1
+    pad_pt: 5.5
+    superscript: "‡"
+scene:
+  kind: reaction
+  per_molecule_intents:
+    - highlights:
+        - { atoms: ["a3"], style: "halo", color: "highlight_peach", radius_bl: 0.42 }
+    - highlights:
+        - { atoms: ["br"], style: "halo", color: "highlight_peach", radius_bl: 0.42 }
+    - highlights:
+        - { atoms: ["a6"], style: "halo", color: "highlight_peach", radius_bl: 0.42 }
+  arrows:
+    - reagent: "1,4-Br radical shift"
+      condition: "5-exo-type TS"
+      style: dashed
+      length_bl: 3.4
+    - reagent: "C–Br bond formation"
+      condition: "ring opening"
+      length_bl: 3.4
+  titles:
+    - "γ-Bromo Alkyl Radical"
+    - "Cyclic Bridged TS"
+    - "Migrated Benzylic Bromide"

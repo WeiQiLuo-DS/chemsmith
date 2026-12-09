@@ -1,0 +1,1640 @@
+"""Pyranose chair scaffold plugin: level symmetric 4C1 / 1C4 / 2C5 chairs & 3D lift."""
+
+from __future__ import annotations
+
+import math
+from typing import Any, Dict, List, Optional, Set, Tuple
+
+from rdkit import Chem
+from rdkit.Chem import AllChem
+
+from ..core.ir import ChemIR, ir_to_rdkit
+from .base import ExocyclicSite, LockedSubgraph, ScaffoldMatch
+
+
+from .templates import (
+    CHAIR_1C4_REL,
+    CHAIR_1C4_XFLIP_REL,
+    CHAIR_4C1_REL,
+    CHAIR_4C1_XFLIP_REL,
+    HALF_CHAIR_4H5_REL,
+    HALF_CHAIR_4H5_XFLIP_REL,
+    HALF_CHAIR_5H4_REL,
+    HALF_CHAIR_5H4_XFLIP_REL,
+    OXO_HALF_CHAIR_3H4_REL,
+    OXO_HALF_CHAIR_3H4_XFLIP_REL,
+    OXO_HALF_CHAIR_4H3_REL,
+    OXO_HALF_CHAIR_4H3_XFLIP_REL,
+    get_pyranose_template,
+)
+
+_STANDARD_NON_METALS = {
+    "H", "B", "C", "N", "O", "F", "Si", "P", "S", "Cl", "As", "Se", "Br", "Te", "I",
+}
+
+
+def _ir_to_proxy_rdkit(ir: ChemIR) -> Tuple[Chem.Mol, Dict[str, int]]:
+    """Convert any ChemIR (including radicals, generic R/*, and metals) into a read-only closed-shell proxy Mol for 3D face detection."""
+    if not ir.has_non_closed_shell_features():
+        return ir_to_rdkit(ir)
+    from ..core.ir import _BOND_ORDER_MAP, _perm_parity
+
+    deg_map: Dict[str, float] = {a.id: 0.0 for a in ir.atoms}
+    for b in ir.bonds:
+        if b.kind not in ("hbond", "ionic"):
+            bo = float(b.order or 1.0)
+            deg_map[b.a] = deg_map.get(b.a, 0.0) + bo
+            deg_map[b.b] = deg_map.get(b.b, 0.0) + bo
+
+    rw = Chem.RWMol()
+    id_to_idx: Dict[str, int] = {}
+    proxy_substituted: Set[str] = set()
+    for a in ir.atoms:
+        sym = a.element
+        if sym in ("*", "R", "X", "M") or sym not in _STANDARD_NON_METALS:
+            proxy_substituted.add(a.id)
+            lbl_u = (a.label or "").strip().lstrip("([").upper()
+            if deg_map.get(a.id, 0) <= 1:
+                if lbl_u.startswith(("O", "PG", "PO")):
+                    z = 8
+                elif lbl_u.startswith("N"):
+                    z = 7
+                elif lbl_u.startswith("S"):
+                    z = 16
+                else:
+                    z = 9
+            else:
+                z = 6
+            atom = Chem.Atom(z)
+        else:
+            pt = Chem.GetPeriodicTable()
+            z = pt.GetAtomicNumber(sym)
+            atom = Chem.Atom(z if z > 0 else 6)
+            if a.charge:
+                atom.SetFormalCharge(int(a.charge))
+            if a.isotope is not None:
+                atom.SetIsotope(int(a.isotope))
+            if a.explicit_h is not None:
+                atom.SetNoImplicit(True)
+                atom.SetNumExplicitHs(int(a.explicit_h))
+        atom.SetProp("_ir_id", a.id)
+        id_to_idx[a.id] = rw.AddAtom(atom)
+
+    for b in ir.bonds:
+        if b.kind in ("hbond", "ionic"):
+            continue
+        bt = Chem.BondType.SINGLE if b.kind in ("dative", "partial") else _BOND_ORDER_MAP.get(float(b.order), Chem.BondType.SINGLE)
+        rw.AddBond(id_to_idx[b.a], id_to_idx[b.b], bt)
+
+    deferred_cip: List[Any] = []
+    for st in ir.stereo:
+        if st.kind == "tetrahedral" and st.atoms:
+            cid = st.atoms[0]
+            if cid not in id_to_idx:
+                continue
+            parity = st.params.get("parity")
+            nbr_order = st.params.get("nbr_order")
+            if parity in ("CW", "CCW"):
+                cidx = id_to_idx[cid]
+                atom = rw.GetAtomWithIdx(cidx)
+                actual_nbrs = [b.GetOtherAtom(atom).GetIdx() for b in atom.GetBonds()]
+                tag = Chem.ChiralType.CHI_TETRAHEDRAL_CW if parity == "CW" else Chem.ChiralType.CHI_TETRAHEDRAL_CCW
+                if nbr_order and len(nbr_order) == len(actual_nbrs):
+                    mapped_order = [id_to_idx[nid] for nid in nbr_order if nid in id_to_idx]
+                    if set(mapped_order) == set(actual_nbrs) and len(mapped_order) == len(actual_nbrs):
+                        if _perm_parity(mapped_order, actual_nbrs) % 2 == 1:
+                            tag = (
+                                Chem.ChiralType.CHI_TETRAHEDRAL_CCW
+                                if tag == Chem.ChiralType.CHI_TETRAHEDRAL_CW
+                                else Chem.ChiralType.CHI_TETRAHEDRAL_CW
+                            )
+                atom.SetChiralTag(tag)
+            elif st.value in ("R", "S") and cid not in proxy_substituted:
+                deferred_cip.append(st)
+
+    mol = rw.GetMol()
+    try:
+        Chem.SanitizeMol(mol)
+    except Exception:
+        Chem.SanitizeMol(
+            mol,
+            sanitizeOps=Chem.SanitizeFlags.SANITIZE_ALL ^ Chem.SanitizeFlags.SANITIZE_PROPERTIES,
+        )
+    if deferred_cip:
+        for st in deferred_cip:
+            mol.GetAtomWithIdx(id_to_idx[st.atoms[0]]).SetChiralTag(Chem.ChiralType.CHI_TETRAHEDRAL_CW)
+        Chem.AssignStereochemistry(mol, cleanIt=True, force=True)
+        for _ in range(3):
+            cip_map = dict(Chem.FindMolChiralCenters(mol, force=True, includeUnassigned=True, includeCIP=True))
+            changed = False
+            for st in deferred_cip:
+                cidx = id_to_idx[st.atoms[0]]
+                got = cip_map.get(cidx, "?")
+                if got in ("R", "S") and got != st.value:
+                    mol.GetAtomWithIdx(cidx).InvertChirality()
+                    changed = True
+            if not changed:
+                break
+            Chem.AssignStereochemistry(mol, cleanIt=True, force=True)
+    else:
+        Chem.AssignStereochemistry(mol, cleanIt=True, force=True)
+    return mol, id_to_idx
+
+
+def _adiff_deg(a: float, b: float) -> float:
+    return abs((a - b + 180.0) % 360.0 - 180.0)
+
+
+def derive_chair_exo_priors(
+    rel_verts: Dict[str, Tuple[float, float]],
+    is_xflip: bool = False,
+    *,
+    oxocarbenium: bool = False,
+    is_1c4: bool = False,
+) -> Dict[str, Dict[str, Tuple[Tuple[float, ...], float, bool]]]:
+    """Derive vertical axial and parallel-projected equatorial lobes purely from 6 ring vertices.
+
+    Returns role -> {"up": (lobe_degs_tuple, base_len_bl, is_axial), "down": (...)},
+    where "up"/"down" always denote TRUE chemical top/bottom faces.
+    """
+    roles = ("O5", "C1", "C2", "C3", "C4", "C5")
+    pts = [rel_verts[r] for r in roles]
+    cx = sum(p[0] for p in pts) / 6.0
+    cy = sum(p[1] for p in pts) / 6.0
+    out: Dict[str, Dict[str, Tuple[Tuple[float, ...], float, bool]]] = {}
+
+    for k in range(1, 6):
+        role = roles[k]
+        p_prev, p_cur, p_next = pts[(k - 1) % 6], pts[k], pts[(k + 1) % 6]
+
+        # 1. Axial bond: strict vertical perpendicular to ring chord plane (screen y-down)
+        # In 4H3 / 3H4 oxocarbenium half-chairs, C2/O5 bow flatten C5-O5=C1-C2 without inverting true 3D top/bottom face parity!
+        if oxocarbenium:
+            ref_chair = (CHAIR_1C4_XFLIP_REL if is_1c4 else CHAIR_4C1_XFLIP_REL) if is_xflip else (CHAIR_1C4_REL if is_1c4 else CHAIR_4C1_REL)
+            rp_prev, rp_cur, rp_next = ref_chair[roles[(k - 1) % 6]], ref_chair[role], ref_chair[roles[(k + 1) % 6]]
+            ax_screen_down = rp_cur[1] > 0.5 * (rp_prev[1] + rp_next[1])
+        else:
+            ymid = 0.5 * (p_prev[1] + p_next[1])
+            ax_screen_down = p_cur[1] > ymid
+        ax_deg = +90.0 if ax_screen_down else -90.0
+
+        # 2. Equatorial bond: parallel to next-nearest ring edges, pointing outward from ring centroid
+        p_a, p_b = pts[(k + 1) % 6], pts[(k + 2) % 6]
+        dx, dy = p_b[0] - p_a[0], p_b[1] - p_a[1]
+        ln = math.hypot(dx, dy) or 1.0
+        ux, uy = dx / ln, dy / ln
+        d_plus = math.hypot(p_cur[0] + ux - cx, p_cur[1] + uy - cy)
+        d_minus = math.hypot(p_cur[0] - ux - cx, p_cur[1] - uy - cy)
+        if d_minus > d_plus:
+            ux, uy = -ux, -uy
+        eq_deg = math.degrees(math.atan2(uy, ux))
+
+        # 3. Check central-crease geometry & avoid collinearity with flattened half-chair ring extensions
+        ext1 = math.degrees(math.atan2(p_cur[1] - p_prev[1], p_cur[0] - p_prev[0]))
+        ext2 = math.degrees(math.atan2(p_cur[1] - p_next[1], p_cur[0] - p_next[0]))
+        if oxocarbenium and min(_adiff_deg(eq_deg, ext1), _adiff_deg(eq_deg, ext2)) < 16.0:
+            eq_deg = +152.0 if (eq_deg < 0 and eq_deg < -90.0) else (-152.0 if eq_deg > 90.0 else eq_deg)
+        if oxocarbenium and role == "C2" and not is_1c4:
+            eq_deg = -68.0 if is_xflip else +68.0
+        min_ext_ax = min(_adiff_deg(ax_deg, ext1), _adiff_deg(ax_deg, ext2))
+        if min_ext_ax > 60.0:
+            # Reflected alternative equatorial lobe across vertical axis (for avoiding anomeric/neighboring axial crowding)
+            alt_deg = (105.0 if eq_deg > 0 else -105.0) if abs(eq_deg) < 90.0 else (75.0 if eq_deg > 0 else -75.0)
+            eq_lobes = (round(eq_deg, 1), alt_deg)
+        else:
+            eq_lobes = (round(eq_deg, 1),)
+
+        # Crossing axial bonds get slightly longer base length so they emerge cleanly past crossed ring edge
+        is_cross_ax = (min_ext_ax > 60.0)
+        ax_len = (1.22 if ax_screen_down else 1.18) if is_cross_ax else 1.00
+
+        # Map screen-up vs screen-down to true chemical "up" vs "down"
+        ax_is_chem_up = ax_screen_down if is_xflip else (not ax_screen_down)
+        if ax_is_chem_up:
+            out[role] = {
+                "up": ((ax_deg,), ax_len, True),
+                "down": (eq_lobes, 1.00, False),
+            }
+        else:
+            out[role] = {
+                "up": (eq_lobes, 1.00, False),
+                "down": ((ax_deg,), ax_len, True),
+            }
+    return out
+
+
+def chair_exo_lobes(
+    conformer: str = "4C1",
+    view: str = "default",
+    *,
+    glycal: bool = False,
+    oxocarbenium: bool = False,
+) -> Dict[str, Dict[str, Tuple[Tuple[float, ...], float, bool]]]:
+    is_1c4 = conformer in ("1C4", "2C5", "5H4")
+    is_xflip = view == "x_flip"
+    if glycal:
+        if is_xflip:
+            verts = HALF_CHAIR_5H4_XFLIP_REL if is_1c4 else HALF_CHAIR_4H5_XFLIP_REL
+        else:
+            verts = HALF_CHAIR_5H4_REL if is_1c4 else HALF_CHAIR_4H5_REL
+    elif oxocarbenium:
+        if is_xflip:
+            verts = OXO_HALF_CHAIR_3H4_XFLIP_REL if is_1c4 else OXO_HALF_CHAIR_4H3_XFLIP_REL
+        else:
+            verts = OXO_HALF_CHAIR_3H4_REL if is_1c4 else OXO_HALF_CHAIR_4H3_REL
+    elif is_xflip:
+        verts = CHAIR_1C4_XFLIP_REL if is_1c4 else CHAIR_4C1_XFLIP_REL
+    else:
+        verts = CHAIR_1C4_REL if is_1c4 else CHAIR_4C1_REL
+    return derive_chair_exo_priors(verts, is_xflip=is_xflip, oxocarbenium=oxocarbenium, is_1c4=is_1c4)
+
+
+# Canonical primary exocyclic bond vectors derived from 3D projection laws (angle_deg_y_down, length_bl)
+EXOCYCLIC_4C1: Dict[str, Dict[str, Tuple[float, float]]] = {
+    role: {face: (lobes[0], blen) for face, (lobes, blen, _) in fdict.items()}
+    for role, fdict in chair_exo_lobes("4C1", "default").items()
+}
+
+EXOCYCLIC_1C4: Dict[str, Dict[str, Tuple[float, float]]] = {
+    role: {face: (lobes[0], blen) for face, (lobes, blen, _) in fdict.items()}
+    for role, fdict in chair_exo_lobes("1C4", "default").items()
+}
+
+
+def _unit_vec(deg_y_down: float) -> Tuple[float, float]:
+    rad = math.radians(deg_y_down)
+    return (math.cos(rad), math.sin(rad))
+
+
+def _dist(a: Tuple[float, float], b: Tuple[float, float]) -> float:
+    return math.hypot(a[0] - b[0], a[1] - b[1])
+
+
+def _detect_up_down_via_3d_embed(
+    mol: Chem.Mol,
+    ring_ordered: List[int],  # [O5, C1, C2, C3, C4, C5]
+    id_to_idx: Dict[str, int],
+) -> Dict[int, List[Tuple[int, bool]]]:
+    """Use one distance-geometry 3D embed + ring surface normal to read exact UP/DOWN per ring carbon."""
+    m3 = Chem.AddHs(Chem.Mol(mol))
+    params = AllChem.ETKDGv3()
+    params.randomSeed = 42
+    rc = AllChem.EmbedMolecule(m3, params)
+    if rc != 0:
+        rc = AllChem.EmbedMolecule(m3, randomSeed=42, useRandomCoords=True)
+    if rc != 0:
+        return {}
+    conf = m3.GetConformer()
+
+    def p3(ix: int) -> Tuple[float, float, float]:
+        q = conf.GetAtomPosition(ix)
+        return (q.x, q.y, q.z)
+
+    def cross(a, b):
+        return (a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0])
+
+    def dot(a, b):
+        return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+
+    def sub(a, b):
+        return (a[0] - b[0], a[1] - b[1], a[2] - b[2])
+
+    ring_len = len(ring_ordered)
+    ring_set = set(ring_ordered)
+    res: Dict[int, List[Tuple[int, bool]]] = {}
+    for k in range(1, ring_len):
+        c = ring_ordered[k]
+        p_prev = p3(ring_ordered[(k - 1) % ring_len])
+        p_c = p3(c)
+        p_next = p3(ring_ordered[(k + 1) % ring_len])
+        # For clockwise order viewed from UP (O5 -> C1 -> C2 -> C3 -> C4 -> C5),
+        # v_prev x u_next points UP (+normal).
+        normal = cross(sub(p_prev, p_c), sub(p_next, p_c))
+        exo_list: List[Tuple[int, bool]] = []
+        atom = m3.GetAtomWithIdx(c)
+        for b in atom.GetBonds():
+            nb = b.GetOtherAtom(atom).GetIdx()
+            if nb in ring_set:
+                continue
+            if m3.GetAtomWithIdx(nb).GetAtomicNum() == 1:
+                continue
+            d = dot(sub(p3(nb), p_c), normal)
+            exo_list.append((nb, d > 0.0))
+        res[c] = exo_list
+    return res
+
+
+class PyranoseChairPlugin:
+    name = "pyranose"
+    priority = 60
+
+    def match(self, ir: ChemIR) -> List[ScaffoldMatch]:
+        matches: List[ScaffoldMatch] = []
+        claimed: Set[str] = set()
+
+        # 1. Explicit MotifTagIR hits
+        for idx, motif in enumerate(ir.motifs):
+            if motif.plugin != "pyranose":
+                continue
+            amap = dict(motif.atom_map)
+            if "O6" in amap and "C2" in amap and "C6" in amap and "O5" not in amap:
+                # Neu5Ac 2C5 ulopyranosonic numbering -> canonical chair slot mapping!
+                slot_map = {
+                    "O5": amap["O6"],
+                    "C1": amap["C2"],
+                    "C2": amap["C3"],
+                    "C3": amap["C4"],
+                    "C4": amap["C5"],
+                    "C5": amap["C6"],
+                }
+                if "C7" in amap:
+                    slot_map["C6"] = amap["C7"]
+            else:
+                slot_map = amap
+            core_roles = ("O5", "C1", "C2", "C3", "C4", "C5")
+            if not all(r in slot_map for r in core_roles):
+                continue
+            core_ids = {slot_map[r] for r in core_roles}
+            if core_ids & claimed:
+                continue
+            claimed |= core_ids
+            matches.append(
+                ScaffoldMatch(
+                    plugin_name=self.name,
+                    core_atom_ids=core_ids,
+                    atom_map=slot_map,
+                    params=dict(motif.params),
+                    match_id=motif.params.get("residue_id", f"pyr_{idx + 1}"),
+                )
+            )
+
+        # 2. Automatic RDKit ring recognition on plain or non-closed-shell ChemIR (generic R/PG, radicals, endo-glycal, oxocarbenium)
+        try:
+            mol, id_to_idx = _ir_to_proxy_rdkit(ir)
+        except Exception:
+            return matches
+        idx_to_id = {v: k for k, v in id_to_idx.items()}
+        ir_atom_map = {a.id: a for a in ir.atoms}
+
+        def _is_sugar_het_or_generic(atom_ix: int) -> bool:
+            sym = mol.GetAtomWithIdx(atom_ix).GetSymbol()
+            if sym in ("O", "N", "S", "F"):
+                return True
+            aid_s = idx_to_id.get(atom_ix)
+            if aid_s and aid_s in ir_atom_map:
+                air = ir_atom_map[aid_s]
+                if air.element in ("*", "R", "X"):
+                    lbl_u = (air.label or "R").strip().lstrip("([").upper()
+                    return lbl_u.startswith(("O", "N", "S", "PG", "PO", "LG", "NU", "R", "X"))
+            return False
+
+        ri = mol.GetRingInfo()
+        for r_idx, ring in enumerate(ri.AtomRings()):
+            if len(ring) != 6:
+                continue
+            ring_ids = {idx_to_id[ix] for ix in ring}
+            if ring_ids & claimed:
+                continue
+            elems = [mol.GetAtomWithIdx(ix).GetSymbol() for ix in ring]
+            if elems.count("O") != 1 or elems.count("C") != 5:
+                continue
+            ring_btypes = [
+                mol.GetBondBetweenAtoms(ring[k], ring[(k + 1) % 6]).GetBondType()
+                for k in range(6)
+            ]
+            o_pos = elems.index("O")
+            o_idx = ring[o_pos]
+            adj_a = ring[(o_pos + 1) % 6]
+            adj_b = ring[(o_pos - 1) % 6]
+
+            dbl_indices = [k for k, bt in enumerate(ring_btypes) if bt == Chem.BondType.DOUBLE]
+            all_single = all(bt == Chem.BondType.SINGLE for bt in ring_btypes)
+            is_endo_glycal = False
+            is_oxocarbenium = False
+            forced_step: Optional[int] = None
+
+            if not all_single:
+                if len(dbl_indices) != 1 or any(bt not in (Chem.BondType.SINGLE, Chem.BondType.DOUBLE) for bt in ring_btypes):
+                    continue
+                dk = dbl_indices[0]
+                da, db = ring[dk], ring[(dk + 1) % 6]
+                if o_idx in (da, db):
+                    # Intra-ring C1=O5+ oxocarbenium!
+                    is_oxocarbenium = True
+                    other_c = db if da == o_idx else da
+                    forced_step = 1 if other_c == adj_a else -1
+                elif da in (adj_a, adj_b) or db in (adj_a, adj_b):
+                    # C1=C2 endo-glycal (one double-bond C is bonded directly to O5)!
+                    is_endo_glycal = True
+                    c1_cand = adj_a if adj_a in (da, db) else adj_b
+                    forced_step = 1 if c1_cand == adj_a else -1
+                else:
+                    continue
+
+            # Law 4 projection gate: strained bis-cis-fused 5-ring ketals (e.g. diacetonide
+            # pyranoses) cannot adopt a strain-free rigid chair and belong in flat Mills view.
+            ring_s = set(ring)
+            ring_adj_edges = {
+                frozenset((ring[k], ring[(k + 1) % 6])) for k in range(6)
+            }
+            fused_5_edge_count = 0
+            for r5 in ri.AtomRings():
+                if len(r5) == 5:
+                    shared = set(r5) & ring_s
+                    if len(shared) == 2 and frozenset(shared) in ring_adj_edges:
+                        fused_5_edge_count += 1
+            if fused_5_edge_count >= 2:
+                continue
+
+            # Distinguish C1 vs C5:
+            def _score_as_c1(c_idx: int, other_idx: int) -> int:
+                sc = 0
+                atom_c = mol.GetAtomWithIdx(c_idx)
+                c_air = ir_atom_map.get(idx_to_id.get(c_idx, ""))
+                if c_air is not None and (c_air.radical > 0 or c_air.charge > 0):
+                    sc += 5
+                exo_c = [b.GetOtherAtom(atom_c) for b in atom_c.GetBonds() if b.GetOtherAtom(atom_c).GetIdx() not in ring_s and b.GetOtherAtom(atom_c).GetAtomicNum() > 1]
+                if any(_is_sugar_het_or_generic(x.GetIdx()) or x.GetSymbol() == "Br" or x.GetSymbol() == "Cl" for x in exo_c):
+                    sc += 4
+                if any(b.GetBondType() == Chem.BondType.DOUBLE and b.GetOtherAtom(atom_c).GetIdx() not in ring_s for b in atom_c.GetBonds()):
+                    sc += 4
+                if len(exo_c) >= 2:
+                    sc += 3
+                atom_o = mol.GetAtomWithIdx(other_idx)
+                exo_o = [
+                    b.GetOtherAtom(atom_o)
+                    for b in atom_o.GetBonds()
+                    if b.GetBondType() == Chem.BondType.SINGLE
+                    and b.GetOtherAtom(atom_o).GetIdx() not in ring_s
+                    and b.GetOtherAtom(atom_o).GetAtomicNum() > 1
+                ]
+                if len(exo_o) == 1 and exo_o[0].GetSymbol() == "C":
+                    if any(n.GetSymbol() == "O" or _is_sugar_het_or_generic(n.GetIdx()) for n in exo_o[0].GetNeighbors()):
+                        sc += 5
+                return sc
+
+            if forced_step is not None:
+                step = forced_step
+            elif _score_as_c1(adj_a, adj_b) >= _score_as_c1(adj_b, adj_a):
+                step = 1
+            else:
+                step = -1
+            ordered = [ring[(o_pos + k * step) % 6] for k in range(6)]  # [O5, C1, C2, C3, C4, C5]
+
+            # Check if C1..C4 are predominantly hydroxy/heteroatom/generic-PG substituted
+            hetero_count = 0
+            for c_ix in ordered[1:5]:
+                a = mol.GetAtomWithIdx(c_ix)
+                if any(b.GetOtherAtom(a).GetIdx() not in ring_s and _is_sugar_het_or_generic(b.GetOtherAtom(a).GetIdx()) for b in a.GetBonds()):
+                    hetero_count += 1
+            c1_a = mol.GetAtomWithIdx(ordered[1])
+            c1_has_exo_db = any(b.GetBondType() == Chem.BondType.DOUBLE and b.GetOtherAtom(c1_a).GetIdx() not in ring_s for b in c1_a.GetBonds())
+            c1_ir = ir_atom_map.get(idx_to_id.get(ordered[1], ""))
+            ring_generic_labels = [
+                (ir_atom_map[idx_to_id[nb.GetIdx()]].label or "")
+                for r_ix in ordered[1:]
+                for nb in mol.GetAtomWithIdx(r_ix).GetNeighbors()
+                if nb.GetIdx() not in ring_s
+                and idx_to_id.get(nb.GetIdx()) in ir_atom_map
+                and ir_atom_map[idx_to_id[nb.GetIdx()]].element in ("*", "R", "X")
+            ]
+            c234_generic_labels = [
+                (ir_atom_map[idx_to_id[nb.GetIdx()]].label or "")
+                for r_ix in ordered[2:5]
+                for nb in mol.GetAtomWithIdx(r_ix).GetNeighbors()
+                if nb.GetIdx() not in ring_s
+                and idx_to_id.get(nb.GetIdx()) in ir_atom_map
+                and ir_atom_map[idx_to_id[nb.GetIdx()]].element in ("*", "R", "X")
+            ]
+            has_poly_pg = any(
+                ("(" in lb and ")" in lb) or lb.strip().lstrip("([").upper().startswith(("OPG", "PGO", "PO", "PG"))
+                for lb in c234_generic_labels
+            )
+            if has_poly_pg:
+                min_het = 1
+            elif (
+                is_endo_glycal
+                or is_oxocarbenium
+                or c1_has_exo_db
+                or bool(ring_generic_labels)
+                or (c1_ir is not None and (c1_ir.radical > 0 or c1_ir.charge > 0))
+            ):
+                min_het = 2
+            else:
+                min_het = 3
+            if hetero_count < min_het:
+                continue
+
+            # Determine orientation (clockwise from UP) & conformer using single 3D embed
+            up_map = _detect_up_down_via_3d_embed(mol, ordered, id_to_idx)
+            c5_exos = up_map.get(ordered[5], [])
+            slot_map = {
+                "O5": idx_to_id[ordered[0]],
+                "C1": idx_to_id[ordered[1]],
+                "C2": idx_to_id[ordered[2]],
+                "C3": idx_to_id[ordered[3]],
+                "C4": idx_to_id[ordered[4]],
+                "C5": idx_to_id[ordered[5]],
+            }
+            exo_up_by_id: Dict[str, bool] = {}
+            for c_ix, lst in up_map.items():
+                for nb_ix, is_u in lst:
+                    if nb_ix in idx_to_id:
+                        exo_up_by_id[idx_to_id[nb_ix]] = is_u
+            c5_exo_c = [
+                b.GetOtherAtom(mol.GetAtomWithIdx(ordered[5]))
+                for b in mol.GetAtomWithIdx(ordered[5]).GetBonds()
+                if b.GetOtherAtom(mol.GetAtomWithIdx(ordered[5])).GetIdx() not in ring_s
+                and b.GetOtherAtom(mol.GetAtomWithIdx(ordered[5])).GetAtomicNum() == 6
+            ]
+            extra_params: Dict[str, Any] = {}
+            if is_endo_glycal:
+                extra_params["glycal"] = "endo_12"
+            if is_oxocarbenium:
+                extra_params["oxocarbenium"] = True
+            if c5_exo_c:
+                acyclic_c = [a for a in c5_exo_c if not a.IsInRing()]
+                c6_atom = acyclic_c[0] if acyclic_c else c5_exo_c[0]
+                slot_map["C6"] = idx_to_id[c6_atom.GetIdx()]
+                if not c6_atom.IsInRing():
+                    c6_nbs = [
+                        n for n in c6_atom.GetNeighbors()
+                        if n.GetIdx() != ordered[5] and n.GetAtomicNum() > 1
+                    ]
+                    c6_o = [n for n in c6_nbs if n.GetSymbol() == "O"]
+                    c6_c = [n for n in c6_nbs if n.GetSymbol() == "C" and not n.IsInRing()]
+                    if len(c6_nbs) == 2 and len(c6_o) == 1 and len(c6_c) == 1:
+                        c8_atom = c6_c[0]
+                        c8_nbs = [
+                            n for n in c8_atom.GetNeighbors()
+                            if n.GetIdx() != c6_atom.GetIdx() and n.GetAtomicNum() > 1
+                        ]
+                        c8_o = [n for n in c8_nbs if n.GetSymbol() == "O"]
+                        c8_c = [n for n in c8_nbs if n.GetSymbol() == "C" and not n.IsInRing()]
+                        if len(c8_nbs) == 2 and len(c8_o) == 1 and len(c8_c) == 1:
+                            c9_atom = c8_c[0]
+                            c9_nbs = [
+                                n for n in c9_atom.GetNeighbors()
+                                if n.GetIdx() != c8_atom.GetIdx() and n.GetAtomicNum() > 1
+                            ]
+                            if len(c9_nbs) == 1 and c9_nbs[0].GetSymbol() == "O":
+                                extra_params["c6_kind"] = "glycerol"
+
+            if "C6" in slot_map and slot_map["C6"] in exo_up_by_id:
+                conformer = "4C1" if exo_up_by_id[slot_map["C6"]] else "1C4"
+            else:
+                conformer = "4C1" if (c5_exos and c5_exos[0][1]) or not c5_exos else "1C4"
+
+            claimed |= ring_ids
+            matches.append(
+                ScaffoldMatch(
+                    plugin_name=self.name,
+                    core_atom_ids=ring_ids,
+                    atom_map=slot_map,
+                    params={
+                        "conformer": conformer,
+                        "exo_up_by_id": exo_up_by_id,
+                        "auto_matched": True,
+                        **extra_params,
+                    },
+                    match_id=f"pyr_{len(matches) + 1}",
+                )
+            )
+
+        return matches
+
+    def _resolve_exo_up_map(self, ir: ChemIR, match: ScaffoldMatch) -> Dict[str, bool]:
+        """Return atom_id -> is_up for all exocyclic atoms bonded to C1..C5."""
+        if "exo_up_by_id" in match.params:
+            return dict(match.params["exo_up_by_id"])
+
+        # Reconstruct from ChemIR StereoIR / truth table params using 3D conformer or CIP parity
+        conformer = match.params.get("conformer", "4C1")
+        sugar_name = match.params.get("sugar")
+        anomer = match.params.get("anomer", "alpha")
+        amap = match.atom_map
+        ring_set = {amap[r] for r in ("O5", "C1", "C2", "C3", "C4", "C5")}
+
+        # Fallback to 3D embed on proxy RDKit Mol (works for standard AND modified/generic sugars!)
+        try:
+            mol, id_to_idx = _ir_to_proxy_rdkit(ir)
+            idx_to_id = {v: k for k, v in id_to_idx.items()}
+            ordered = [id_to_idx[amap[r]] for r in ("O5", "C1", "C2", "C3", "C4", "C5")]
+            up_map = _detect_up_down_via_3d_embed(mol, ordered, id_to_idx)
+            out: Dict[str, bool] = {}
+            for _, lst in up_map.items():
+                for nb_ix, is_u in lst:
+                    if nb_ix in idx_to_id:
+                        out[idx_to_id[nb_ix]] = is_u
+            if out:
+                return out
+        except Exception:
+            pass
+        return {}
+
+    def layout_2d(
+        self,
+        ir: ChemIR,
+        match: ScaffoldMatch,
+        bond_len: float = 25.2,
+        options: Optional[Dict[str, Any]] = None,
+    ) -> LockedSubgraph:
+        options = options or {}
+        conformer = str(options.get("conformer", match.params.get("conformer", "4C1")))
+        view = str(options.get("view", match.params.get("view", "default")))
+        is_1c4 = conformer in ("1C4", "2C5", "5H4")
+        is_xflip = view == "x_flip"
+
+        amap = match.atom_map
+        c4, c3, c2, c1, o5, c5 = amap["C4"], amap["C3"], amap["C2"], amap["C1"], amap["O5"], amap["C5"]
+        ring_ids = {o5, c1, c2, c3, c4, c5}
+        b_ord_map = {(b.a, b.b): b.order for b in ir.bonds} | {(b.b, b.a): b.order for b in ir.bonds}
+        is_endo_glycal = (match.params.get("glycal") == "endo_12") or (b_ord_map.get((c1, c2), 1.0) >= 2.0)
+        is_oxocarbenium = (not is_endo_glycal) and (
+            bool(match.params.get("oxocarbenium")) or (b_ord_map.get((c1, o5), 1.0) >= 2.0)
+        )
+
+        if is_endo_glycal:
+            if is_xflip:
+                rel_verts = HALF_CHAIR_5H4_XFLIP_REL if is_1c4 else HALF_CHAIR_4H5_XFLIP_REL
+            else:
+                rel_verts = HALF_CHAIR_5H4_REL if is_1c4 else HALF_CHAIR_4H5_REL
+        elif is_oxocarbenium:
+            if is_xflip:
+                rel_verts = OXO_HALF_CHAIR_3H4_XFLIP_REL if is_1c4 else OXO_HALF_CHAIR_4H3_XFLIP_REL
+            else:
+                rel_verts = OXO_HALF_CHAIR_3H4_REL if is_1c4 else OXO_HALF_CHAIR_4H3_REL
+        elif is_xflip:
+            rel_verts = CHAIR_1C4_XFLIP_REL if is_1c4 else CHAIR_4C1_XFLIP_REL
+        else:
+            rel_verts = CHAIR_1C4_REL if is_1c4 else CHAIR_4C1_REL
+        lobes_table = chair_exo_lobes(conformer, view, glycal=is_endo_glycal, oxocarbenium=is_oxocarbenium)
+
+        coords: Dict[str, Tuple[float, float]] = {}
+        for role in ("O5", "C1", "C2", "C3", "C4", "C5"):
+            rx, ry = rel_verts[role]
+            coords[amap[role]] = (rx * bond_len, ry * bond_len)
+
+        if is_xflip:
+            # 3D X-axis flip: C5-O5 is Bold front (z=+10), C3-C2 is rear
+            bond_styles: Dict[Tuple[str, str], Dict[str, Any]] = {
+                (c4, c5): {"display": "WedgeBegin", "b": c4, "e": c5},
+                (c5, o5): {"display": "Bold", "b": c5, "e": o5},
+                (o5, c1): {"display": "" if is_oxocarbenium else "WedgeEnd", "b": o5, "e": c1},
+                (c1, c2): {"display": "", "b": c1, "e": c2},
+                (c2, c3): {"display": "", "b": c2, "e": c3},
+                (c3, c4): {"display": "", "b": c3, "e": c4},
+            }
+            z_overrides: Dict[Tuple[str, str], int] = {(c5, o5): 10}
+        elif is_endo_glycal:
+            # 4H5/5H4 endo-glycal C1=C2: planar sp2 C1=C2 -> omit WedgeEnd
+            bond_styles = {
+                (c4, c3): {"display": "WedgeBegin", "b": c4, "e": c3},
+                (c3, c2): {"display": "Bold", "b": c3, "e": c2},
+                (c2, c1): {"display": "", "b": c2, "e": c1},
+                (c1, o5): {"display": "", "b": c1, "e": o5},
+                (o5, c5): {"display": "", "b": o5, "e": c5},
+                (c5, c4): {"display": "", "b": c5, "e": c4},
+            }
+            z_overrides = {(c3, c2): 10}
+        elif is_oxocarbenium:
+            # Authentic 4H3 half-chair (NPR 2015 Scheme 2 / ACR 2018 Fig. 4 / Chem. Rev. 2022 Scheme 1B):
+            # retains WedgeEnd tapering from front sp3 C2 into planar sp2 C1!
+            bond_styles = {
+                (c4, c3): {"display": "WedgeBegin", "b": c4, "e": c3},
+                (c3, c2): {"display": "Bold", "b": c3, "e": c2},
+                (c2, c1): {"display": "WedgeEnd", "b": c2, "e": c1},
+                (c1, o5): {"display": "", "b": c1, "e": o5},
+                (o5, c5): {"display": "", "b": o5, "e": c5},
+                (c5, c4): {"display": "", "b": c5, "e": c4},
+            }
+            z_overrides = {(c3, c2): 10}
+        else:
+            # Standard chair: C3-C2 is Bold front (z=+10), O5-C5 is rear
+            bond_styles = {
+                (c4, c3): {"display": "WedgeBegin", "b": c4, "e": c3},
+                (c3, c2): {"display": "Bold", "b": c3, "e": c2},
+                (c2, c1): {"display": "WedgeEnd", "b": c2, "e": c1},
+                (c1, o5): {"display": "", "b": c1, "e": o5},
+                (o5, c5): {"display": "", "b": o5, "e": c5},
+                (c5, c4): {"display": "", "b": c5, "e": c4},
+            }
+            z_overrides = {(c3, c2): 10}
+
+        exo_up_map = self._resolve_exo_up_map(ir, match)
+        anom_style = str(options.get("anomeric_bond_style", "auto")).lower()
+        exocyclic_sites: List[ExocyclicSite] = []
+        extra_crossing_pairs: List[Tuple[Tuple[str, str], Tuple[str, str]]] = []
+        internal_ids: Set[str] = set(ring_ids)
+        protected_tail_ids: Set[str] = set()
+        c6_rotamer_atoms: List[Tuple[str, str]] = []  # (c6_id, c6_sub_id)
+
+        ring_order = (o5, c1, c2, c3, c4, c5)
+        sp2_ring_atoms: Set[str] = set()
+        for rk in range(6):
+            ru, rv = ring_order[rk], ring_order[(rk + 1) % 6]
+            if b_ord_map.get((ru, rv), 1.0) >= 2.0:
+                sp2_ring_atoms.add(ru)
+                sp2_ring_atoms.add(rv)
+
+        # Place exocyclic anchor stubs on C1..C5 directly from analytical 3D projection priors
+        for role in ("C1", "C2", "C3", "C4", "C5"):
+            cid = amap[role]
+            cxy = coords[cid]
+            nbs = [nb for nb in ir.neighbor_ids(cid) if nb not in ring_ids]
+            rk_idx = ("O5", "C1", "C2", "C3", "C4", "C5").index(role)
+            p_prev_xy = coords[amap[("O5", "C1", "C2", "C3", "C4", "C5")[(rk_idx - 1) % 6]]]
+            p_next_xy = coords[amap[("O5", "C1", "C2", "C3", "C4", "C5")[(rk_idx + 1) % 6]]]
+            for nb in nbs:
+                if cid in sp2_ring_atoms or b_ord_map.get((cid, nb), 1.0) >= 2.0:
+                    # Planar sp2 substituent along outward bisector
+                    v1 = (p_prev_xy[0] - cxy[0], p_prev_xy[1] - cxy[1])
+                    v2 = (p_next_xy[0] - cxy[0], p_next_xy[1] - cxy[1])
+                    n1 = math.hypot(*v1) or 1.0
+                    n2 = math.hypot(*v2) or 1.0
+                    bx = -(v1[0] / n1 + v2[0] / n2)
+                    by = -(v1[1] / n1 + v2[1] / n2)
+                    bln = math.hypot(bx, by) or 1.0
+                    uv = (bx / bln, by / bln)
+                    sxy = (cxy[0] + uv[0] * bond_len, cxy[1] + uv[1] * bond_len)
+                    coords[nb] = sxy
+                    exocyclic_sites.append(
+                        ExocyclicSite(
+                            core_atom_id=cid,
+                            sub_atom_id=nb,
+                            core_xy=cxy,
+                            sub_xy=sxy,
+                            dir_vec=uv,
+                            length_bl=1.0,
+                            is_up=None,
+                            display="",
+                        )
+                    )
+                    continue
+
+                is_up = exo_up_map.get(nb, False)
+                face_key = "up" if is_up else "down"
+                lobe_degs, len_bl, is_ax = lobes_table[role][face_key]
+                ang_deg = lobe_degs[0]
+                disp_exo = ""
+                if role == "C1" and anom_style == "wavy" and len(nbs) == 1:
+                    disp_exo = "Wavy"
+                    # Exact Cao Shen .cdx & Yu-group thesis wavy-bond angle (+37.4 deg down-right on 4C1):
+                    # angular bisector between beta-equatorial (-14.8 deg) and alpha-axial (+90.0 deg)!
+                    ang_deg = 0.5 * (lobes_table["C1"]["up"][0][0] + lobes_table["C1"]["down"][0][0])
+                    len_bl = 1.0
+                    is_ax = False
+                    protected_tail_ids.add(nb)
+                cross_key = None
+                z_boost = 0
+
+                # Universal 3D crossing-bond depth ordering (invariant to sugar identity)
+                if is_ax and not is_xflip:
+                    if (not is_1c4) and role == "C2" and is_up:
+                        cross_key = (o5, c5)
+                        z_boost = 5
+                        extra_crossing_pairs.append(((cid, nb), (o5, c5)))
+                        z_overrides[(cid, nb)] = 5
+                        z_overrides[(o5, c5)] = -5
+                    elif (not is_1c4) and role == "C5" and (not is_up):
+                        cross_key = (c3, c2)
+                        z_boost = -5
+                        extra_crossing_pairs.append(((cid, nb), (c3, c2)))
+                        z_overrides[(cid, nb)] = -5
+                        z_overrides[(c3, c2)] = 10
+                    elif is_1c4 and role == "C3" and is_up:
+                        cross_key = (o5, c5)
+                        z_boost = 5
+                        extra_crossing_pairs.append(((cid, nb), (o5, c5)))
+                        z_overrides[(cid, nb)] = 5
+                        z_overrides[(o5, c5)] = -5
+                elif is_ax and is_xflip:
+                    if (not is_1c4) and role == "C2" and is_up:
+                        cross_key = (c5, o5)
+                        z_boost = -5
+                        extra_crossing_pairs.append(((cid, nb), (c5, o5)))
+                        z_overrides[(cid, nb)] = -5
+                        z_overrides[(c5, o5)] = 10
+                    elif (not is_1c4) and role == "C5" and (not is_up):
+                        cross_key = (c3, c2)
+                        z_boost = 5
+                        extra_crossing_pairs.append(((cid, nb), (c3, c2)))
+                        z_overrides[(cid, nb)] = 5
+                        z_overrides[(c3, c2)] = -5
+                    elif is_1c4 and role == "C3" and is_up:
+                        cross_key = (c5, o5)
+                        z_boost = -5
+                        extra_crossing_pairs.append(((cid, nb), (c5, o5)))
+                        z_overrides[(cid, nb)] = -5
+                        z_overrides[(c5, o5)] = 10
+
+                uv = _unit_vec(ang_deg)
+                sxy = (cxy[0] + uv[0] * len_bl * bond_len, cxy[1] + uv[1] * len_bl * bond_len)
+                coords[nb] = sxy
+                if disp_exo:
+                    bond_styles[(cid, nb)] = {"display": disp_exo, "b": cid, "e": nb}
+
+                exocyclic_sites.append(
+                    ExocyclicSite(
+                        core_atom_id=cid,
+                        sub_atom_id=nb,
+                        core_xy=cxy,
+                        sub_xy=sxy,
+                        dir_vec=uv,
+                        length_bl=len_bl,
+                        is_up=is_up,
+                        display=disp_exo,
+                        z_boost=z_boost,
+                        crossing_bond_key=cross_key,
+                    )
+                )
+
+                # Initial neutral C6 -> O6 placement; global energy optimizer selects optimal left/right rotamer
+                if role == "C5" and amap.get("C6") == nb and ir.atom_by_id(nb).element == "C":
+                    internal_ids.add(nb)
+                    c6_nbs = [x for x in ir.neighbor_ids(nb) if x != cid]
+                    if len(c6_nbs) == 1:
+                        c6_sub = c6_nbs[0]
+                        c6_rot_opt = options.get("c6_rotamer")
+                        if c6_rot_opt == "right":
+                            init_ang = (+30.0 if is_xflip else -30.0) if not is_1c4 else (-120.0 if is_xflip else +120.0)
+                        else:
+                            init_ang = 180.0
+                        u6 = _unit_vec(init_ang)
+                        sub6_xy = (sxy[0] + u6[0] * bond_len, sxy[1] + u6[1] * bond_len)
+                        coords[c6_sub] = sub6_xy
+                        c6_rotamer_atoms.append((nb, c6_sub))
+                        exocyclic_sites.pop()
+                        exocyclic_sites.append(
+                            ExocyclicSite(
+                                core_atom_id=nb,
+                                sub_atom_id=c6_sub,
+                                core_xy=sxy,
+                                sub_xy=sub6_xy,
+                                dir_vec=u6,
+                                length_bl=1.0,
+                                is_up=None,
+                            )
+                        )
+                    elif len(c6_nbs) >= 2 and match.params.get("c6_kind") == "glycerol":
+                        from .furanose_haworth import _pick_wedge_or_hash_for_cip
+                        c7 = nb
+                        c7_nbs = [x for x in ir.neighbor_ids(c7) if x != cid]
+                        c8 = next(x for x in c7_nbs if ir.atom_by_id(x).element == "C")
+                        o7 = next(x for x in c7_nbs if x != c8)
+                        c8_nbs = [x for x in ir.neighbor_ids(c8) if x != c7]
+                        c9 = next(x for x in c8_nbs if ir.atom_by_id(x).element == "C")
+                        o8 = next(x for x in c8_nbs if x != c9)
+                        c9_nbs = [x for x in ir.neighbor_ids(c9) if x != c8]
+
+                        sgn = -1.0 if is_xflip else 1.0
+                        u_c8 = _unit_vec(sgn * -135.0)
+                        u_o7 = _unit_vec(sgn * -75.0)
+                        u_c9 = _unit_vec(180.0)
+                        u_o8 = _unit_vec(sgn * -75.0)
+                        u_o9 = _unit_vec(sgn * -120.0)
+
+                        p7 = sxy
+                        p8 = (p7[0] + u_c8[0] * bond_len, p7[1] + u_c8[1] * bond_len)
+                        po7 = (p7[0] + u_o7[0] * bond_len, p7[1] + u_o7[1] * bond_len)
+                        p9 = (p8[0] + u_c9[0] * bond_len, p8[1] + u_c9[1] * bond_len)
+                        po8 = (p8[0] + u_o8[0] * bond_len, p8[1] + u_o8[1] * bond_len)
+
+                        coords[c8] = p8
+                        coords[o7] = po7
+                        coords[c9] = p9
+                        coords[o8] = po8
+                        internal_ids.update([c7, c8, o7, c9, o8])
+                        protected_tail_ids.update([c7, c8, o7, c9, o8])
+
+                        cip_c7 = next((st.value for st in ir.stereo if st.kind == "tetrahedral" and st.atoms and st.atoms[0] == c7), "R")
+                        cip_c8 = next((st.value for st in ir.stereo if st.kind == "tetrahedral" and st.atoms and st.atoms[0] == c8), "R")
+                        disp_o7 = _pick_wedge_or_hash_for_cip(p7, [(cid, cxy, ""), (o7, po7, "WedgeBegin"), (c8, p8, "")], [4, 8, 6], cip_c7)
+                        disp_o8 = _pick_wedge_or_hash_for_cip(p8, [(c7, p7, ""), (o8, po8, "WedgeBegin"), (c9, p9, "")], [4, 8, 6], cip_c8)
+                        bond_styles[(c7, o7)] = {"display": disp_o7, "b": c7, "e": o7}
+                        bond_styles[(c8, o8)] = {"display": disp_o8, "b": c8, "e": o8}
+
+                        exocyclic_sites.pop()
+                        if len(c9_nbs) == 1:
+                            o9 = c9_nbs[0]
+                            po9 = (p9[0] + u_o9[0] * bond_len, p9[1] + u_o9[1] * bond_len)
+                            coords[o9] = po9
+                            internal_ids.add(o9)
+                            protected_tail_ids.add(o9)
+                            exocyclic_sites.append(
+                                ExocyclicSite(core_atom_id=c9, sub_atom_id=o9, core_xy=p9, sub_xy=po9, dir_vec=u_o9, length_bl=1.0)
+                            )
+
+        # General intramolecular [3.2.1] 1,5-bridged ketal handling (e.g. dioxabicyclooctane):
+        # detect C5 exocyclic neighbor directly bonded to a C1 exocyclic neighbor.
+        c5_exos_all = [nb for nb in ir.neighbor_ids(c5) if nb not in ring_ids]
+        c1_exos_all = [nb for nb in ir.neighbor_ids(c1) if nb not in ring_ids]
+        for br_a in c5_exos_all:
+            if br_a == amap.get("C6") and ir.atom_by_id(br_a).element == "C" and any(
+                x != c5 and x not in ring_ids and ir.atom_by_id(x).element == "O" and len(ir.neighbor_ids(x)) == 1
+                for x in ir.neighbor_ids(br_a)
+            ):
+                continue
+            br_a_nbs = set(ir.neighbor_ids(br_a))
+            br_b = next((x for x in c1_exos_all if x in br_a_nbs), None)
+            if br_b is not None:
+                is_up_a = exo_up_map.get(br_a, False)
+                # Mirror Y cleanly for top bridge vs bottom bridge, and X-invert for x_flip / 1C4
+                sgn_y = -1.0 if is_up_a else 1.0
+                if is_xflip:
+                    sgn_y = -sgn_y
+                if not is_1c4:
+                    ang_a = 90.0 * sgn_y
+                    ang_b = 114.0 * sgn_y
+                    la, lb = 1.24, 1.26
+                else:
+                    ang_a = 72.0 * sgn_y
+                    ang_b = 108.0 * sgn_y
+                    la = lb = 1.42 if sgn_y > 0 else 1.28
+                ua = _unit_vec(ang_a)
+                ub = _unit_vec(ang_b)
+                pa = (coords[c5][0] + ua[0] * la * bond_len, coords[c5][1] + ua[1] * la * bond_len)
+                pb = (coords[c1][0] + ub[0] * lb * bond_len, coords[c1][1] + ub[1] * lb * bond_len)
+                coords[br_a] = pa
+                coords[br_b] = pb
+                internal_ids.update([br_a, br_b])
+                protected_tail_ids.update([br_a, br_b])
+                exocyclic_sites = [s for s in exocyclic_sites if s.sub_atom_id not in (br_a, br_b)]
+                # Check crossing of (c5, br_a) against front/rear chair edges (c3, c2) or (c2, c1)
+                def _seg_x(p1, p2, p3, p4):
+                    den = (p1[0] - p2[0]) * (p3[1] - p4[1]) - (p1[1] - p2[1]) * (p3[0] - p4[0])
+                    if abs(den) < 1e-8:
+                        return False
+                    t_v = ((p1[0] - p3[0]) * (p3[1] - p4[1]) - (p1[1] - p3[1]) * (p3[0] - p4[0])) / den
+                    u_v = -((p1[0] - p2[0]) * (p1[1] - p3[1]) - (p1[1] - p2[1]) * (p1[0] - p3[0])) / den
+                    return 0.03 < t_v < 0.97 and 0.03 < u_v < 0.97
+                for u_r, v_r in ((c3, c2), (c2, c1), (c4, c3)):
+                    if _seg_x(coords[c5], pa, coords[u_r], coords[v_r]):
+                        extra_crossing_pairs = [
+                            p for p in extra_crossing_pairs
+                            if {tuple(sorted(p[0])), tuple(sorted(p[1]))} != {tuple(sorted((c5, br_a))), tuple(sorted((u_r, v_r)))}
+                        ]
+                        extra_crossing_pairs.append(((c5, br_a), (u_r, v_r)))
+                        is_bold_r = (bond_styles.get((u_r, v_r), {}).get("display") == "Bold") or (bond_styles.get((v_r, u_r), {}).get("display") == "Bold")
+                        if is_bold_r:
+                            z_overrides[(c5, br_a)] = -5
+                            z_overrides[(u_r, v_r)] = 10
+                break
+
+        def _seg_cross(p1, p2, p3, p4):
+            den = (p1[0] - p2[0]) * (p3[1] - p4[1]) - (p1[1] - p2[1]) * (p3[0] - p4[0])
+            if abs(den) < 1e-8:
+                return False
+            t_v = ((p1[0] - p3[0]) * (p3[1] - p4[1]) - (p1[1] - p3[1]) * (p3[0] - p4[0])) / den
+            u_v = -((p1[0] - p2[0]) * (p1[1] - p3[1]) - (p1[1] - p2[1]) * (p1[0] - p3[0])) / den
+            return 0.03 < t_v < 0.97 and 0.03 < u_v < 0.97
+
+        # Chair-fused 5-ring cyclic acetal / 1,2-orthoester / 1,2-acyloxonium handling
+        for role_a, role_b in (("C1", "C2"), ("C2", "C3"), ("C3", "C4")):
+            ca, cb = amap[role_a], amap[role_b]
+            ex_a = [n for n in ir.neighbor_ids(ca) if n not in ring_ids]
+            ex_b = [n for n in ir.neighbor_ids(cb) if n not in ring_ids]
+            acetal_hit = None
+            for oa in ex_a:
+                for ob in ex_b:
+                    common = (set(ir.neighbor_ids(oa)) & set(ir.neighbor_ids(ob))) - ring_ids
+                    if len(common) == 1:
+                        acetal_hit = (oa, ob, next(iter(common)))
+                        break
+                if acetal_hit:
+                    break
+            if acetal_hit is None:
+                continue
+
+            oa, ob, ck = acetal_hit
+            pa0, pb0 = coords[ca], coords[cb]
+            abx, aby = pb0[0] - pa0[0], pb0[1] - pa0[1]
+            ab_len = math.hypot(abx, aby) or 1.0
+            n1 = (-aby / ab_len, abx / ab_len)
+            n2 = (aby / ab_len, -abx / ab_len)
+            va_pref = _unit_vec(lobes_table[role_a]["up" if exo_up_map.get(oa, False) else "down"][0][0])
+            vb_pref = _unit_vec(lobes_table[role_b]["up" if exo_up_map.get(ob, False) else "down"][0][0])
+            pref_sum = (va_pref[0] + vb_pref[0], va_pref[1] + vb_pref[1])
+            n_out = n1 if (n1[0] * pref_sum[0] + n1[1] * pref_sum[1]) >= (n2[0] * pref_sum[0] + n2[1] * pref_sum[1]) else n2
+            base_ang = math.degrees(math.atan2(n_out[1], n_out[0]))
+
+            # Test whether projecting along n_out goes into/across rear ring bonds
+            rear_ring_edges = [
+                tuple(sorted((ring_order[k], ring_order[(k + 1) % 6])))
+                for k in range(6)
+                if {ring_order[k], ring_order[(k + 1) % 6]} != {ca, cb}
+            ]
+            other_ring_pts = [coords[r] for r in ring_order if r not in (ca, cb)]
+            up_a_vecs = [_unit_vec(a) for a in chair_exo_lobes(conformer, "default", glycal=is_endo_glycal, oxocarbenium=is_oxocarbenium)[role_a]["up"][0]]
+            dn_a_vecs = [_unit_vec(a) for a in chair_exo_lobes(conformer, "default", glycal=is_endo_glycal, oxocarbenium=is_oxocarbenium)[role_a]["down"][0]]
+            up_b_vecs = [_unit_vec(a) for a in chair_exo_lobes(conformer, "default", glycal=is_endo_glycal, oxocarbenium=is_oxocarbenium)[role_b]["up"][0]]
+            dn_b_vecs = [_unit_vec(a) for a in chair_exo_lobes(conformer, "default", glycal=is_endo_glycal, oxocarbenium=is_oxocarbenium)[role_b]["down"][0]]
+
+            def _keeps_face(c_xy, o_xy, want_up, up_vs, dn_vs):
+                vx_c, vy_c = o_xy[0] - c_xy[0], o_xy[1] - c_xy[1]
+                if is_xflip:
+                    vy_c = -vy_c
+                ln_c = math.hypot(vx_c, vy_c) or 1.0
+                vx_c, vy_c = vx_c / ln_c, vy_c / ln_c
+                du = max(vx_c * u2[0] + vy_c * u2[1] for u2 in up_vs)
+                dd = max(vx_c * d2[0] + vy_c * d2[1] for d2 in dn_vs)
+                got_up = du > dd if abs(du - dd) > 0.05 else (vy_c < 0.0)
+                return got_up == want_up
+
+            # Determine which side (+splay vs -splay) points oa toward ca's exterior vs ob toward cb's exterior
+            # Candidate (splay_a_deg, splay_b_deg, leg_a_bl, leg_b_bl, tilt_deg)
+            u_ca_out = _unit_vec(base_ang)
+            s_dir_test = math.radians(base_ang + 18.0)
+            cross_ab = abx * math.sin(s_dir_test) - aby * math.cos(s_dir_test)
+            # Small candidate grid preserving face truth and maximizing ring clearance
+            best_ac = None
+            best_sc = -1e9
+            for tilt in (0.0, -6.0, +6.0, -12.0, +12.0, -20.0, +20.0, -28.0, +28.0, -36.0, +36.0):
+                b_a_ang = base_ang + tilt
+                for splay in (4.0, 10.0, 16.0, 22.0, 28.0):
+                    for leg_bl in (1.00, 1.12, 1.24):
+                        u1 = _unit_vec(b_a_ang + splay)
+                        u2 = _unit_vec(b_a_ang - splay)
+                        cand_oa1 = (pa0[0] + u1[0] * leg_bl * bond_len, pa0[1] + u1[1] * leg_bl * bond_len)
+                        cand_oa2 = (pa0[0] + u2[0] * leg_bl * bond_len, pa0[1] + u2[1] * leg_bl * bond_len)
+                        if _dist(cand_oa1, pb0) >= _dist(cand_oa2, pb0):
+                            poa = cand_oa1
+                            pob = (pb0[0] + u2[0] * leg_bl * bond_len, pb0[1] + u2[1] * leg_bl * bond_len)
+                        else:
+                            poa = cand_oa2
+                            pob = (pb0[0] + u1[0] * leg_bl * bond_len, pb0[1] + u1[1] * leg_bl * bond_len)
+                        if not _keeps_face(pa0, poa, exo_up_map.get(oa, False), up_a_vecs, dn_a_vecs):
+                            continue
+                        if not _keeps_face(pb0, pob, exo_up_map.get(ob, False), up_b_vecs, dn_b_vecs):
+                            continue
+                        d_oo = _dist(poa, pob)
+                        if d_oo > 1.90 * bond_len or d_oo < 0.70 * bond_len:
+                            continue
+                        mx_o, my_o = 0.5 * (poa[0] + pob[0]), 0.5 * (poa[1] + pob[1])
+                        ux_o, uy_o = (pob[0] - poa[0]) / d_oo, (pob[1] - poa[1]) / d_oo
+                        no1, no2 = (-uy_o, ux_o), (uy_o, -ux_o)
+                        no = no1 if (no1[0] * n_out[0] + no1[1] * n_out[1]) >= (no2[0] * n_out[0] + no2[1] * n_out[1]) else no2
+                        h_ck = math.sqrt(max((0.96 * bond_len) ** 2 - (0.5 * d_oo) ** 2, (0.45 * bond_len) ** 2))
+                        pck = (mx_o + no[0] * h_ck, my_o + no[1] * h_ck)
+                        min_clr = min(
+                            min((_dist(pt, rp) / bond_len for pt in (poa, pob, pck) for rp in other_ring_pts), default=2.0),
+                            min((_dist(poa, pa0) / bond_len, _dist(pob, pb0) / bond_len)),
+                        )
+                        cross_cnt = 0
+                        for sg1 in ((ca, oa, pa0, poa), (cb, ob, pb0, pob), (oa, ck, poa, pck), (ob, ck, pob, pck)):
+                            for r_u, r_v in rear_ring_edges:
+                                if sg1[0] in (r_u, r_v) or sg1[1] in (r_u, r_v):
+                                    continue
+                                if _seg_cross(sg1[2], sg1[3], coords[r_u], coords[r_v]):
+                                    cross_cnt += 1
+                        sc = min_clr - 0.04 * abs(tilt) - 0.15 * abs(leg_bl - 1.0) - 0.06 * cross_cnt
+                        if min_clr >= 0.52 and sc > best_sc:
+                            best_sc = sc
+                            best_ac = (poa, pob, pck, no)
+            if best_ac is None:
+                # Fallback clean outward placement
+                u1 = _unit_vec(base_ang + 18.0)
+                u2 = _unit_vec(base_ang - 18.0)
+                cand1 = (pa0[0] + u1[0] * bond_len, pa0[1] + u1[1] * bond_len)
+                cand2 = (pa0[0] + u2[0] * bond_len, pa0[1] + u2[1] * bond_len)
+                if _dist(cand1, pb0) >= _dist(cand2, pb0):
+                    poa, pob = cand1, (pb0[0] + u2[0] * bond_len, pb0[1] + u2[1] * bond_len)
+                else:
+                    poa, pob = cand2, (pb0[0] + u1[0] * bond_len, pb0[1] + u1[1] * bond_len)
+                mx_o, my_o = 0.5 * (poa[0] + pob[0]), 0.5 * (poa[1] + pob[1])
+                d_oo = _dist(poa, pob) or 1.0
+                h_ck = math.sqrt(max((0.96 * bond_len) ** 2 - (0.5 * d_oo) ** 2, (0.45 * bond_len) ** 2))
+                pck = (mx_o + n_out[0] * h_ck, my_o + n_out[1] * h_ck)
+                best_ac = (poa, pob, pck, n_out)
+
+            poa, pob, pck, no_ck = best_ac
+            coords[oa] = poa
+            coords[ob] = pob
+            coords[ck] = pck
+            internal_ids.update([oa, ob, ck])
+            protected_tail_ids.update([oa, ob, ck])
+            exocyclic_sites = [s for s in exocyclic_sites if s.sub_atom_id not in (oa, ob)]
+
+            # Replace any prior single-bond crossing on oa/ob and register actual ketal segment crossings
+            extra_crossing_pairs = [
+                p for p in extra_crossing_pairs
+                if oa not in p[0] and oa not in p[1] and ob not in p[0] and ob not in p[1]
+            ]
+            for seg_ids, p_s, p_e in (
+                ((ca, oa), pa0, poa),
+                ((cb, ob), pb0, pob),
+                ((oa, ck), poa, pck),
+                ((ob, ck), pob, pck),
+            ):
+                for r_u, r_v in rear_ring_edges:
+                    if seg_ids[0] in (r_u, r_v):
+                        continue
+                    if _seg_cross(p_s, p_e, coords[r_u], coords[r_v]):
+                        extra_crossing_pairs.append((seg_ids, (r_u, r_v)))
+                        is_bold_r = (bond_styles.get((r_u, r_v), {}).get("display") == "Bold") or (bond_styles.get((r_v, r_u), {}).get("display") == "Bold")
+                        if is_bold_r:
+                            z_overrides[seg_ids] = -5
+                            z_overrides[(r_u, r_v)] = 10
+                        else:
+                            z_overrides[seg_ids] = 5
+                            z_overrides[(r_u, r_v)] = -5
+
+            ck_subs = [x for x in ir.neighbor_ids(ck) if x not in (oa, ob)]
+            ck_ang = math.degrees(math.atan2(no_ck[1], no_ck[0]))
+            sub_angs = [ck_ang - 36.0, ck_ang + 36.0] if len(ck_subs) == 2 else [ck_ang] if len(ck_subs) == 1 else []
+            for s_id, s_deg in zip(ck_subs, sub_angs):
+                uv_s = _unit_vec(s_deg)
+                s_xy = (pck[0] + uv_s[0] * bond_len, pck[1] + uv_s[1] * bond_len)
+                coords[s_id] = s_xy
+                if len(ir.neighbor_ids(s_id)) == 1:
+                    internal_ids.add(s_id)
+                    protected_tail_ids.add(s_id)
+                else:
+                    exocyclic_sites.append(
+                        ExocyclicSite(
+                            core_atom_id=ck,
+                            sub_atom_id=s_id,
+                            core_xy=pck,
+                            sub_xy=s_xy,
+                            dir_vec=uv_s,
+                            length_bl=1.0,
+                            is_up=None,
+                        )
+                    )
+            if len(ck_subs) == 2 and not ir.has_non_closed_shell_features():
+                ck_cip = next(
+                    (st.value for st in ir.stereo if st.kind == "tetrahedral" and st.atoms and st.atoms[0] == ck and st.value in ("R", "S")),
+                    "",
+                )
+                if ck_cip:
+                    s0, s1 = ck_subs[0], ck_subs[1]
+                    d0, d1 = _pick_5ring_ck_disps(
+                        ir, ck, oa, ob, s0, s1,
+                        pck, poa, pob, coords[s0], coords[s1], ck_cip,
+                    )
+                    if d0 and d1:
+                        bond_styles[(ck, s0)] = {"display": d0, "b": ck, "e": s0}
+                        bond_styles[(ck, s1)] = {"display": d1, "b": ck, "e": s1}
+                        protected_tail_ids.update([s0, s1])
+
+        # Chair-fused 4,6-O-acetal / 4,6-O-benzylidene handling (trans-decalin & cis-decalin)
+        if "C6" in amap:
+            c6_id = amap["C6"]
+            o4_cands = [n for n in ir.neighbor_ids(c4) if n not in ring_ids]
+            c6_ex_nbs = [n for n in ir.neighbor_ids(c6_id) if n != c5]
+            b46_hit = None
+            for o4_cand in o4_cands:
+                for o6_cand in c6_ex_nbs:
+                    common46 = (set(ir.neighbor_ids(o4_cand)) & set(ir.neighbor_ids(o6_cand))) - ring_ids - {c6_id}
+                    if len(common46) == 1:
+                        b46_hit = (o4_cand, o6_cand, next(iter(common46)))
+                        break
+                if b46_hit:
+                    break
+            if b46_hit is not None:
+                o4_id, o6_id, ck46 = b46_hit
+                is_trans_46 = exo_up_map.get(c6_id, True) != exo_up_map.get(o4_id, False)
+                if is_trans_46:
+                    # Exact vector-parallel chair-chair trans-decalin fusion
+                    v1 = (coords[c4][0] - coords[c3][0], coords[c4][1] - coords[c3][1])
+                    v2 = (coords[c3][0] - coords[c2][0], coords[c3][1] - coords[c2][1])
+                    v3 = (coords[c4][0] - coords[c5][0], coords[c4][1] - coords[c5][1])
+                    coords[c6_id] = (coords[c5][0] + v1[0], coords[c5][1] + v1[1])
+                    coords[o6_id] = (coords[c6_id][0] + v2[0], coords[c6_id][1] + v2[1])
+                    coords[ck46] = (coords[o6_id][0] + v3[0], coords[o6_id][1] + v3[1])
+                    coords[o4_id] = (coords[c4][0] + v2[0], coords[c4][1] + v2[1])
+                    v_eq_out = v2
+                else:
+                    # Cis-decalin (e.g. 4,6-O-benzylidene-D-Galp): exact 1.00-1.03 BL cis-fused 6-ring
+                    ax_sign_y = -1.0 if ((not is_1c4) != is_xflip) else +1.0
+                    coords[o4_id] = (coords[c4][0], coords[c4][1] + ax_sign_y * bond_len)
+                    u_c6_cis = _unit_vec(-104.0 if ax_sign_y < 0 else +104.0)
+                    coords[c6_id] = (coords[c5][0] + u_c6_cis[0] * bond_len, coords[c5][1] + u_c6_cis[1] * bond_len)
+                    coords[ck46] = (coords[o4_id][0] + 0.20 * bond_len, coords[o4_id][1] + 0.98 * ax_sign_y * bond_len)
+                    coords[o6_id] = (coords[c6_id][0] + 0.45 * bond_len, coords[c6_id][1] + 0.89 * ax_sign_y * bond_len)
+                    v_eq_out = (coords[ck46][0] - coords[c4][0], coords[ck46][1] - coords[c4][1])
+
+                internal_ids.update([c6_id, o4_id, o6_id, ck46])
+                protected_tail_ids.update([c6_id, o4_id, o6_id, ck46])
+                exocyclic_sites = [s for s in exocyclic_sites if s.sub_atom_id not in (o4_id, c6_id, o6_id)]
+                c6_rotamer_atoms = []
+
+                ck46_subs = [x for x in ir.neighbor_ids(ck46) if x not in (o4_id, o6_id)]
+                eq_len = math.hypot(*v_eq_out) or 1.0
+                u_eq = (v_eq_out[0] / eq_len, v_eq_out[1] / eq_len)
+                if len(ck46_subs) == 1:
+                    sub46 = ck46_subs[0]
+                    sub46_xy = (coords[ck46][0] + u_eq[0] * bond_len, coords[ck46][1] + u_eq[1] * bond_len)
+                    coords[sub46] = sub46_xy
+                    target_ck_cip = next(
+                        (st.value for st in ir.stereo if st.kind == "tetrahedral" and st.atoms and st.atoms[0] == ck46),
+                        "",
+                    )
+                    disp_ck = _pick_acetal_ck_disp(
+                        ck_xy=coords[ck46],
+                        o4_xy=coords[o4_id],
+                        o6_xy=coords[o6_id],
+                        sub_xy=sub46_xy,
+                        target_cip=target_ck_cip,
+                    )
+                    if disp_ck:
+                        bond_styles[(ck46, sub46)] = {"display": disp_ck, "b": ck46, "e": sub46}
+                    if len(ir.neighbor_ids(sub46)) == 1:
+                        internal_ids.add(sub46)
+                        protected_tail_ids.add(sub46)
+                    else:
+                        exocyclic_sites.append(
+                            ExocyclicSite(
+                                core_atom_id=ck46,
+                                sub_atom_id=sub46,
+                                core_xy=coords[ck46],
+                                sub_xy=sub46_xy,
+                                dir_vec=u_eq,
+                                length_bl=1.0,
+                                is_up=None,
+                                display=disp_ck,
+                            )
+                        )
+                elif len(ck46_subs) == 2:
+                    ax_s = -1.0 if ((not is_1c4) != is_xflip) else +1.0
+                    u_ax = (0.0, ax_s)
+                    for s_id, uv_k in zip(ck46_subs, (u_eq, u_ax)):
+                        s_xy = (coords[ck46][0] + uv_k[0] * bond_len, coords[ck46][1] + uv_k[1] * bond_len)
+                        coords[s_id] = s_xy
+                        if len(ir.neighbor_ids(s_id)) == 1:
+                            internal_ids.add(s_id)
+                            protected_tail_ids.add(s_id)
+                        else:
+                            exocyclic_sites.append(
+                                ExocyclicSite(
+                                    core_atom_id=ck46,
+                                    sub_atom_id=s_id,
+                                    core_xy=coords[ck46],
+                                    sub_xy=s_xy,
+                                    dir_vec=uv_k,
+                                    length_bl=1.0,
+                                    is_up=None,
+                                )
+                            )
+
+        return LockedSubgraph(
+            match=match,
+            coords=coords,
+            bond_styles=bond_styles,
+            exocyclic_sites=exocyclic_sites,
+            extra_crossing_pairs=extra_crossing_pairs,
+            z_overrides=z_overrides,
+            internal_atom_ids=internal_ids,
+            meta={
+                "conformer": conformer,
+                "view": view,
+                "c6_rotamer_opt": options.get("c6_rotamer"),
+                "c6_rotamer_atoms": c6_rotamer_atoms,
+                "protected_tail_ids": protected_tail_ids,
+            },
+        )
+
+    def lift_3d(
+        self,
+        nodes: Dict[str, Dict[str, Any]],
+        bonds: List[Dict[str, Any]],
+        candidate_ring: List[str],
+    ) -> Optional[Dict[str, Dict[str, Any]]]:
+        """Lift a parsed 6-membered chair ring (standard or 3D X-flipped) back to exact 3D local stars."""
+        if len(candidate_ring) != 6:
+            return None
+        bmap: Dict[Tuple[str, str], Dict[str, Any]] = {}
+        adj: Dict[str, List[str]] = {nid: [] for nid in candidate_ring}
+        ring_set = set(candidate_ring)
+        for b in bonds:
+            u, v = b["b"], b["e"]
+            bmap[(u, v)] = b
+            bmap[(v, u)] = b
+            if u in ring_set and v in ring_set:
+                adj.setdefault(u, []).append(v)
+                adj.setdefault(v, []).append(u)
+
+        bold_pair = None
+        for i in range(6):
+            u, v = candidate_ring[i], candidate_ring[(i + 1) % 6]
+            disp = (bmap.get((u, v), {}).get("display") or "").lower()
+            if disp == "bold":
+                bold_pair = (u, v)
+                break
+        if bold_pair is None:
+            return None
+
+        o_nodes = [nid for nid in candidate_ring if nodes[nid].get("element") == 8]
+        if len(o_nodes) != 1:
+            return None
+        o5 = o_nodes[0]
+        nbs_o = adj[o5]
+        pts_raw = {nid: (nodes[nid]["x"], nodes[nid]["y"]) for nid in candidate_ring}
+
+        # Distinguish standard view (C3-C2 is Bold) vs 3D X-flipped view (C5-O5 is Bold) vs endo-glycal (C1=C2)
+        is_xflip = o5 in bold_pair
+        if is_xflip:
+            c5 = bold_pair[1] if bold_pair[0] == o5 else bold_pair[0]
+            c1 = [x for x in nbs_o if x != c5][0]
+            order = [o5, c1]
+            while len(order) < 6:
+                cur = order[-1]
+                nxt = [x for x in adj[cur] if x != order[-2]][0]
+                order.append(nxt)
+            if (bmap.get((order[0], order[5]), {}).get("display") or "").lower() != "bold":
+                return None
+            # Reflecting across X-axis (y -> -y) maps an X-flipped chair back onto canonical CLOCKWISE order!
+            pts2d = {nid: (pts_raw[nid][0], -pts_raw[nid][1]) for nid in order}
+        else:
+            order = [o5, nbs_o[0]]
+            while len(order) < 6:
+                cur = order[-1]
+                nxt = [x for x in adj[cur] if x != order[-2]][0]
+                order.append(nxt)
+            pts2d = {nid: pts_raw[nid] for nid in order}
+            signed_area2 = sum(
+                pts2d[order[i]][0] * pts2d[order[(i + 1) % 6]][1]
+                - pts2d[order[(i + 1) % 6]][0] * pts2d[order[i]][1]
+                for i in range(6)
+            )
+            if signed_area2 < 0:
+                order = [o5] + list(reversed(order[1:]))
+            if (bmap.get((order[2], order[3]), {}).get("display") or "").lower() != "bold":
+                return None
+
+        is_endo_glycal = float(bmap.get((order[1], order[2]), {}).get("order", 1.0)) >= 2.0
+        is_oxocarbenium = (not is_endo_glycal) and float(bmap.get((order[0], order[1]), {}).get("order", 1.0)) >= 2.0
+        sp2_order_indices: Set[int] = set()
+        for k_e in range(6):
+            u_e, v_e = order[k_e], order[(k_e + 1) % 6]
+            if float(bmap.get((u_e, v_e), {}).get("order", 1.0)) >= 2.0:
+                sp2_order_indices.add(k_e)
+                sp2_order_indices.add((k_e + 1) % 6)
+
+        role_names_fit = ("O5", "C1", "C2", "C3", "C4", "C5")
+        cx = sum(pts2d[n][0] for n in order) / 6.0
+        cy = sum(pts2d[n][1] for n in order) / 6.0
+        obs_c = [(pts2d[nid][0] - cx, pts2d[nid][1] - cy) for nid in order]
+        r_obs = math.sqrt(sum(px * px + py * py for px, py in obs_c) / 6.0) or 1.0
+        obs_n = [(px / r_obs, py / r_obs) for px, py in obs_c]
+
+        def _kabsch_fit(tpl: Dict[str, Tuple[float, float]]) -> Tuple[float, float]:
+            tx = sum(tpl[r][0] for r in role_names_fit) / 6.0
+            ty = sum(tpl[r][1] for r in role_names_fit) / 6.0
+            tq = [(tpl[r][0] - tx, tpl[r][1] - ty) for r in role_names_fit]
+            r_tpl = math.sqrt(sum(qx * qx + qy * qy for qx, qy in tq) / 6.0) or 1.0
+            qn = [(qx / r_tpl, qy / r_tpl) for qx, qy in tq]
+            num = sum(p[0] * q[1] - p[1] * q[0] for p, q in zip(obs_n, qn))
+            den = sum(p[0] * q[0] + p[1] * q[1] for p, q in zip(obs_n, qn))
+            rot = math.atan2(num, den)
+            cr_rot, sr_rot = math.cos(rot), math.sin(rot)
+            err = sum(
+                (cr_rot * p[0] - sr_rot * p[1] - q[0]) ** 2
+                + (sr_rot * p[0] + cr_rot * p[1] - q[1]) ** 2
+                for p, q in zip(obs_n, qn)
+            )
+            return rot, err
+
+        tpl_d = (
+            HALF_CHAIR_4H5_REL
+            if is_endo_glycal
+            else (OXO_HALF_CHAIR_4H3_REL if is_oxocarbenium else CHAIR_4C1_REL)
+        )
+        tpl_l = (
+            HALF_CHAIR_5H4_REL
+            if is_endo_glycal
+            else (OXO_HALF_CHAIR_3H4_REL if is_oxocarbenium else CHAIR_1C4_REL)
+        )
+        rot_4c1, err_4c1 = _kabsch_fit(tpl_d)
+        rot_1c4, err_1c4 = _kabsch_fit(tpl_l)
+        is_1c4 = err_1c4 < err_4c1
+        best_rot = rot_1c4 if is_1c4 else rot_4c1
+        ct, st = math.cos(best_rot), math.sin(best_rot)
+
+        def to_canon(xy: Tuple[float, float]) -> Tuple[float, float]:
+            rx, ry = (xy[0], -xy[1]) if is_xflip else xy
+            px, py = rx - cx, ry - cy
+            return (ct * px - st * py, st * px + ct * py)
+
+        canon_ring = {nid: to_canon(pts_raw[nid]) for nid in order}
+
+        # Build exact 3D chair coords matching canon vertices
+        d = 1.54
+        R = d * math.sqrt(8.0 / 9.0)
+        h = R / math.sqrt(32.0)
+        sign_conf = -1.0 if is_1c4 else 1.0
+        role_names = ["O5", "C1", "C2", "C3", "C4", "C5"]
+        k_map = {"C1": 0, "C2": 1, "C3": 2, "C4": 3, "C5": 4, "O5": 5}
+        coords3d: Dict[str, Tuple[float, float, float]] = {}
+        for role, nid in zip(role_names, order):
+            k = k_map[role]
+            th = math.radians(k * 60.0)
+            y3 = (-1.0 if k % 2 == 0 else 1.0) * h * sign_conf
+            coords3d[nid] = (R * math.cos(th), y3, R * math.sin(th))
+
+        lobes_ref = chair_exo_lobes(
+            ("5H4" if is_1c4 else "4H5")
+            if is_endo_glycal
+            else (("3H4" if is_1c4 else "4H3") if is_oxocarbenium else ("1C4" if is_1c4 else "4C1")),
+            "default",
+            glycal=is_endo_glycal,
+            oxocarbenium=is_oxocarbenium,
+        )
+        stars: Dict[str, Dict[str, Any]] = {}
+
+        ring_adj_all: Dict[str, List[str]] = {nid: [] for nid in order}
+        for b in bonds:
+            u, v = b["b"], b["e"]
+            if u in ring_adj_all and v not in ring_adj_all and v in nodes:
+                ring_adj_all[u].append(v)
+            elif v in ring_adj_all and u not in ring_adj_all and u in nodes:
+                ring_adj_all[v].append(u)
+
+        for idx_in_order, role in enumerate(role_names):
+            if role == "O5" or idx_in_order in sp2_order_indices:
+                continue
+            cid = order[idx_in_order]
+            if any(float(bmap.get((cid, ex), {}).get("order", 1.0)) >= 2.0 for ex in ring_adj_all.get(cid, [])):
+                continue
+            p_c = coords3d[cid]
+            p_prev = coords3d[order[(idx_in_order - 1) % 6]]
+            p_next = coords3d[order[(idx_in_order + 1) % 6]]
+            u = [p_prev[i] - p_c[i] for i in range(3)]
+            v = [p_next[i] - p_c[i] for i in range(3)]
+            nu = math.sqrt(sum(c * c for c in u))
+            nv = math.sqrt(sum(c * c for c in v))
+            u = [c / nu for c in u]
+            v = [c / nv for c in v]
+            bis = [-(u[i] + v[i]) for i in range(3)]
+            nb_norm = math.sqrt(sum(c * c for c in bis))
+            bis = [c / nb_norm for c in bis]
+            cr = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]]
+            nc = math.sqrt(sum(c * c for c in cr))
+            cr = [c / nc for c in cr]
+            if cr[1] < 0:
+                cr = [-c for c in cr]
+            c54, s54 = math.sqrt(1.0 / 3.0), math.sqrt(2.0 / 3.0)
+            vu = [c54 * bis[i] + s54 * cr[i] for i in range(3)]
+            vd = [c54 * bis[i] - s54 * cr[i] for i in range(3)]
+            if vu[1] < vd[1]:
+                vu, vd = vd, vu
+
+            up_vecs = [_unit_vec(a) for a in lobes_ref[role]["up"][0]]
+            dn_vecs = [_unit_vec(a) for a in lobes_ref[role]["down"][0]]
+            c2_canon = canon_ring[cid]
+
+            nbr_3d: Dict[str, Tuple[float, float, float]] = {
+                order[(idx_in_order - 1) % 6]: p_prev,
+                order[(idx_in_order + 1) % 6]: p_next,
+            }
+            used_up = False
+            used_dn = False
+            for ex in ring_adj_all[cid]:
+                ex_canon = to_canon((nodes[ex]["x"], nodes[ex]["y"]))
+                vx, vy = ex_canon[0] - c2_canon[0], ex_canon[1] - c2_canon[1]
+                n2 = math.hypot(vx, vy) or 1.0
+                vx, vy = vx / n2, vy / n2
+                dot_up = max(vx * uv2[0] + vy * uv2[1] for uv2 in up_vecs)
+                dot_dn = max(vx * dv2[0] + vy * dv2[1] for dv2 in dn_vecs)
+                is_up = dot_up > dot_dn if abs(dot_up - dot_dn) > 0.05 else (vy < 0.0)
+                vec3 = vu if is_up else vd
+                if is_up:
+                    used_up = True
+                else:
+                    used_dn = True
+                nbr_3d[ex] = (p_c[0] + 1.48 * vec3[0], p_c[1] + 1.48 * vec3[1], p_c[2] + 1.48 * vec3[2])
+
+            implicit_h = None
+            if len(ring_adj_all[cid]) == 1:
+                vec_h = vd if used_up else vu
+                implicit_h = (p_c[0] + 1.09 * vec_h[0], p_c[1] + 1.09 * vec_h[1], p_c[2] + 1.09 * vec_h[2])
+
+            stars[cid] = {
+                "center": p_c,
+                "neighbors": nbr_3d,
+                "implicit_h": implicit_h,
+            }
+
+        return stars
+
+
+def _pick_acetal_ck_disp(
+    ck_xy: Tuple[float, float],
+    o4_xy: Tuple[float, float],
+    o6_xy: Tuple[float, float],
+    sub_xy: Tuple[float, float],
+    target_cip: str,
+) -> str:
+    """Compute WedgeBegin or WedgedHashBegin on (ck -> sub) so 2D bond-dirs recover target_cip."""
+    if target_cip not in ("R", "S"):
+        return ""
+    from rdkit.Geometry import Point3D
+
+    for cand_disp in ("WedgeBegin", "WedgedHashBegin"):
+        rw = Chem.RWMol()
+        ck_i = rw.AddAtom(Chem.Atom(6))
+        o4_i = rw.AddAtom(Chem.Atom(8))
+        c4_i = rw.AddAtom(Chem.Atom(6))
+        c4_o = rw.AddAtom(Chem.Atom(8))
+        c4_c = rw.AddAtom(Chem.Atom(6))
+        o6_i = rw.AddAtom(Chem.Atom(8))
+        c6_i = rw.AddAtom(Chem.Atom(6))
+        sub_i = rw.AddAtom(Chem.Atom(6))
+        rw.AddBond(ck_i, o4_i, Chem.BondType.SINGLE)
+        rw.AddBond(o4_i, c4_i, Chem.BondType.SINGLE)
+        rw.AddBond(c4_i, c4_o, Chem.BondType.SINGLE)
+        rw.AddBond(c4_i, c4_c, Chem.BondType.SINGLE)
+        rw.AddBond(ck_i, o6_i, Chem.BondType.SINGLE)
+        rw.AddBond(o6_i, c6_i, Chem.BondType.SINGLE)
+        rw.AddBond(ck_i, sub_i, Chem.BondType.SINGLE)
+        b_sub = rw.GetBondBetweenAtoms(ck_i, sub_i)
+        b_sub.SetBondDir(
+            Chem.BondDir.BEGINWEDGE if cand_disp == "WedgeBegin" else Chem.BondDir.BEGINDASH
+        )
+        mol = rw.GetMol()
+        conf = Chem.Conformer(mol.GetNumAtoms())
+        pts = {
+            ck_i: (ck_xy[0], -ck_xy[1], 0.0),
+            o4_i: (o4_xy[0], -o4_xy[1], 0.0),
+            o6_i: (o6_xy[0], -o6_xy[1], 0.0),
+            sub_i: (sub_xy[0], -sub_xy[1], 0.0),
+            c4_i: (o4_xy[0] + 15.0, -o4_xy[1] + 5.0, 0.0),
+            c4_o: (o4_xy[0] + 25.0, -o4_xy[1] + 10.0, 0.0),
+            c4_c: (o4_xy[0] + 25.0, -o4_xy[1], 0.0),
+            c6_i: (o6_xy[0] + 15.0, -o6_xy[1] - 5.0, 0.0),
+        }
+        for k, pt in pts.items():
+            conf.SetAtomPosition(k, Point3D(*pt))
+        cid_conf = mol.AddConformer(conf, assignId=True)
+        Chem.SanitizeMol(mol)
+        Chem.AssignChiralTypesFromBondDirs(mol, cid_conf)
+        Chem.AssignStereochemistry(mol, cleanIt=True, force=True)
+        cip = dict(Chem.FindMolChiralCenters(mol, includeCIP=True)).get(ck_i)
+        if cip == target_cip:
+            return cand_disp
+    return ""
+
+
+def _pick_5ring_ck_disps(
+    ir: ChemIR,
+    ck: str,
+    oa: str,
+    ob: str,
+    s0: str,
+    s1: str,
+    pck: Tuple[float, float],
+    poa: Tuple[float, float],
+    pob: Tuple[float, float],
+    ps0: Tuple[float, float],
+    ps1: Tuple[float, float],
+    target_cip: str,
+) -> Tuple[str, str]:
+    """Choose (WedgeBegin, WedgedHashBegin) or reverse on ck->(s0, s1) matching target_cip."""
+    if target_cip not in ("R", "S"):
+        return ("", "")
+    from rdkit.Chem import rdDepictor
+    from rdkit.Geometry import Point3D
+
+    base_mol, id_to_idx = ir_to_rdkit(ir)
+    ck_i = id_to_idx.get(ck)
+    s0_i = id_to_idx.get(s0)
+    s1_i = id_to_idx.get(s1)
+    if ck_i is None or s0_i is None or s1_i is None:
+        return ("", "")
+
+    pos_ov = {
+        id_to_idx[ck]: (pck[0], -pck[1], 0.0),
+        id_to_idx[oa]: (poa[0], -poa[1], 0.0),
+        id_to_idx[ob]: (pob[0], -pob[1], 0.0),
+        s0_i: (ps0[0], -ps0[1], 0.0),
+        s1_i: (ps1[0], -ps1[1], 0.0),
+    }
+    for d0, d1 in (("WedgeBegin", "WedgedHashBegin"), ("WedgedHashBegin", "WedgeBegin")):
+        m = Chem.Mol(base_mol)
+        for a in m.GetAtoms():
+            a.SetChiralTag(Chem.ChiralType.CHI_UNSPECIFIED)
+        for b in m.GetBonds():
+            b.SetBondDir(Chem.BondDir.NONE)
+        rdDepictor.Compute2DCoords(m)
+        conf = m.GetConformer()
+        for ix, pt in pos_ov.items():
+            conf.SetAtomPosition(ix, Point3D(*pt))
+        b0 = m.GetBondBetweenAtoms(ck_i, s0_i)
+        b1 = m.GetBondBetweenAtoms(ck_i, s1_i)
+        if b0 is None or b1 is None:
+            continue
+        # Ensure bond begin matches ck_i before assigning BEGINWEDGE/BEGINDASH
+        if b0.GetBeginAtomIdx() == ck_i:
+            b0.SetBondDir(Chem.BondDir.BEGINWEDGE if d0 == "WedgeBegin" else Chem.BondDir.BEGINDASH)
+        else:
+            b0.SetBondDir(Chem.BondDir.BEGINDASH if d0 == "WedgeBegin" else Chem.BondDir.BEGINWEDGE)
+        if b1.GetBeginAtomIdx() == ck_i:
+            b1.SetBondDir(Chem.BondDir.BEGINWEDGE if d1 == "WedgeBegin" else Chem.BondDir.BEGINDASH)
+        else:
+            b1.SetBondDir(Chem.BondDir.BEGINDASH if d1 == "WedgeBegin" else Chem.BondDir.BEGINWEDGE)
+        Chem.AssignChiralTypesFromBondDirs(m, conf.GetId())
+        Chem.AssignStereochemistry(m, cleanIt=True, force=True)
+        got = dict(Chem.FindMolChiralCenters(m, includeCIP=True)).get(ck_i)
+        if got == target_cip:
+            return (d0, d1)
+    return ("", "")

@@ -1,0 +1,26 @@
+output: 10_amino_migration_smiles.cdxml
+style_pack: standard_acs
+items:
+  - smiles: "Cc1ccc(S(=O)(=O)[N]CCc2ccccc2)cc1"
+  - smiles: "O=C1N(C)c2ccccc2[C@@]12C=CC(=[N+]([O-])[O-])C=C2"
+  - smiles: "Cc1ccc(S(=O)(=O)NCCCc2ccc(C(F)(F)F)cc2)cc1"
+scene:
+  kind: reaction
+  per_molecule_intents:
+    - highlights:
+        - { atoms: ["a9"], style: "halo", color: "highlight_peach", radius_bl: 0.42 }
+    - highlights:
+        - { atoms: ["a3"], style: "halo", color: "highlight_peach", radius_bl: 0.42 }
+    - highlights:
+        - { atoms: ["a9"], style: "halo", color: "highlight_peach", radius_bl: 0.42 }
+  arrows:
+    - reagent: "ipso-addition"
+      condition: "1,4-aryl/amino shift"
+      length_bl: 3.6
+    - reagent: "rearomatization"
+      condition: "HAT / quench"
+      length_bl: 3.6
+  titles:
+    - "N-Centered Sulfonamidyl Radical"
+    - "Spiro Meisenheimer Intermediate"
+    - "Rearranged Sulfonamide"

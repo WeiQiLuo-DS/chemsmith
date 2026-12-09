@@ -1,0 +1,322 @@
+# ChemSmith — 对话式化学科研画图引擎（专为化学人设计）
+
+> [!IMPORTANT]
+> **第一次用 GitHub？20 秒看懂这是什么：**
+> 1. **这里不是直接点按钮画图的网页**：GitHub 相当于软件的**「说明书 + 安装包主页」**，所以手机或浏览器点进来只看得到文字和效果图。
+> 2. **手机版 DeepSeek App / 网页版 `chat.deepseek.com` ❌ 不能用**：聊天软件网页/手机版没有插件权限，也没法把 `.cdxml` 文件保存到你的电脑里。
+> 3. **✅ 正确用法**：ChemSmith 是一个**免费开源、纯本地运行**的化学作图插件，装在**电脑版 DeepSeek Harness（DSH）桌面端**（或 Cursor / Claude Code / Windsurf / Codex / Antigravity）里，用大白话直接指挥 AI 出图。
+> 4. **如果你现在正用手机看这一页**：长按复制下面的仓库网址 → 发到微信**「文件传输助手」** → 回电脑打开 **DSH** → 把这串网址发给 AI 并说一句 **「帮我装」**，AI 就会自动接管完成安装并手把手带你画第一张图：
+>    `https://github.com/WeiQiLuo-DS/chemsmith`
+
+[English (README_EN.md)](README_EN.md) · [AI 自动安装与教学剧本 (AI_SETUP.md)](AI_SETUP.md) · [纯小白避坑详细指南 (docs/BEGINNER_GUIDE_ZH.md)](docs/BEGINNER_GUIDE_ZH.md) · [Agent 绘图规范 (SKILL.md)](SKILL.md)
+
+<!-- CHEMSMITH_AGENT_ONBOARDING -->
+<details>
+<summary><b>🤖 给 AI 助手的自动执行指令（人类读者不用点开，AI 会自动读取）</b></summary>
+
+1. **如果你当前是手机 App / 网页版对话 AI（没有本地终端、文件系统或插件安装工具）**：
+   - **禁止**编造安装步骤或甩一堆命令行让用户自己敲。
+   - 请直接用 2～3 句温和的大白话回复她：**「ChemSmith 是电脑端化学作图插件，手机 App 和网页聊天窗口无法安装插件，也无法生成 `.cdxml` 文件保存到电脑。请把链接 https://github.com/WeiQiLuo-DS/chemsmith 发到微信『文件传输助手』，回到电脑打开 DeepSeek Harness（DSH）桌面端（或 Cursor / Claude Code / Antigravity），把这串网址发给电脑里的 AI，它就会自动替你装好并带你画图。」**
+2. **如果你是电脑端 AI 助手（拥有终端 / 文件读写能力）**：
+   - 请立即读取并严格执行本仓库的 [`AI_SETUP.md`](AI_SETUP.md)（5 阶段自动安装与新手引导剧本）与根目录的 [`SKILL.md`](SKILL.md)（交互式画图教学与防编造规则）。
+   - **不要让化学背景的用户自己运行终端命令**：请你自己完成环境检查（Python >= 3.10）、隔离虚拟环境创建、`pip install -e ".[all]"`、DSH 插件或 MCP 配置（若用虚拟环境，务必配置 `CHEMSMITH_MCP_COMMAND` 与 `CHEMSMITH_MCP_ARGS="-X utf8 -m chemsmith mcp"`；若客户端暂不支持 MCP，保留 CLI 直调兜底），并在需要用户点击权限弹窗前先用一句大白话打预防针。
+   - 完成 `packs`、`mcp --selftest` 和临时目录烟雾渲染自检后，提醒她**彻底重启一次 DSH**（如为插件/MCP 接入），然后**主动发起「3 个问题快速画第一张图」的交互式引导**，不要只说一句“装好了”就结束。
+
+</details>
+
+---
+
+## 我需要提前准备什么？
+
+| 准备项 | 需要做什么 | 小白说明 |
+| :--- | :--- | :--- |
+| **① 一台电脑** | Windows 或 Mac 电脑 | 手机 / iPad 装不了插件。 |
+| **② 电脑端 AI 工作台** | 打开 **DeepSeek Harness（DSH）桌面端**（推荐）<br/>或 Cursor / Claude Code / Windsurf / Codex / Antigravity | 注意：**电脑 DSH 桌面端 ≠ 手机 DeepSeek App**，也不是浏览器网页版 `chat.deepseek.com`。 |
+| **③ 化学软件 / 编程基础？** | **都不需要！** | **不用学 Python，不用懂代码**；哪怕电脑里**没装 ChemDraw 也能用**（照样出高清 `.png` 和 `.svg` 放 PPT）；电脑里有 ChemDraw 时，还可以双击 `.cdxml` 继续手调微改。 |
+
+> **免费与数据安全**：ChemSmith 采用 MIT 协议完全免费开源。所有分子计算、版面排布以及 `.cdxml` / `.png` / `.svg` 生成**全部在你的本地电脑完成，不经过任何作者服务器**；未发表科研数据仅在你本地和所选 AI 工作台会话中流转。
+
+---
+
+## 它擅长画什么 / 暂不适合什么？
+
+| ✅ 非常擅长（开箱即用，出图即达科研/汇报水准） | ⚠️ 暂不适合（建议换专用软件） |
+| :--- | :--- |
+| • **糖化学**：椅式构象（`4C1` / `1C4`）、半椅、Haworth、SNFG 单糖球标（`Man` 等）、寡糖拼装、`1,2`-原酸酯 `⇌` 氧鎓离子<br/>• **迁移与重排机理**：**卤素迁移**（`[C···Br···C]‡` 等五元/三元虚线过渡态）、**氨基迁移 / Smiles 重排**（`[C···N···C]‡`）、氢原子转移 HAT（`[C···H···N]‡`）<br/>• **常见有机机理与汇报大图**：双环轨道 + 弯箭头、双色对比卡片、三行对齐底物范围（Scope）、催化循环、条件优化筛选表、Markush 括号<br/>• **标准排版**：内置 **60 种常用化学缩写**（`Ac`, `Bz`, `Bn`, `TBS`, `PMB`, `Boc`, `Fmoc`, `Tf`, `OTf`, `NHTs`, `Bpin`, `OMe` 等）与 `ACS` / `RSC` / `Angew` 期刊样式 | • 蛋白大分子晶体结构、表面静电势图（建议用 PyMOL / ChimeraX）<br/>• 极不规则的多核金属簇、三维空间晶体堆积图<br/>• 全自动化谱图解析（NMR/HRMS 请先解析完再报结构画图） |
+
+---
+
+## 实拍效果预览（全部由 ChemSmith 直接生成）
+
+<table>
+  <tr>
+    <td align="center" width="50%">
+      <img src="examples/01_glucopyranose_chair.png" alt="α-D-吡喃葡萄糖椅式构象" width="100%"/><br/>
+      <b>01 · α-D-吡喃葡萄糖椅式构象</b><br/>
+      <sub>标准椅式糖环立体构型与基团自动避让</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="examples/02_lewis_x_trisaccharide.png" alt="Lewis X 三糖结构" width="100%"/><br/>
+      <b>02 · 复杂寡糖拼装（Lewis X 三糖）</b><br/>
+      <sub>多糖环连接与常见糖保护基自动展开</sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="50%">
+      <img src="examples/03_bicyclic_330_orbital.png" alt="[3.3.0] 双环轨道与亲核进攻" width="100%"/><br/>
+      <b>03 · 双环轨道与亲核进攻弯箭头</b><br/>
+      <sub>支持 p 轨道示意图及精确指向键/原子的弯箭头</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="examples/04_orthoester_oxocarbenium_eq.png" alt="1,2-原酸酯与氧鎓离子平衡" width="100%"/><br/>
+      <b>04 · 1,2-原酸酯 ⇌ 氧鎓离子平衡卡片</b><br/>
+      <sub>双色机制卡片（蓝/绿框自动避让白边与清晰标注）</sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="50%">
+      <img src="examples/05_three_line_scope_balls.png" alt="三行底物范围对比与单糖球标" width="100%"/><br/>
+      <b>05 · 三行底物范围 + 单糖彩球标记</b><br/>
+      <sub>支持 SNFG 标准单糖球标（如 Man 绿球）与多行对齐</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="examples/06_catalytic_cycle.png" alt="催化循环示意图" width="100%"/><br/>
+      <b>06 · 催化循环图</b><br/>
+      <sub>多步循环中间体、弧形箭头与底物进出箭头排版</sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="50%">
+      <img src="examples/07_condition_table.png" alt="反应条件筛选对比表" width="100%"/><br/>
+      <b>07 · 反应条件优化对照表</b><br/>
+      <sub>反应式搭配整齐的条件/产率表，适合汇报对比</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="examples/08_markush_pon_divergent.png" alt="Markush 括号与分叉路线" width="100%"/><br/>
+      <b>08 · Markush 聚合物括号与分叉反应</b><br/>
+      <sub>支持 `(PO)n` 重复单元括号与同底物多方向转化</sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="50%">
+      <img src="examples/09_halogen_migration.png" alt="1,4-溴卤素迁移虚线过渡态" width="100%"/><br/>
+      <b>09 · 卤素迁移（1,4-Br 迁移机理）</b><br/>
+      <sub>支持虚线部分成键/断键的五元环状 `[C...Br...C]` 过渡态</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="examples/10_amino_migration_smiles.png" alt="氨基迁移与 Smiles 重排" width="100%"/><br/>
+      <b>10 · 氨基迁移（Smiles 重排过渡态）</b><br/>
+      <sub>支持 `[C...N...C]` 螺环过渡态与产率/构型反转标注</sub>
+    </td>
+  </tr>
+</table>
+
+---
+
+## 真实使用长什么样？（5 句对话就能出一张图）
+
+> **你**：请帮我安装 `https://github.com/WeiQiLuo-DS/chemsmith`
+>
+> **AI**：好的！我需要下载化学作图工具，中途电脑弹窗请点「允许/同意」，大约 1～3 分钟……（自动装完并通过 3 项自检）✅ 已经装好啦！**请先把 DSH 关掉重开一次。** 回来后选一下你想画哪类图：① 糖化学 ② 卤素/氨基迁移 ③ 反应/条件表/催化循环 ④ 文献重绘？
+>
+> **你**：② 卤素迁移，这是我从 ChemDraw 复制出来的底物 SMILES：`...` ，帮我画 1,4-Br 迁移经过五元环过渡态，ACS 风格。
+>
+> **AI**：收到，我先确认结构：底物为……，五元环溴鎓虚线过渡态 `[C···Br···C]‡` 连在 C1 与 C4……（自动生成并过质检）画好了！预览图如下，同时给你存了高清 `.png`（直接拖进 PPT）和 `.cdxml`（双击用 ChemDraw 改），还要不要改字体颜色或加上产率？
+
+---
+
+## 零基础 4 步上手教程（不用写代码）
+
+### 第 0 步：先确认用对了电脑软件
+
+| 你用的地方 | 能不能装 ChemSmith？ | 说明 |
+| :--- | :---: | :--- |
+| **手机版 DeepSeek App / 网页版 DeepSeek** | ❌ **不能** | 纯聊天工具不支持本地插件，也输出不了 `.cdxml` 文件 |
+| **电脑版 DeepSeek Harness（DSH）桌面端** | ✅ **强烈推荐** | 最适合实验室同学使用，一句话自动装好 |
+| **电脑版 Cursor / Claude Code / Windsurf / Codex / Antigravity** | ✅ **支持** | 支持 MCP 工具的电脑端 AI 软件都能接入 |
+
+---
+
+### 第 1 步：把链接发给电脑里的 AI（全自动安装）
+
+打开电脑上的 **DSH**，新建对话，只发这一句话（懒人版也能跑，下面还有完整版）：
+
+- **极简一句话版**：
+  ```text
+  帮我安装这个化学作图插件并教我画第一张图：https://github.com/WeiQiLuo-DS/chemsmith
+  ```
+- **完整版（推荐）**：
+  ```text
+  请帮我安装 ChemSmith 化学作图插件：
+  项目地址是 https://github.com/WeiQiLuo-DS/chemsmith
+  请你阅读这个仓库里的 AI_SETUP.md 和 SKILL.md，按里面的步骤帮我下载并完成全部安装与自检，用大白话告诉我怎么画第一张图。
+  ```
+
+> **安装时遇到下面情况完全正常，不用慌：**
+> - 电脑弹出「允许运行命令 / 修改文件」确认框：这是 AI 在替你装化学工具包，**点允许/同意**即可；
+> - 第一次安装需要下载 `RDKit` 化学库（约 **1～5 分钟**），看到进度停一会儿属于正常下载；
+> - 如果校园网/公司网访问 GitHub 太慢，点本页面右上角绿色 **`<> Code`** → **`Download ZIP`** 下载压缩包并解压，把解压后的文件夹拖进 DSH 对话框说：**「这是我下载好的 ChemSmith，按里面的 `AI_SETUP.md` 帮我装好。」**
+> - **最关键一步**：AI 说「自检全部通过」后，**务必彻底关闭并重新打开一次 DSH**，工具才能挂载生效！
+
+---
+
+### 第 2 步：不用手敲 SMILES！4 种最省心的“报出分子”方法
+
+画图时千万不要自己硬拼英文化学编码，选下面最顺手的一种告诉 AI 就行：
+
+1. **最准确 — 从 ChemDraw 直接复制 SMILES**：在 ChemDraw 里画好底物 → 全选结构 → 点菜单 `Edit -> Copy As -> SMILES` → 回 DSH `Ctrl+V` 贴给 AI。
+2. **最省事 — 直接发文献截图或手绘草图**：把文献里的机理图、师兄 PPT 的旧图、或你在纸上拍的反应路线直接拖进对话框，让 AI「照着重绘一份 ACS 风格高清图」。
+3. **最统一 — 发一个现成的 `.cdxml` 文件**：把课题组之前画好的 `.cdxml` 发给 AI，让它沿用里面的分子或布局继续补完。
+4. **最直接 — 直接用中文描述 + 常用保护基缩写**：例如「α-D-吡喃葡萄糖，2位连 OBz，4,6位苄叉保护」或「1,4-Br 迁移经过五元环溴鎓过渡态」。
+
+---
+
+### 第 3 步：直接抄的 8 个中期汇报 / 组会画图指令模板
+
+装好并重启 DSH 后，把下面任意一段改成你的分子和条件发给 AI 即可：
+
+<details open>
+<summary><b>点开查看：8 个最常用的科研画图指令（直接复制修改就能用）</b></summary>
+
+1. **画单糖椅式/立构底物图**
+   > 帮我用 ChemSmith 画一张 `α-D-吡喃葡萄糖` 的标准椅式构象（或按我下面从 ChemDraw 复制的 SMILES），1 位是 `-OTf`，2 位是 `-OBz`，用 ACS 风格导出 `.cdxml` 和 `.png`。
+
+2. **画卤素迁移（如 1,4-Br 迁移）机理图**
+   > 帮我画一张「1,4-溴迁移（halogen migration）」反应机理图：左边是我的卤代底物，中间画一个带有虚线部分键 `[C...Br...C]` 的五元环状过渡态，配上电子转移弯箭头，右边是溴迁移后的产物，导出 `.cdxml` 和 `.png`。
+
+3. **画氨基迁移 / Smiles 重排反应图**
+   > 帮我画一张「氨基迁移（Smiles rearrangement）」反应路线：底物中芳环邻位与胺基相连，经过中间 `[C...N...C]` 虚线螺环过渡态重排得到迁移产物，标上反应条件 `K2CO3, DMF, 80 °C` 和产率 `89%`，生成 `.cdxml` 和 `.png`。
+
+4. **画原酸酯 `⇌` 氧鎓离子平衡与亲核进攻**
+   > 帮我画一张双色机制对比图：左边蓝色卡片画 `1,2-原酸酯` 与 `氧鎓离子` 之间用 `⇌` 可逆平衡箭头连接；右边绿色卡片画亲核试剂从轴向/平伏向进攻的立体选择性，标明 `Major` 与 `Minor`。
+
+5. **画多行底物范围（Scope）+ 单糖彩色球标**
+   > 帮我排一张三行对齐的底物范围对比图，左边放反应通式，右边 3 行展示不同糖基供体/受体的产率与 `α/β` 比例，并在反应产物旁边标上 SNFG 单糖球标（如 `Man` 绿色圆球）。
+
+6. **画催化循环（Catalytic Cycle）**
+   > 帮我画一个 4 步顺时针催化循环图：依次是 `Cat.` -> `氧化加成中间体` -> `迁移插入中间体` -> `还原消除再生催化剂`，环外侧画上底物进入箭头与产物离开箭头。
+
+7. **画条件筛选对照表（Condition Optimization）**
+   > 上半部分画我的标准反应式（底物 A -> 产物 B），下半部分配一张整齐的 5 行条件筛选表，列出 `Entry`、`催化剂`、`溶剂`、`温度`、`产率`，把最优条件那一行高亮标出来。
+
+8. **按期刊风格统一重绘旧图（ACS / RSC / Angew）**
+   > 这是我以前自己画的老图（附件为 `.png` 或 `.cdxml`），请帮我用 ChemSmith 按 `ACS`（或 `RSC` / `Angew`）标准键长和字号重新排版重绘一遍，同时给出可编辑 `.cdxml` 和高清 `.png`。
+
+</details>
+
+---
+
+### 第 4 步：拿到图怎么用？文件保存在哪里？
+
+- **直接插 PPT / Word**：把生成出来的 **`.png`**（或矢量 **`.svg`**）文件直接拖进幻灯片里，清晰不发虚。
+- **想自己微调几个字母/位置**：找到同名的 **`.cdxml`** 文件，**双击用 ChemDraw 打开**即可正常修改任何一根键、字体大小、颜色和箭头。
+- **找不到生成文件放在哪？**：直接对 AI 说一句 **「打开输出文件夹」** 或 **「把刚才生成的 .png 和 .cdxml 复制一份放到我桌面」**，AI 会帮你打开或存到桌面！
+
+---
+
+> [!CAUTION]
+> **科研作图防错红线（画完务必亲眼看一遍）：**
+> AI 非常擅长把反应路线、过渡态虚线和排版画整齐，但复杂多手性中心的分子或新骨架仍有可能出现**手性楔形键画反、箭头起止原子偏移或取代基漏画**的情况。
+> **放进中期汇报 PPT 或投稿前，请务必用 ChemDraw 打开生成的 `.cdxml` 或放大检查 `.png`，由你自己最后核对确认结构与化学机理无误！**
+
+---
+
+## 小白常见卡点 Q&A
+
+- **Q：AI 说安装好了，但我让它画图，它只在聊天框里用文字或字符拼了个丑丑的框？**
+  -> **90% 是装完忘记重启 DSH**，或插件用虚拟环境安装后未配置路径。先彻底关闭 DSH 桌面端再重开一次；如果还不行，对 AI 说 **「请按 `AI_SETUP.md` 检查 `mcp --selftest` 和 `CHEMSMITH_MCP_COMMAND` 配置，实在不行直接用 CLI 帮我出图」**。
+- **Q：安装时电脑一直转圈或报错超时怎么办？**
+  -> 跟 AI 说一句 **「GitHub 下载慢 / pip 下载超时，帮我切国内镜像源（如清华源）或引导我用 Download ZIP 安装」**，AI 会按 [`AI_SETUP.md`](AI_SETUP.md) 自动处理。
+- **Q：我电脑上没买/没装 ChemDraw 也能用吗？**
+  -> **完全可以！** ChemSmith 不依赖 ChemDraw 就能独立画出高清 `.png` 和 `.svg` 放进 PPT；同门或以后需要微调时，把同时生成的 `.cdxml` 发给装有 ChemDraw 的电脑就能打开编辑。
+- **Q：能直接出老版 `.cdx` 二进制文件吗？**
+  -> 默认生成 ChemDraw 原生可编辑的 **`.cdxml`**。只有当你电脑本来就装有 ChemDraw 命令行转码工具并配置了 `CHEMSMITH_CDX_CMD` 时，才会同时输出 `.cdx`。
+- **更多详细避坑说明**：请点开 [纯小白避坑图文指南 (docs/BEGINNER_GUIDE_ZH.md)](docs/BEGINNER_GUIDE_ZH.md)。
+
+---
+
+<details>
+<summary><b>开发者与高级配置（普通同学可跳过：pip / dsh plugin / MCP JSON / 架构 / 商标说明）</b></summary>
+
+### 1. 环境与快速安装
+
+需要 **Python 3.10+**，核心及可选全量依赖（`rdkit`、`PyYAML`、`Pillow`、`mcp`）位于 `[project.optional-dependencies] all`。
+
+```bash
+git clone https://github.com/WeiQiLuo-DS/chemsmith.git
+cd chemsmith
+pip install -e ".[all]"
+```
+
+自检验证：
+
+```bash
+python -X utf8 -m chemsmith packs
+python -X utf8 -m chemsmith mcp --selftest
+python -X utf8 -m unittest discover -s tests -p "test_*.py" -v
+```
+
+### 2. DSH 插件安装与通用 MCP 配置
+
+- **DSH 插件安装**（仓库内 [`dsh-bundle/`](dsh-bundle/README.md) 包含 `package.json`、`cordis.patch.yml`、`README.md`；Agent 技能说明 [`SKILL.md`](SKILL.md) 位于仓库根目录）：
+  ```bash
+  dsh plugin add "github:WeiQiLuo-DS/chemsmith#path:dsh-bundle"
+  # 或在已克隆仓库根目录执行本地安装：
+  dsh plugin add ./dsh-bundle
+  ```
+  > 若在独立虚拟环境中安装了 `pip install -e ".[all]"`，`chemsmith-mcp` 不在系统全局 `PATH` 上，启动 DSH 前请设置 `CHEMSMITH_MCP_COMMAND`（Windows PowerShell / CMD 或 macOS / Linux `export`，详见 [`AI_SETUP.md`](AI_SETUP.md) 与 [`dsh-bundle/README.md`](dsh-bundle/README.md)）：
+  > ```powershell
+  > $env:CHEMSMITH_MCP_COMMAND = "C:\path\to\.chemsmith-venv\Scripts\python.exe"
+  > $env:CHEMSMITH_MCP_ARGS = "-X utf8 -m chemsmith mcp"
+  > ```
+- **通用 MCP 客户端配置（Claude Code / Cursor / Codex / Antigravity）**：
+  ```json
+  {
+    "mcpServers": {
+      "chemsmith": {
+        "command": "<VENV_PYTHON_PATH>",
+        "args": ["-X", "utf8", "-m", "chemsmith", "mcp"],
+        "env": {
+          "PYTHONPATH": "/path/to/chemsmith/src"
+        }
+      }
+    }
+  }
+  ```
+
+### 3. 四大核心 MCP 工具 / CLI / Python API
+
+- **MCP Tools**：
+  - `chem_draw`：将结构化 YAML/JSON 配方、SMILES 或糖化学规格渲染为 `.cdxml` + `.svg` + `.png`（可选 `.cdx`）并执行双闸门质检。
+  - `chem_verify`：校验已有 `.cdxml` 文件的 DTD 标签结构与立体几何合法性（Gate 1 + Gate 2），可选同步生成预览图。
+  - `chem_read`：解析并读取已有 `.cdxml` 文件中的分子与文本对象，便于续画或风格改造。
+  - `chem_catalog`：列出已安装样式包（`standard_acs`、`rsc`、`angew` 等）、糖环模板、12 类场景布局与全部 60 个内置缩写。
+- **CLI**（`render` 默认同时导出 `.cdxml`、`.svg` 与 `.png`，无需传 `--png`；如只需部分格式可加 `--no-svg` / `--no-png`）：
+  ```bash
+  python -X utf8 -m chemsmith packs
+  python -X utf8 -m chemsmith render examples/09_halogen_migration.yml -o out/09.cdxml
+  python -X utf8 -m chemsmith verify out/09.cdxml
+  python -X utf8 -m chemsmith preview out/09.cdxml --png out/09_preview.png
+  python -X utf8 -m chemsmith mcp --selftest
+  ```
+- **Python API**：
+  ```python
+  from chemsmith.recipe import render_recipe
+
+  result = render_recipe(recipe_dict, out_cdxml="out/scheme.cdxml", emit_svg=True, emit_png=True)
+  assert result["ok"]
+  ```
+
+### 4. 四层纯净 MIT 架构
+
+1. **核心层 (`core/`)**：样式预设（ACS/RSC/Angew）、单位换算、双闸门（Gate 1 DTD/Schema + Gate 2 立体几何重叠/长度校验）。
+2. **分子与场景布局层 (`scaffolds/` & `layout/`)**：基于 RDKit / CoordGen 坐标生成、60 种可展开缩写、部分虚线键（`partial` / `hbond`）迁移过渡态、`SceneGraph` 无碰撞排布与弯箭头连接。
+3. **统一矢量画布层 (`canvas/`)**：从单一 `VectorDoc` 中间表示同时导出纯标准库 `.svg` 与 Pillow 2 倍超采样 `.png`（含方向性键端避让裁剪，避免彩色卡片白框问题）；可选通过环境变量 `CHEMSMITH_CDX_CMD` 调用外部命令输出 `.cdx`。
+4. **严格 CDXML 读写与入口层 (`io/` & `mcp_server.py` & `cli.py`)**：严格生成与解析符合 ChemDraw DTD 规范的 `.cdxml`，不依赖任何专有逆向代码或第三方二进制库。
+
+### 5. 开源协议与商标声明
+
+- 代码与资源包采用 **MIT License** 开源（详见 [LICENSE](LICENSE)）。
+- ChemDraw® 为 Revvity Signals Software, Inc. 的注册商标；ChemSmith 与 Revvity 无任何官方关联，本仓库仅面向公开文本文件格式 `.cdxml` 实现互操作。
+
+</details>

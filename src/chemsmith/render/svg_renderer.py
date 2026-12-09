@@ -1,0 +1,304 @@
+"""100% clean-room pure-stdlib SVG renderer over VectorDoc."""
+
+from __future__ import annotations
+
+import math
+from pathlib import Path
+from typing import List, Tuple, Union
+from xml.sax.saxutils import escape
+
+from ..canvas.vector_doc import (
+    VArc,
+    VArrow,
+    VBracket,
+    VDot,
+    VLine,
+    VOrbital,
+    VOval,
+    VPolygon,
+    VRect,
+    VText,
+    VTextRun,
+    VWavy,
+    VectorDoc,
+)
+from ..core.rich_text import symbol_ascii_to_unicode
+
+
+def _arrow_head_polygons(
+    x1: float,
+    y1: float,
+    x2: float,
+    y2: float,
+    head_style: str,
+    head_size: float,
+    head_width: float,
+) -> List[Tuple[Tuple[float, float], ...]]:
+    """Compute arrowhead polygon(s) in screen y-down coordinates.
+
+    For forward vector u = (ux, uy), screen-left normal is n = (uy, -ux):
+      - rightward arrow (1, 0) -> n = (0, -1) -> HalfLeft points UP
+      - leftward arrow (-1, 0) -> n = (0, +1) -> HalfLeft points DOWN
+    So parallel opposing equilibrium arrows automatically point OUTWARD!
+    """
+    dx, dy = x2 - x1, y2 - y1
+    L = math.hypot(dx, dy)
+    if L < 1e-5:
+        return []
+    ux, uy = dx / L, dy / L
+    # Screen-left normal in y-down coordinates
+    nx, ny = uy, -ux
+    st = (head_style or "").lower()
+    if not st:
+        return []
+    bx = x2 - ux * head_size
+    by = y2 - uy * head_size
+    notch_x = x2 - ux * head_size * 0.72
+    notch_y = y2 - uy * head_size * 0.72
+    if st == "halfleft":
+        return [((x2, y2), (notch_x, notch_y), (bx + nx * head_width, by + ny * head_width))]
+    if st == "halfright":
+        return [((x2, y2), (notch_x, notch_y), (bx - nx * head_width, by - ny * head_width))]
+    return [((x2, y2), (bx + nx * head_width, by + ny * head_width), (notch_x, notch_y), (bx - nx * head_width, by - ny * head_width))]
+
+
+def _estimate_run_width(run: VTextRun) -> float:
+    txt = symbol_ascii_to_unicode(run.text) if run.is_symbol else run.text
+    sz = run.size * (0.72 if run.script in ("sub", "super") else 1.0)
+    return max(0.0, len(txt) * 0.56 * sz)
+
+
+def _estimate_line_width(runs: Tuple[VTextRun, ...]) -> float:
+    return sum(_estimate_run_width(r) for r in runs)
+
+
+def render_svg_text(vdoc: VectorDoc) -> str:
+    """Serialize a VectorDoc to a clean standalone SVG document string."""
+    parts: List[str] = [
+        '<?xml version="1.0" encoding="UTF-8"?>',
+        (
+            f'<svg xmlns="http://www.w3.org/2000/svg" '
+            f'width="{vdoc.width:.2f}" height="{vdoc.height:.2f}" '
+            f'viewBox="0 0 {vdoc.width:.2f} {vdoc.height:.2f}">'
+        ),
+        "<defs>",
+        '  <filter id="chemsmith-shadow" x="-5%" y="-5%" width="115%" height="115%">',
+        '    <feDropShadow dx="2.0" dy="2.0" stdDeviation="2.2" flood-color="#94A3B8" flood-opacity="0.35"/>',
+        "  </filter>",
+        "</defs>",
+        f'<rect x="0" y="0" width="{vdoc.width:.2f}" height="{vdoc.height:.2f}" fill="{escape(vdoc.bg)}"/>',
+    ]
+
+    grad_count = 0
+    for item in vdoc.sorted_items():
+        if isinstance(item, VRect):
+            fill_s = escape(item.fill) if item.fill else "none"
+            stroke_s = escape(item.stroke) if item.stroke else "none"
+            sw = f"{item.stroke_width:.2f}" if item.stroke else "0"
+            dash_a = f' stroke-dasharray="{item.dash[0]:.1f},{item.dash[1]:.1f}"' if item.dash else ""
+            rx_a = f' rx="{item.rx:.2f}" ry="{item.ry:.2f}"' if item.rx > 0 or item.ry > 0 else ""
+            flt_a = ' filter="url(#chemsmith-shadow)"' if item.shadow else ""
+            parts.append(
+                f'<rect x="{item.x1:.2f}" y="{item.y1:.2f}" '
+                f'width="{max(0.1, item.x2 - item.x1):.2f}" height="{max(0.1, item.y2 - item.y1):.2f}" '
+                f'fill="{fill_s}" stroke="{stroke_s}" stroke-width="{sw}"{rx_a}{dash_a}{flt_a}/>'
+            )
+
+        elif isinstance(item, VOval):
+            fill_s = escape(item.fill) if item.fill else "none"
+            if item.gradient_sphere and item.fill:
+                grad_count += 1
+                gid = f"sphere-grad-{grad_count}"
+                parts.append(
+                    f'<radialGradient id="{gid}" cx="35%" cy="32%" r="70%">'
+                    f'<stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.92"/>'
+                    f'<stop offset="55%" stop-color="{escape(item.fill)}" stop-opacity="1"/>'
+                    f'<stop offset="100%" stop-color="{escape(item.fill)}" stop-opacity="1"/>'
+                    f"</radialGradient>"
+                )
+                fill_s = f"url(#{gid})"
+            stroke_s = escape(item.stroke) if item.stroke else "none"
+            sw = f"{item.stroke_width:.2f}" if item.stroke else "0"
+            dash_a = f' stroke-dasharray="{item.dash[0]:.1f},{item.dash[1]:.1f}"' if item.dash else ""
+            parts.append(
+                f'<ellipse cx="{item.cx:.2f}" cy="{item.cy:.2f}" rx="{item.rx:.2f}" ry="{item.ry:.2f}" '
+                f'fill="{fill_s}" stroke="{stroke_s}" stroke-width="{sw}"{dash_a}/>'
+            )
+
+        elif isinstance(item, VLine):
+            dash_a = f' stroke-dasharray="{item.dash[0]:.1f},{item.dash[1]:.1f}"' if item.dash else ""
+            parts.append(
+                f'<line x1="{item.x1:.2f}" y1="{item.y1:.2f}" x2="{item.x2:.2f}" y2="{item.y2:.2f}" '
+                f'stroke="{escape(item.stroke)}" stroke-width="{item.width:.2f}" stroke-linecap="{escape(item.cap)}"{dash_a}/>'
+            )
+
+        elif isinstance(item, VPolygon):
+            pts_s = " ".join(f"{px:.2f},{py:.2f}" for px, py in item.points)
+            fill_s = escape(item.fill) if item.fill else "none"
+            stroke_s = escape(item.stroke) if item.stroke else "none"
+            sw = f"{item.stroke_width:.2f}" if item.stroke else "0"
+            tag = "polygon" if item.closed else "polyline"
+            parts.append(f'<{tag} points="{pts_s}" fill="{fill_s}" stroke="{stroke_s}" stroke-width="{sw}" stroke-linejoin="round"/>')
+
+        elif isinstance(item, VWavy):
+            dx, dy = item.x2 - item.x1, item.y2 - item.y1
+            L = math.hypot(dx, dy)
+            if L > 1e-4:
+                ux, uy = dx / L, dy / L
+                nx, ny = -uy, ux
+                n_pts = max(24, item.half_waves * 8)
+                pts_w: List[str] = []
+                for k in range(n_pts + 1):
+                    t = k / float(n_pts)
+                    amp = item.amplitude * math.sin(math.pi * item.half_waves * t)
+                    wx = item.x1 + dx * t + nx * amp
+                    wy = item.y1 + dy * t + ny * amp
+                    pts_w.append(f"{wx:.2f},{wy:.2f}")
+                parts.append(
+                    f'<polyline points="{" ".join(pts_w)}" fill="none" stroke="{escape(item.stroke)}" '
+                    f'stroke-width="{item.width:.2f}" stroke-linecap="round" stroke-linejoin="round"/>'
+                )
+
+        elif isinstance(item, VArrow):
+            dx, dy = item.x2 - item.x1, item.y2 - item.y1
+            L = math.hypot(dx, dy)
+            if L > 1e-4:
+                ux, uy = dx / L, dy / L
+                nx, ny = uy, -ux
+                dash_a = f' stroke-dasharray="{item.dash[0]:.1f},{item.dash[1]:.1f}"' if item.dash else ""
+                ast_l = (item.arrow_style or "").lower()
+                if ast_l == "angle" or ast_l == "hollow":
+                    sep = 2.6 if ast_l == "angle" else 3.2
+                    head_back = item.head_size * 0.95
+                    ex = item.x2 - ux * head_back * 0.55
+                    ey = item.y2 - uy * head_back * 0.55
+                    parts.append(f'<line x1="{item.x1 + nx * sep:.2f}" y1="{item.y1 + ny * sep:.2f}" x2="{ex + nx * sep:.2f}" y2="{ey + ny * sep:.2f}" stroke="{escape(item.stroke)}" stroke-width="{item.width:.2f}"/>')
+                    parts.append(f'<line x1="{item.x1 - nx * sep:.2f}" y1="{item.y1 - ny * sep:.2f}" x2="{ex - nx * sep:.2f}" y2="{ey - ny * sep:.2f}" stroke="{escape(item.stroke)}" stroke-width="{item.width:.2f}"/>')
+                    if ast_l == "angle":
+                        tip_p = (item.x2, item.y2)
+                        w1 = (item.x2 - ux * (head_back + 2.5) + nx * (sep + 4.5), item.y2 - uy * (head_back + 2.5) + ny * (sep + 4.5))
+                        w2 = (item.x2 - ux * (head_back + 2.5) - nx * (sep + 4.5), item.y2 - uy * (head_back + 2.5) - ny * (sep + 4.5))
+                        parts.append(f'<polyline points="{w1[0]:.2f},{w1[1]:.2f} {tip_p[0]:.2f},{tip_p[1]:.2f} {w2[0]:.2f},{w2[1]:.2f}" fill="none" stroke="{escape(item.stroke)}" stroke-width="{item.width:.2f}" stroke-linecap="round"/>')
+                    else:
+                        parts.append(f'<line x1="{item.x1 + nx * sep:.2f}" y1="{item.y1 + ny * sep:.2f}" x2="{item.x1 - nx * sep:.2f}" y2="{item.y1 - ny * sep:.2f}" stroke="{escape(item.stroke)}" stroke-width="{item.width:.2f}"/>')
+                        tip_p = (item.x2, item.y2)
+                        w1 = (ex + nx * (sep + 4.0), ey + ny * (sep + 4.0))
+                        w2 = (ex - nx * (sep + 4.0), ey - ny * (sep + 4.0))
+                        parts.append(f'<polyline points="{ex + nx * sep:.2f},{ey + ny * sep:.2f} {w1[0]:.2f},{w1[1]:.2f} {tip_p[0]:.2f},{tip_p[1]:.2f} {w2[0]:.2f},{w2[1]:.2f} {ex - nx * sep:.2f},{ey - ny * sep:.2f}" fill="none" stroke="{escape(item.stroke)}" stroke-width="{item.width:.2f}" stroke-linejoin="round"/>')
+                else:
+                    s_x1 = item.x1 + (ux * item.head_size * 0.65 if item.tail_style else 0.0)
+                    s_y1 = item.y1 + (uy * item.head_size * 0.65 if item.tail_style else 0.0)
+                    s_x2 = item.x2 - (ux * item.head_size * 0.65 if item.head_style else 0.0)
+                    s_y2 = item.y2 - (uy * item.head_size * 0.65 if item.head_style else 0.0)
+                    parts.append(
+                        f'<line x1="{s_x1:.2f}" y1="{s_y1:.2f}" x2="{s_x2:.2f}" y2="{s_y2:.2f}" '
+                        f'stroke="{escape(item.stroke)}" stroke-width="{item.width:.2f}" stroke-linecap="round"{dash_a}/>'
+                    )
+                    for poly in _arrow_head_polygons(item.x1, item.y1, item.x2, item.y2, item.head_style, item.head_size, item.head_width):
+                        pts_p = " ".join(f"{px:.2f},{py:.2f}" for px, py in poly)
+                        parts.append(f'<polygon points="{pts_p}" fill="{escape(item.stroke)}"/>')
+                    for poly in _arrow_head_polygons(item.x2, item.y2, item.x1, item.y1, item.tail_style, item.head_size, item.head_width):
+                        pts_p = " ".join(f"{px:.2f},{py:.2f}" for px, py in poly)
+                        parts.append(f'<polygon points="{pts_p}" fill="{escape(item.stroke)}"/>')
+
+        elif isinstance(item, VArc):
+            if len(item.points) >= 2:
+                pts_a = " ".join(f"{px:.2f},{py:.2f}" for px, py in item.points)
+                dash_a = f' stroke-dasharray="{item.dash[0]:.1f},{item.dash[1]:.1f}"' if item.dash else ""
+                parts.append(
+                    f'<polyline points="{pts_a}" fill="none" stroke="{escape(item.stroke)}" '
+                    f'stroke-width="{item.width:.2f}" stroke-linecap="round" stroke-linejoin="round"{dash_a}/>'
+                )
+                if item.head_style:
+                    p_prev = item.points[-2]
+                    p_end = item.points[-1]
+                    for poly in _arrow_head_polygons(p_prev[0], p_prev[1], p_end[0], p_end[1], item.head_style, item.head_size, item.head_width):
+                        pts_p = " ".join(f"{px:.2f},{py:.2f}" for px, py in poly)
+                        parts.append(f'<polygon points="{pts_p}" fill="{escape(item.stroke)}"/>')
+
+        elif isinstance(item, VBracket):
+            dx, dy = item.x2 - item.x1, item.y2 - item.y1
+            L = math.hypot(dx, dy)
+            if L > 1e-4:
+                ux, uy = dx / L, dy / L
+                nx, ny = -uy, ux  # left bracket (bottom->top) has (+1, 0), right bracket (top->bottom) has (-1, 0)
+                p_a = (item.x1 + nx * item.lip, item.y1 + ny * item.lip)
+                p_b = (item.x1, item.y1)
+                p_c = (item.x2, item.y2)
+                p_d = (item.x2 + nx * item.lip, item.y2 + ny * item.lip)
+                pts_br = " ".join(f"{px:.2f},{py:.2f}" for px, py in (p_a, p_b, p_c, p_d))
+                parts.append(
+                    f'<polyline points="{pts_br}" fill="none" stroke="{escape(item.stroke)}" '
+                    f'stroke-width="{item.width:.2f}" stroke-linecap="square" stroke-linejoin="miter"/>'
+                )
+
+        elif isinstance(item, VOrbital):
+            dx, dy = item.tip_x - item.cx, item.tip_y - item.cy
+            L = math.hypot(dx, dy)
+            if L > 1e-4:
+                ux, uy = dx / L, dy / L
+                nx, ny = -uy, ux
+                bw = L * item.lobe_width
+                c1x, c1y = item.cx + ux * (L * 0.65) + nx * bw, item.cy + uy * (L * 0.65) + ny * bw
+                c2x, c2y = item.cx + ux * (L * 1.05) + nx * (bw * 0.55), item.cy + uy * (L * 1.05) + ny * (bw * 0.55)
+                c3x, c3y = item.cx + ux * (L * 1.05) - nx * (bw * 0.55), item.cy + uy * (L * 1.05) - ny * (bw * 0.55)
+                c4x, c4y = item.cx + ux * (L * 0.65) - nx * bw, item.cy + uy * (L * 0.65) - ny * bw
+                d_str = (
+                    f"M {item.cx:.2f} {item.cy:.2f} "
+                    f"C {c1x:.2f} {c1y:.2f} {c2x:.2f} {c2y:.2f} {item.tip_x:.2f} {item.tip_y:.2f} "
+                    f"C {c3x:.2f} {c3y:.2f} {c4x:.2f} {c4y:.2f} {item.cx:.2f} {item.cy:.2f} Z"
+                )
+                fill_o = escape(item.fill) if item.fill else "#FFFFFF"
+                op_a = ' fill-opacity="0.22"' if item.fill else ""
+                parts.append(f'<path d="{d_str}" fill="{fill_o}"{op_a} stroke="{escape(item.stroke)}" stroke-width="{item.stroke_width:.2f}"/>')
+
+        elif isinstance(item, VDot):
+            parts.append(f'<circle cx="{item.cx:.2f}" cy="{item.cy:.2f}" r="{item.r:.2f}" fill="{escape(item.fill)}"/>')
+
+        elif isinstance(item, VText):
+            anchor = {"left": "start", "center": "middle", "right": "end"}.get(item.align.lower(), "start")
+            max_sz = max((r.size for ln in item.lines for r in ln), default=14.0)
+            line_step = max_sz * item.line_height
+            if item.halo_fill and item.lines:
+                max_w = max((_estimate_line_width(ln) for ln in item.lines), default=0.0)
+                if max_w > 0.5:
+                    pad_h = item.halo_pad
+                    hx0 = item.x if anchor == "start" else (item.x - 0.5 * max_w if anchor == "middle" else item.x - max_w)
+                    hy0 = item.y - 0.78 * max_sz
+                    tot_h = max_sz * 0.96 + max(0, len(item.lines) - 1) * line_step
+                    parts.append(
+                        f'<rect x="{hx0 - pad_h:.2f}" y="{hy0 - pad_h:.2f}" '
+                        f'width="{max_w + 2 * pad_h:.2f}" height="{tot_h + 2 * pad_h:.2f}" '
+                        f'rx="2.0" ry="2.0" fill="{escape(item.halo_fill)}"/>'
+                    )
+            for l_idx, ln in enumerate(item.lines):
+                if not ln:
+                    continue
+                ly = item.y + l_idx * line_step
+                tspans: List[str] = []
+                prev_dy = 0.0
+                for r in ln:
+                    txt = symbol_ascii_to_unicode(r.text) if r.is_symbol else r.text
+                    sz = r.size * (0.72 if r.script in ("sub", "super") else 1.0)
+                    ffam = "Arial, Helvetica, sans-serif" if r.is_symbol else f"{r.font_family}, Arial, sans-serif"
+                    wt = ' font-weight="bold"' if r.bold else ""
+                    st_f = ' font-style="italic"' if r.italic else ""
+                    target_dy = 0.22 * r.size if r.script == "sub" else (-0.34 * r.size if r.script == "super" else 0.0)
+                    delta_dy = target_dy - prev_dy
+                    dy_a = f' dy="{delta_dy:.2f}"' if abs(delta_dy) > 1e-4 else ""
+                    prev_dy = target_dy
+                    tspans.append(
+                        f'<tspan font-family="{escape(ffam)}" font-size="{sz:.2f}" fill="{escape(r.color)}"{wt}{st_f}{dy_a}>{escape(txt)}</tspan>'
+                    )
+                parts.append(f'<text x="{item.x:.2f}" y="{ly:.2f}" text-anchor="{anchor}">{"".join(tspans)}</text>')
+
+    parts.append("</svg>")
+    return "\n".join(parts) + "\n"
+
+
+def render_svg(vdoc: VectorDoc, out_svg: Union[str, Path]) -> Path:
+    """Write a VectorDoc to disk as an SVG file."""
+    out = Path(out_svg)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(render_svg_text(vdoc), encoding="utf-8")
+    return out

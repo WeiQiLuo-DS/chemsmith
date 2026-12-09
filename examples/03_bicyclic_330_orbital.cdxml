@@ -1,0 +1,83 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE CDXML SYSTEM "http://www.cambridgesoft.com/xml/cdxml.dtd" >
+<CDXML CreationProgram="chemsmith" BondLength="25.20" LabelFont="3" LabelSize="14.0" CaptionFont="3" CaptionSize="14.0" LineWidth="1.59" BoldWidth="3.66" BondSpacing="16" HashSpacing="5.05" MarginWidth="2.01" color="3" bgcolor="2" BoundingBox="40.00 40.00 621.92 680.00">
+<colortable>
+  <color r="1.0000" g="1.0000" b="1.0000"/>
+  <color r="0.0000" g="0.0000" b="0.0000"/>
+  <color r="0.1137" g="0.3059" b="0.8471"/>
+  <color r="0.7608" g="0.2549" b="0.0471"/>
+  <color r="0.4275" g="0.1569" b="0.8510"/>
+  <color r="0.0588" g="0.4627" b="0.4314"/>
+  <color r="0.7451" g="0.0941" b="0.3647"/>
+  <color r="0.9608" g="0.8157" b="0.8392"/>
+  <color r="0.3765" g="0.6471" b="0.9804"/>
+  <color r="0.3922" g="0.4549" b="0.5451"/>
+  <color r="1.0000" g="0.8000" b="0.6980"/>
+  <color r="0.1373" g="0.2471" b="0.5412"/>
+  <color r="0.2902" g="0.4275" b="0.5608"/>
+  <color r="0.5569" g="0.6667" b="0.8588"/>
+  <color r="0.8863" g="0.8941" b="0.9098"/>
+  <color r="0.9529" g="0.9647" b="0.9804"/>
+  <color r="0.7961" g="0.8353" b="0.8824"/>
+  <color r="0.8627" g="0.1490" b="0.1490"/>
+  <color r="0.0824" g="0.5020" b="0.2392"/>
+  <color r="0.9451" g="0.9608" b="0.9765"/>
+  <color r="0.9961" g="0.9490" b="0.9490"/>
+  <color r="0.9373" g="0.9647" b="1.0000"/>
+  <color r="0.1176" g="0.2275" b="0.5412"/>
+</colortable>
+<fonttable>
+  <font id="3" charset="iso-8859-1" name="Arial"/>
+  <font id="4" charset="iso-8859-1" name="Times New Roman"/>
+  <font id="7" charset="x-mac-roman" name="Symbol"/>
+</fonttable>
+<page id="100" BoundingBox="0 0 661.92 720.00" Width="661.92" Height="720.00" HeaderPosition="36" FooterPosition="36" DrawingSpace="poster">
+  <graphic id="101" Z="1" GraphicType="Orbital" OrbitalType="pFilled" Center3D="391.79 135.52 0" MajorAxisEnd3D="394.09 109.16 0" BoundingBox="394.09 109.16 391.79 135.52" color="4" LineWidth="1.20"/>
+  <graphic id="102" Z="2" GraphicType="Orbital" OrbitalType="lobe" Center3D="391.79 135.52 0" MajorAxisEnd3D="389.48 161.88 0" BoundingBox="389.48 161.88 391.79 135.52" color="4" LineWidth="1.20"/>
+  <fragment id="123">
+    <n id="124" p="327.31 103.93" Z="3"/>
+    <n id="125" p="330.43 155.45" Z="4"/>
+    <n id="126" p="310.31 140.29" Z="5"/>
+    <n id="127" p="302.52 116.32" Z="6"/>
+    <n id="128" p="277.32 116.32" Z="7" Element="8"/>
+    <n id="129" p="269.53 140.29" Z="8"/>
+    <n id="130" p="246.17 130.85" Z="9"/>
+    <n id="131" p="256.18 161.66" Z="10"/>
+    <n id="132" p="289.92 155.10" Z="11" Element="8"/>
+    <n id="133" p="415.75 127.73" Z="12"/>
+    <n id="134" p="350.67 113.37" Z="13"/>
+    <n id="135" p="364.03 92.00" Z="14"/>
+    <n id="136" p="338.87 135.75" Z="15" Element="8"/>
+    <n id="137" p="347.75 163.08" Z="16"/>
+    <n id="138" p="382.26 151.86" Z="17"/>
+    <n id="139" p="373.38 124.54" Z="18" Element="8"/>
+    <n id="140" p="391.79 135.52" Z="19"/>
+    <n id="141" p="357.22 133.50" Z="20" Element="8" Charge="1"/>
+    <b id="103" Z="23" B="124" E="134"/>
+    <b id="104" Z="24" B="134" E="135"/>
+    <b id="105" Z="25" B="134" E="136"/>
+    <b id="106" Z="38" B="136" E="137" CrossingBonds="111"/>
+    <b id="107" Z="40" B="137" E="138" Display="Bold"/>
+    <b id="108" Z="39" B="138" E="139" CrossingBonds="110"/>
+    <b id="109" Z="26" B="138" E="140" Display="WedgeEnd"/>
+    <b id="110" Z="21" B="140" E="141" Order="2" CrossingBonds="108"/>
+    <b id="111" Z="22" B="141" E="125" CrossingBonds="106"/>
+    <b id="112" Z="27" B="125" E="126"/>
+    <b id="113" Z="28" B="126" E="127"/>
+    <b id="114" Z="29" B="127" E="128"/>
+    <b id="115" Z="30" B="128" E="129"/>
+    <b id="116" Z="31" B="129" E="130"/>
+    <b id="117" Z="32" B="129" E="131"/>
+    <b id="118" Z="33" B="129" E="132"/>
+    <b id="119" Z="34" B="140" E="133"/>
+    <b id="120" Z="35" B="139" E="134"/>
+    <b id="121" Z="36" B="126" E="132" Display="WedgedHashBegin"/>
+    <b id="122" Z="37" B="125" E="137" Display="WedgeBegin"/>
+  </fragment>
+  <arrow id="142" Z="41" Tail3D="440.93 141.82 0" Head3D="398.09 141.06 0" Center3D="419.22 157.51 0" MajorAxisEnd3D="446.00 157.51 0" MinorAxisEnd3D="419.22 184.28 0" AngularSize="106.26" ArrowheadHead="Full" ArrowheadType="Solid" HeadSize="1000" LineWidth="1.60" color="20"/>
+  <t id="143" Z="42" p="330.96 184.64" CaptionJustification="Center" Justification="Center" LabelJustification="Center"><s font="3" size="14.0" face="1" color="3">[3.3.0] Bicyclic Furanosyl Canopy</s></t>
+  <t id="144" Z="43" p="330.96 202.98" CaptionJustification="Center" Justification="Center" LabelJustification="Center"><s font="3" size="14.0" color="3">Stereo-locked cis-fused dioxolane envelope + orbital annotation</s></t>
+  <t id="145" Z="44" p="395.15 97.11" CaptionJustification="Center" Justification="Center" LabelJustification="Center"><s font="3" size="12.5" color="4">LUMO (2p)</s></t>
+  <t id="146" Z="45" p="466.52 114.77" CaptionJustification="Center" Justification="Center" LabelJustification="Center"><s font="3" size="12.5" color="20">convex (</s><s font="7" size="12.5" color="20">b</s><s font="3" size="12.5" color="20">) approach</s></t>
+</page>
+</CDXML>

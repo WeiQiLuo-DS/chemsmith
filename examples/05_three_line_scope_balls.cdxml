@@ -1,0 +1,179 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE CDXML SYSTEM "http://www.cambridgesoft.com/xml/cdxml.dtd" >
+<CDXML CreationProgram="chemsmith" BondLength="25.20" LabelFont="3" LabelSize="14.0" CaptionFont="3" CaptionSize="14.0" LineWidth="1.59" BoldWidth="3.66" BondSpacing="16" HashSpacing="5.05" MarginWidth="2.01" color="3" bgcolor="2" BoundingBox="40.00 40.00 1351.37 680.00">
+<colortable>
+  <color r="1.0000" g="1.0000" b="1.0000"/>
+  <color r="0.0000" g="0.0000" b="0.0000"/>
+  <color r="0.1137" g="0.3059" b="0.8471"/>
+  <color r="0.7608" g="0.2549" b="0.0471"/>
+  <color r="0.4275" g="0.1569" b="0.8510"/>
+  <color r="0.0588" g="0.4627" b="0.4314"/>
+  <color r="0.7451" g="0.0941" b="0.3647"/>
+  <color r="0.9608" g="0.8157" b="0.8392"/>
+  <color r="0.3765" g="0.6471" b="0.9804"/>
+  <color r="0.3922" g="0.4549" b="0.5451"/>
+  <color r="1.0000" g="0.8000" b="0.6980"/>
+  <color r="0.1373" g="0.2471" b="0.5412"/>
+  <color r="0.2902" g="0.4275" b="0.5608"/>
+  <color r="0.5569" g="0.6667" b="0.8588"/>
+  <color r="0.8863" g="0.8941" b="0.9098"/>
+  <color r="0.9529" g="0.9647" b="0.9804"/>
+  <color r="0.7961" g="0.8353" b="0.8824"/>
+  <color r="0.8627" g="0.1490" b="0.1490"/>
+  <color r="0.0824" g="0.5020" b="0.2392"/>
+  <color r="0.9451" g="0.9608" b="0.9765"/>
+  <color r="0.9961" g="0.9490" b="0.9490"/>
+  <color r="0.9373" g="0.9647" b="1.0000"/>
+  <color r="0.1176" g="0.2275" b="0.5412"/>
+</colortable>
+<fonttable>
+  <font id="3" charset="iso-8859-1" name="Arial"/>
+  <font id="4" charset="iso-8859-1" name="Times New Roman"/>
+  <font id="7" charset="x-mac-roman" name="Symbol"/>
+</fonttable>
+<page id="100" BoundingBox="0 0 1391.37 720.00" Width="1391.37" Height="720.00" HeaderPosition="36" FooterPosition="36" DrawingSpace="poster">
+  <graphic id="101" Z="1" GraphicType="Rectangle" RectangleType="Filled" FillType="Solid" BoundingBox="84.00 131.45 92.99 140.44" color="24" LineWidth="0.00"/>
+  <graphic id="102" Z="2" GraphicType="Line" BoundingBox="84.00 160.74 1307.37 160.74" color="24" LineWidth="2.10"/>
+  <graphic id="103" Z="3" GraphicType="Line" BoundingBox="84.00 332.03 1307.37 332.03" color="15" LineWidth="1.00"/>
+  <graphic id="104" Z="4" GraphicType="Line" BoundingBox="84.00 549.17 1307.37 549.17" color="24" LineWidth="2.10"/>
+  <graphic id="153" Z="5" GraphicType="Rectangle" RectangleType="RoundEdge" CornerRadius="700" BoundingBox="535.68 184.07 770.37 267.82" color="3" LineWidth="1.20"/>
+  <t id="154" Z="6" p="579.28 230.84" CaptionJustification="Center" Justification="Center" LabelJustification="Center"><s font="3" size="14.0" face="1" color="3">≡</s></t>
+  <graphic id="155" Z="7" GraphicType="Line" BoundingBox="387.48 206.10 402.09 206.10" color="3"/>
+  <graphic id="156" Z="8" GraphicType="Oval" OvalType="Circle Shaded" FillType="Shaded" Center3D="371.85 206.10 0" MajorAxisEnd3D="387.48 206.10 0" MinorAxisEnd3D="371.85 221.73 0" color="9"/>
+  <graphic id="157" Z="9" GraphicType="Oval" OvalType="Circle Shaded" FillType="Shaded" Center3D="557.10 225.94 0" MajorAxisEnd3D="570.20 225.94 0" MinorAxisEnd3D="557.10 239.05 0" color="9"/>
+  <fragment id="158">
+    <n id="159" p="389.73 221.94" Z="10"/>
+    <n id="160" p="475.32 239.18" Z="11" NodeType="Fragment" NeedsClean="yes" color="3" LabelJustification="Left">
+      <fragment id="183">
+        <n id="184" p="450.94 245.57" Z="58" NodeType="ExternalConnectionPoint" ExternalConnectionNum="1"/>
+        <n id="185" p="475.32 239.18" Z="59" Element="8"/>
+        <n id="186" p="481.96 214.87" Z="60" Element="6"/>
+        <b id="187" Z="61" B="184" E="185"/>
+        <b id="188" Z="62" B="185" E="186"/>
+      </fragment>
+      <t p="469.86 244.64" Justification="Left" LabelJustification="Left"><s font="3" size="14.0" color="3">OMe</s></t>
+    </n>
+    <n id="161" p="366.71 224.65" Z="12" Element="8"/>
+    <n id="162" p="402.33 245.57" Z="13"/>
+    <n id="163" p="377.97 239.13" Z="14" Element="8"/>
+    <n id="164" p="426.71 239.18" Z="15"/>
+    <n id="165" p="438.58 261.41" Z="16" Element="8"/>
+    <n id="166" p="450.94 245.57" Z="17"/>
+    <n id="167" p="438.34 221.94" Z="18" Element="8"/>
+    <n id="168" p="413.96 228.33" Z="19"/>
+    <n id="169" p="402.09 206.10" Z="20"/>
+    <n id="170" p="753.99 251.44" Z="21" NodeType="GenericNickname"/>
+    <n id="171" p="674.92 222.68" Z="22"/>
+    <n id="172" p="663.05 200.45" Z="23"/>
+    <n id="173" p="637.85 200.45" Z="24" Element="8"/>
+    <n id="174" p="650.69 216.29" Z="25"/>
+    <n id="175" p="627.66 219.00" Z="26" Element="8"/>
+    <n id="176" p="663.29 239.92" Z="27"/>
+    <n id="177" p="638.92 233.48" Z="28" Element="8"/>
+    <n id="178" p="687.67 233.53" Z="29"/>
+    <n id="179" p="687.67 203.80" Z="30" Element="8"/>
+    <n id="180" p="736.27 233.53" Z="31" Element="8"/>
+    <n id="181" p="711.90 239.92" Z="32"/>
+    <n id="182" p="699.30 216.29" Z="33" Element="8"/>
+    <b id="105" Z="35" B="160" E="166"/>
+    <b id="106" Z="36" B="166" E="167"/>
+    <b id="107" Z="37" B="167" E="168"/>
+    <b id="108" Z="38" B="168" E="169"/>
+    <b id="109" Z="39" B="168" E="159"/>
+    <b id="110" Z="40" B="159" E="161"/>
+    <b id="111" Z="41" B="159" E="162" Display="WedgeBegin"/>
+    <b id="112" Z="42" B="162" E="163"/>
+    <b id="113" Z="56" B="162" E="164" Display="Bold"/>
+    <b id="114" Z="43" B="164" E="165"/>
+    <b id="115" Z="44" B="164" E="166" Display="WedgeEnd"/>
+    <b id="116" Z="45" B="180" E="181"/>
+    <b id="117" Z="46" B="181" E="182"/>
+    <b id="118" Z="34" B="182" E="171" CrossingBonds="126"/>
+    <b id="119" Z="47" B="171" E="172"/>
+    <b id="120" Z="48" B="172" E="173"/>
+    <b id="121" Z="49" B="171" E="174"/>
+    <b id="122" Z="50" B="174" E="175"/>
+    <b id="123" Z="51" B="174" E="176" Display="WedgeBegin"/>
+    <b id="124" Z="52" B="176" E="177"/>
+    <b id="125" Z="57" B="176" E="178" Display="Bold"/>
+    <b id="126" Z="55" B="178" E="179" CrossingBonds="118"/>
+    <b id="127" Z="53" B="178" E="181" Display="WedgeEnd"/>
+    <b id="128" Z="54" B="170" E="180"/>
+  </fragment>
+  <graphic id="189" Z="63" GraphicType="Line" LineType="Wavy" BoundingBox="751.22 236.46 739.04 248.51" color="4" LineWidth="1.60"/>
+  <t id="190" Z="64" p="371.85 210.15" CaptionJustification="Center" Justification="Center" LabelJustification="Center"><s font="3" size="11.9" face="1" color="3">Man</s></t>
+  <t id="191" Z="65" p="557.10 229.99" CaptionJustification="Center" Justification="Center" LabelJustification="Center"><s font="3" size="11.9" face="1" color="3">Man</s></t>
+  <graphic id="192" Z="66" GraphicType="Line" BoundingBox="1089.71 251.72 1077.04 259.01" color="3"/>
+  <graphic id="193" Z="67" GraphicType="Oval" OvalType="Circle Shaded" FillType="Shaded" Center3D="1103.24 243.91 0" MajorAxisEnd3D="1118.87 243.91 0" MinorAxisEnd3D="1103.24 259.54 0" color="9"/>
+  <fragment id="194">
+    <n id="195" p="1077.10 183.42" Z="68"/>
+    <n id="196" p="1055.23 246.40" Z="69"/>
+    <n id="197" p="1077.04 259.01" Z="70" Element="8">
+      <t p="1072.00 264.47" Justification="Left" LabelJustification="Left"><s font="3" size="14.0" color="3">O</s></t>
+    </n>
+    <n id="198" p="1077.08 208.61" Z="71"/>
+    <n id="199" p="1098.90 221.23" Z="72"/>
+    <n id="200" p="1055.25 221.20" Z="73"/>
+    <n id="201" p="1033.44 208.58" Z="74"/>
+    <n id="202" p="1011.60 221.16" Z="75"/>
+    <n id="203" p="1011.58 246.36" Z="76"/>
+    <n id="204" p="989.75 258.94" Z="77"/>
+    <n id="205" p="1033.40 258.98" Z="78"/>
+    <b id="129" Z="79" B="195" E="198"/>
+    <b id="130" Z="80" B="198" E="199"/>
+    <b id="131" Z="81" B="200" E="198" Display="WedgeBegin"/>
+    <b id="132" Z="82" B="200" E="201"/>
+    <b id="133" Z="83" B="201" E="202"/>
+    <b id="134" Z="84" B="202" E="203"/>
+    <b id="135" Z="85" B="203" E="204" Display="WedgedHashBegin"/>
+    <b id="136" Z="86" B="203" E="205"/>
+    <b id="137" Z="87" B="205" E="196"/>
+    <b id="138" Z="88" B="196" E="197" Display="WedgedHashBegin"/>
+    <b id="139" Z="89" B="196" E="200"/>
+  </fragment>
+  <t id="206" Z="90" p="1103.24 247.96" CaptionJustification="Center" Justification="Center" LabelJustification="Center"><s font="3" size="11.9" face="1" color="3">Man</s></t>
+  <graphic id="207" Z="91" GraphicType="Line" BoundingBox="832.93 385.46 836.63 399.60" color="3"/>
+  <graphic id="208" Z="92" GraphicType="Oval" OvalType="Circle Shaded" FillType="Shaded" Center3D="828.98 370.34 0" MajorAxisEnd3D="844.61 370.34 0" MinorAxisEnd3D="828.98 385.96 0" color="9"/>
+  <fragment id="209">
+    <n id="210" p="836.63 399.60" Z="93" Element="8">
+      <t p="831.59 405.06" Justification="Left" LabelJustification="Left"><s font="3" size="14.0" color="3">O</s></t>
+    </n>
+    <n id="211" p="818.67 417.29" Z="94"/>
+    <n id="212" p="796.09 406.13" Z="95"/>
+    <n id="213" p="776.68 425.34" Z="96"/>
+    <n id="214" p="787.58 448.06" Z="97"/>
+    <n id="215" p="810.05 459.04" Z="98"/>
+    <n id="216" p="806.57 481.83" Z="99"/>
+    <n id="217" p="795.69 459.09" Z="100"/>
+    <n id="218" p="773.00 447.92" Z="101"/>
+    <n id="219" p="815.28 439.81" Z="102"/>
+    <n id="220" p="829.39 439.90" Z="103"/>
+    <b id="140" Z="105" B="210" E="211"/>
+    <b id="141" Z="106" B="211" E="212"/>
+    <b id="142" Z="107" B="212" E="213"/>
+    <b id="143" Z="108" B="213" E="214"/>
+    <b id="144" Z="116" B="214" E="215" CrossingBonds="148"/>
+    <b id="145" Z="109" B="215" E="216"/>
+    <b id="146" Z="110" B="216" E="217"/>
+    <b id="147" Z="111" B="217" E="218"/>
+    <b id="148" Z="104" B="217" E="219" CrossingBonds="144"/>
+    <b id="149" Z="112" B="215" E="220"/>
+    <b id="150" Z="113" B="219" E="211"/>
+    <b id="151" Z="114" B="220" E="211"/>
+    <b id="152" Z="115" B="218" E="213"/>
+  </fragment>
+  <t id="221" Z="117" p="828.98 374.38" CaptionJustification="Center" Justification="Center" LabelJustification="Center"><s font="3" size="11.9" face="1" color="3">Man</s></t>
+  <t id="222" Z="118" p="563.30 291.99" CaptionJustification="Center" Justification="Center" LabelJustification="Center"><s font="3" size="13.5" face="1" color="3">Man</s><s font="7" size="13.5" face="1" color="3">a</s><s font="3" size="13.5" face="1" color="3">1-6Glc</s><s font="7" size="13.5" face="1" color="3">b</s><s font="3" size="13.5" face="1" color="3">-OMe</s></t>
+  <t id="223" Z="119" p="563.30 309.49" CaptionJustification="Center" Justification="Center" LabelJustification="Center"><s font="3" size="13.0" color="3">92% (</s><s font="7" size="13.0" color="3">a</s><s font="3" size="13.0" color="3">-selective)</s></t>
+  <t id="224" Z="120" p="1054.31 291.99" CaptionJustification="Center" Justification="Center" LabelJustification="Center"><s font="3" size="13.5" face="1" color="3">(-)-Menthyl </s><s font="7" size="13.5" face="1" color="3">a</s><s font="3" size="13.5" face="1" color="3">-D-Manp</s></t>
+  <t id="225" Z="121" p="1054.31 309.49" CaptionJustification="Center" Justification="Center" LabelJustification="Center"><s font="3" size="13.0" color="3">88% (</s><s font="7" size="13.0" color="3">a</s><s font="3" size="13.0" color="3">-selective)</s></t>
+  <t id="226" Z="122" p="95.34 258.21" CaptionJustification="Left" Justification="Left" LabelJustification="Left"><s font="3" size="14.5" face="3" color="24">Primary &amp; 2° ROH</s></t>
+  <t id="227" Z="123" p="808.80 505.35" CaptionJustification="Center" Justification="Center" LabelJustification="Center"><s font="3" size="13.5" face="1" color="3">1-Adamantyl </s><s font="7" size="13.5" face="1" color="3">a</s><s font="3" size="13.5" face="1" color="3">-D-Manp</s></t>
+  <t id="228" Z="124" p="808.80 522.85" CaptionJustification="Center" Justification="Center" LabelJustification="Center"><s font="3" size="13.0" color="3">84% (</s><s font="7" size="13.0" color="3">a</s><s font="3" size="13.0" color="3">-selective)</s></t>
+  <t id="229" Z="125" p="95.34 450.54" CaptionJustification="Left" Justification="Left" LabelJustification="Left"><s font="3" size="14.5" face="3" color="24">Sterically Hindered 3° ROH</s></t>
+  <t id="230" Z="126" p="1301.07 564.17" CaptionJustification="Right" Justification="Right" LabelJustification="Right"><s font="3" size="12.0" color="3">Shared Man sphere legend rendered once above; all products verified by Gate 1 &amp; Gate 2.</s></t>
+  <t id="231" Z="127" p="99.97 141.84" CaptionJustification="Left" Justification="Left" LabelJustification="Left"><s font="3" size="15.5" face="1" color="3">Public Textbook Examples</s></t>
+  <t id="232" Z="128" p="695.68 119.36" CaptionJustification="Center" Justification="Center" LabelJustification="Center"><s font="3" size="16.0" face="2" color="24">Representative primary &amp; hindered alcohol acceptors</s></t>
+  <t id="233" Z="129" p="695.68 96.96" CaptionJustification="Center" Justification="Center" LabelJustification="Center"><s font="3" size="18.0" face="3" color="3">Glycosylation Substrate Scope</s></t>
+</page>
+</CDXML>

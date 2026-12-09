@@ -1,0 +1,22 @@
+output: 02_lewis_x_trisaccharide.cdxml
+style_pack: standard_acs
+items:
+  - sugar_spec:
+      residues:
+        gal:
+          sugar: beta-D-Galp
+        fuc:
+          sugar: alpha-L-Fucp
+        glcnac:
+          sugar: beta-D-GlcNAc
+          subs:
+            C1: OMe
+      linkages:
+        - { from: gal.C1, to: glcnac.C4 }
+        - { from: fuc.C1, to: glcnac.C3 }
+scene:
+  kind: single
+  titles:
+    - "Lewis X (Galβ1-4[Fucα1-3]GlcNAcβ-OMe)"
+  subtitles:
+    - "4C1 D-Gal / D-GlcNAc + 1C4 L-Fuc horizontal chair assembly"

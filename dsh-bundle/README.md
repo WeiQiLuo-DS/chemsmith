@@ -1,0 +1,42 @@
+# ChemSmith for DeepSeek Harness (DSH)
+
+在 DeepSeek Harness 中，只需要安装一次 Python 包（带 `all` 可选依赖）和一行插件命令即可启用 `chemsmith` 化学矢量绘图工具。完整新手引导与 AI 自动安装剧本请见仓库根目录的 [`AI_SETUP.md`](../AI_SETUP.md) 与 [`SKILL.md`](../SKILL.md)。
+
+## 方式 A：命令行快速安装
+
+```bash
+pip install "chemsmith[all] @ git+https://github.com/WeiQiLuo-DS/chemsmith.git"
+dsh plugin add "github:WeiQiLuo-DS/chemsmith#path:dsh-bundle"
+# 或在本地克隆仓库根目录运行：
+# pip install -e ".[all]" && dsh plugin add ./dsh-bundle
+```
+
+如果你使用的是**独立虚拟环境**（`chemsmith-mcp` 不在系统全局 `PATH` 中），请在启动 DSH 前设置下面两个环境变量指向该虚拟环境中的 Python：
+
+- **macOS / Linux**：
+  ```bash
+  export CHEMSMITH_MCP_COMMAND="/path/to/.chemsmith-venv/bin/python"
+  export CHEMSMITH_MCP_ARGS="-X utf8 -m chemsmith mcp"
+  ```
+- **Windows PowerShell**：
+  ```powershell
+  $env:CHEMSMITH_MCP_COMMAND = "C:\path\to\.chemsmith-venv\Scripts\python.exe"
+  $env:CHEMSMITH_MCP_ARGS = "-X utf8 -m chemsmith mcp"
+  # 如需永久生效（重开 DSH 后自动读取）：
+  setx CHEMSMITH_MCP_COMMAND "C:\path\to\.chemsmith-venv\Scripts\python.exe"
+  setx CHEMSMITH_MCP_ARGS "-X utf8 -m chemsmith mcp"
+  ```
+
+安装完成后，**彻底关闭并重新打开一次 DSH 桌面端**生效。
+
+## 方式 B：直接对 DSH 说一句话（新手推荐）
+
+把下面这句话复制发给电脑端 DSH：
+
+> 请帮我安装 ChemSmith 化学绘图插件：项目地址是 `https://github.com/WeiQiLuo-DS/chemsmith`，请按仓库里的 `AI_SETUP.md` 用 `.[all]` 安装到独立虚拟环境、通过 `dsh plugin add ./dsh-bundle` 挂载（并配置好 `CHEMSMITH_MCP_COMMAND`），自检通过后带我画第一张图。
+
+挂载成功后，模型侧即可直接调用：
+- `mcp__chemsmith__chem_draw`（绘制 `.cdxml` / `.svg` / `.png` 并自动过化学结构与几何碰撞质检）
+- `mcp__chemsmith__chem_verify`（校验结构或已有 `.cdxml`）
+- `mcp__chemsmith__chem_read`（从 `.cdxml` 反读结构、SMILES 与化学式）
+- `mcp__chemsmith__chem_catalog`（查看支持的期刊样式、糖环模板、缩写与排版场景）

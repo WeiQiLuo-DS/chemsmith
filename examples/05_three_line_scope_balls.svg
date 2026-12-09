@@ -1,0 +1,116 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="1259.37" height="517.85" viewBox="0 0 1259.37 517.85">
+<defs>
+  <filter id="chemsmith-shadow" x="-5%" y="-5%" width="115%" height="115%">
+    <feDropShadow dx="2.0" dy="2.0" stdDeviation="2.2" flood-color="#94A3B8" flood-opacity="0.35"/>
+  </filter>
+</defs>
+<rect x="0" y="0" width="1259.37" height="517.85" fill="#FFFFFF"/>
+<rect x="18.00" y="65.45" width="8.99" height="8.99" fill="#1E3A8A" stroke="none" stroke-width="0"/>
+<line x1="627.14" y1="151.91" x2="608.92" y2="156.68" stroke="#000000" stroke-width="1.59" stroke-linecap="round"/>
+<line x1="729.69" y1="393.09" x2="749.28" y2="373.81" stroke="#000000" stroke-width="1.59" stroke-linecap="round"/>
+<line x1="18.00" y1="94.73" x2="1241.37" y2="94.73" stroke="#1E3A8A" stroke-width="2.10" stroke-linecap="round"/>
+<line x1="18.00" y1="266.03" x2="1241.37" y2="266.03" stroke="#8EAADB" stroke-width="1.00" stroke-linecap="round"/>
+<line x1="18.00" y1="483.17" x2="1241.37" y2="483.17" stroke="#1E3A8A" stroke-width="2.10" stroke-linecap="round"/>
+<rect x="469.68" y="118.07" width="234.70" height="83.75" fill="none" stroke="#000000" stroke-width="1.20" rx="7.00" ry="7.00"/>
+<line x1="1011.10" y1="117.41" x2="1011.08" y2="142.61" stroke="#000000" stroke-width="1.59" stroke-linecap="round"/>
+<line x1="403.16" y1="174.79" x2="384.94" y2="179.57" stroke="#000000" stroke-width="1.59" stroke-linecap="round"/>
+<line x1="1011.08" y1="142.61" x2="1032.90" y2="155.23" stroke="#000000" stroke-width="1.59" stroke-linecap="round"/>
+<line x1="764.47" y1="339.67" x2="752.67" y2="351.29" stroke="#000000" stroke-width="1.59" stroke-linecap="round"/>
+<line x1="384.94" y1="179.57" x2="375.93" y2="162.66" stroke="#000000" stroke-width="1.59" stroke-linecap="round"/>
+<polygon points="989.58,155.78 1012.33,144.77 1009.84,140.46 988.92,154.62" fill="#000000" stroke="#000000" stroke-width="0.50" stroke-linejoin="round"/>
+<line x1="752.67" y1="351.29" x2="730.09" y2="340.13" stroke="#000000" stroke-width="1.59" stroke-linecap="round"/>
+<line x1="366.18" y1="157.56" x2="347.96" y2="162.33" stroke="#000000" stroke-width="1.59" stroke-linecap="round"/>
+<line x1="989.25" y1="155.20" x2="967.44" y2="142.58" stroke="#000000" stroke-width="1.59" stroke-linecap="round"/>
+<line x1="730.09" y1="340.13" x2="710.68" y2="359.34" stroke="#000000" stroke-width="1.59" stroke-linecap="round"/>
+<line x1="347.96" y1="162.33" x2="336.09" y2="140.10" stroke="#000000" stroke-width="1.59" stroke-linecap="round"/>
+<line x1="967.44" y1="142.58" x2="945.60" y2="155.16" stroke="#000000" stroke-width="1.59" stroke-linecap="round"/>
+<line x1="710.68" y1="359.34" x2="721.58" y2="382.06" stroke="#000000" stroke-width="1.59" stroke-linecap="round"/>
+<line x1="347.96" y1="162.33" x2="323.73" y2="155.94" stroke="#000000" stroke-width="1.59" stroke-linecap="round"/>
+<line x1="945.60" y1="155.16" x2="945.58" y2="180.36" stroke="#000000" stroke-width="1.59" stroke-linecap="round"/>
+<line x1="744.05" y1="393.04" x2="740.57" y2="415.83" stroke="#000000" stroke-width="1.59" stroke-linecap="round"/>
+<line x1="323.73" y1="155.94" x2="306.87" y2="157.92" stroke="#000000" stroke-width="1.59" stroke-linecap="round"/>
+<line x1="943.07" y1="182.91" x2="942.12" y2="181.27" stroke="#000000" stroke-width="1.40" stroke-linecap="butt"/>
+<line x1="940.19" y1="184.83" x2="939.01" y2="182.79" stroke="#000000" stroke-width="1.40" stroke-linecap="butt"/>
+<line x1="937.32" y1="186.76" x2="935.90" y2="184.31" stroke="#000000" stroke-width="1.40" stroke-linecap="butt"/>
+<line x1="934.44" y1="188.68" x2="932.80" y2="185.83" stroke="#000000" stroke-width="1.40" stroke-linecap="butt"/>
+<line x1="931.57" y1="190.61" x2="929.69" y2="187.35" stroke="#000000" stroke-width="1.40" stroke-linecap="butt"/>
+<line x1="928.69" y1="192.53" x2="926.58" y2="188.87" stroke="#000000" stroke-width="1.40" stroke-linecap="butt"/>
+<line x1="925.82" y1="194.46" x2="923.48" y2="190.39" stroke="#000000" stroke-width="1.40" stroke-linecap="butt"/>
+<line x1="740.57" y1="415.83" x2="729.69" y2="393.09" stroke="#000000" stroke-width="1.59" stroke-linecap="round"/>
+<polygon points="323.14,156.26 334.14,180.74 338.53,178.40 324.32,155.63" fill="#000000" stroke="#000000" stroke-width="0.50" stroke-linejoin="round"/>
+<line x1="945.58" y1="180.36" x2="967.40" y2="192.98" stroke="#000000" stroke-width="1.59" stroke-linecap="round"/>
+<line x1="729.69" y1="393.09" x2="707.00" y2="381.92" stroke="#000000" stroke-width="1.59" stroke-linecap="round"/>
+<line x1="336.33" y1="179.57" x2="318.13" y2="174.76" stroke="#000000" stroke-width="1.59" stroke-linecap="round"/>
+<line x1="967.40" y1="192.98" x2="989.23" y2="180.40" stroke="#000000" stroke-width="1.59" stroke-linecap="round"/>
+<line x1="744.05" y1="393.04" x2="763.39" y2="373.90" stroke="#000000" stroke-width="1.59" stroke-linecap="round"/>
+<line x1="360.71" y1="173.18" x2="369.00" y2="188.69" stroke="#000000" stroke-width="1.59" stroke-linecap="round"/>
+<line x1="992.70" y1="181.21" x2="991.66" y2="183.00" stroke="#000000" stroke-width="1.40" stroke-linecap="butt"/>
+<line x1="995.82" y1="182.64" x2="994.46" y2="184.99" stroke="#000000" stroke-width="1.40" stroke-linecap="butt"/>
+<line x1="998.93" y1="184.07" x2="997.25" y2="186.98" stroke="#000000" stroke-width="1.40" stroke-linecap="butt"/>
+<line x1="1002.04" y1="185.50" x2="1000.04" y2="188.96" stroke="#000000" stroke-width="1.40" stroke-linecap="butt"/>
+<line x1="1005.16" y1="186.93" x2="1002.83" y2="190.95" stroke="#000000" stroke-width="1.40" stroke-linecap="butt"/>
+<line x1="749.28" y1="373.81" x2="752.67" y2="351.29" stroke="#000000" stroke-width="1.59" stroke-linecap="round"/>
+<polygon points="385.11,178.93 361.35,170.78 360.08,175.59 384.77,180.22" fill="#000000" stroke="#000000" stroke-width="0.50" stroke-linejoin="round"/>
+<line x1="989.23" y1="180.40" x2="989.25" y2="155.20" stroke="#000000" stroke-width="1.59" stroke-linecap="round"/>
+<line x1="763.39" y1="373.90" x2="752.67" y2="351.29" stroke="#000000" stroke-width="1.59" stroke-linecap="round"/>
+<line x1="664.11" y1="169.14" x2="645.90" y2="173.92" stroke="#000000" stroke-width="1.59" stroke-linecap="round"/>
+<line x1="707.00" y1="381.92" x2="710.68" y2="359.34" stroke="#000000" stroke-width="1.59" stroke-linecap="round"/>
+<line x1="645.90" y1="173.92" x2="636.88" y2="157.01" stroke="#000000" stroke-width="1.59" stroke-linecap="round"/>
+<line x1="608.92" y1="156.68" x2="597.05" y2="134.45" stroke="#000000" stroke-width="1.59" stroke-linecap="round"/>
+<line x1="597.05" y1="134.45" x2="578.01" y2="134.45" stroke="#000000" stroke-width="1.59" stroke-linecap="round"/>
+<line x1="608.92" y1="156.68" x2="584.69" y2="150.29" stroke="#000000" stroke-width="1.59" stroke-linecap="round"/>
+<line x1="584.69" y1="150.29" x2="567.82" y2="152.27" stroke="#000000" stroke-width="1.59" stroke-linecap="round"/>
+<polygon points="584.10,150.61 595.09,175.09 599.48,172.75 585.27,149.98" fill="#000000" stroke="#000000" stroke-width="0.50" stroke-linejoin="round"/>
+<line x1="597.29" y1="173.92" x2="579.08" y2="169.11" stroke="#000000" stroke-width="1.59" stroke-linecap="round"/>
+<polygon points="646.07,173.28 622.30,165.13 621.03,169.94 645.73,174.57" fill="#000000" stroke="#000000" stroke-width="0.50" stroke-linejoin="round"/>
+<line x1="687.99" y1="185.44" x2="676.43" y2="173.75" stroke="#000000" stroke-width="1.59" stroke-linecap="round"/>
+<line x1="336.09" y1="140.10" x2="321.48" y2="140.10" stroke="#000000" stroke-width="1.59" stroke-linecap="round"/>
+<line x1="1015.60" y1="190.39" x2="1023.71" y2="185.72" stroke="#000000" stroke-width="1.59" stroke-linecap="round"/>
+<line x1="769.30" y1="328.51" x2="766.93" y2="319.46" stroke="#000000" stroke-width="1.59" stroke-linecap="round"/>
+<polyline points="685.22,170.46 684.33,170.16 683.52,169.95 682.88,169.91 682.46,170.10 682.27,170.52 682.30,171.16 682.50,171.97 682.79,172.87 683.07,173.77 683.27,174.57 683.30,175.21 683.12,175.64 682.69,175.82 682.05,175.78 681.25,175.57 680.35,175.28 679.45,174.98 678.65,174.77 678.01,174.74 677.59,174.92 677.40,175.34 677.43,175.98 677.63,176.79 677.92,177.69 678.20,178.59 678.40,179.40 678.43,180.04 678.24,180.46 677.82,180.64 677.18,180.60 676.38,180.40 675.48,180.10 674.58,179.80 673.78,179.59 673.14,179.56 672.71,179.74 672.53,180.16 672.56,180.80 672.76,181.61 673.04,182.51" fill="none" stroke="#1D4ED8" stroke-width="1.60" stroke-linecap="round" stroke-linejoin="round"/>
+<line x1="721.58" y1="382.06" x2="744.05" y2="393.04" stroke="#FFFFFF" stroke-width="5.72" stroke-linecap="butt"/>
+<line x1="621.67" y1="167.53" x2="621.67" y2="144.52" stroke="#FFFFFF" stroke-width="5.72" stroke-linecap="butt"/>
+<line x1="721.58" y1="382.06" x2="744.05" y2="393.04" stroke="#000000" stroke-width="1.59" stroke-linecap="round"/>
+<line x1="621.67" y1="167.53" x2="621.67" y2="144.52" stroke="#000000" stroke-width="1.59" stroke-linecap="round"/>
+<text x="403.86" y="178.64" text-anchor="start"><tspan font-family="Arial, Arial, sans-serif" font-size="14.00" fill="#000000">OMe</tspan></text>
+<text x="305.75" y="163.55" text-anchor="end"><tspan font-family="Arial, Arial, sans-serif" font-size="14.00" fill="#000000">H</tspan><tspan font-family="Arial, Arial, sans-serif" font-size="14.00" fill="#000000">O</tspan></text>
+<text x="317.01" y="178.03" text-anchor="end"><tspan font-family="Arial, Arial, sans-serif" font-size="14.00" fill="#000000">H</tspan><tspan font-family="Arial, Arial, sans-serif" font-size="14.00" fill="#000000">O</tspan></text>
+<text x="367.54" y="200.31" text-anchor="start"><tspan font-family="Arial, Arial, sans-serif" font-size="14.00" fill="#000000">O</tspan><tspan font-family="Arial, Arial, sans-serif" font-size="14.00" fill="#000000">H</tspan></text>
+<text x="372.34" y="160.84" text-anchor="middle"><tspan font-family="Arial, Arial, sans-serif" font-size="14.00" fill="#000000">O</tspan></text>
+<text x="576.89" y="139.35" text-anchor="end"><tspan font-family="Arial, Arial, sans-serif" font-size="14.00" fill="#000000">H</tspan><tspan font-family="Arial, Arial, sans-serif" font-size="14.00" fill="#000000">O</tspan></text>
+<text x="566.70" y="157.90" text-anchor="end"><tspan font-family="Arial, Arial, sans-serif" font-size="14.00" fill="#000000">H</tspan><tspan font-family="Arial, Arial, sans-serif" font-size="14.00" fill="#000000">O</tspan></text>
+<text x="577.96" y="172.38" text-anchor="end"><tspan font-family="Arial, Arial, sans-serif" font-size="14.00" fill="#000000">H</tspan><tspan font-family="Arial, Arial, sans-serif" font-size="14.00" fill="#000000">O</tspan></text>
+<text x="616.63" y="142.70" text-anchor="start"><tspan font-family="Arial, Arial, sans-serif" font-size="14.00" fill="#000000">O</tspan><tspan font-family="Arial, Arial, sans-serif" font-size="14.00" fill="#000000">H</tspan></text>
+<text x="670.27" y="172.43" text-anchor="middle"><tspan font-family="Arial, Arial, sans-serif" font-size="14.00" fill="#000000">O</tspan></text>
+<text x="633.30" y="155.19" text-anchor="middle"><tspan font-family="Arial, Arial, sans-serif" font-size="14.00" fill="#000000">O</tspan></text>
+<text x="1006.00" y="198.47" text-anchor="start"><tspan font-family="Arial, Arial, sans-serif" font-size="14.00" fill="#000000">O</tspan></text>
+<text x="765.59" y="339.06" text-anchor="start"><tspan font-family="Arial, Arial, sans-serif" font-size="14.00" fill="#000000">O</tspan></text>
+<radialGradient id="sphere-grad-1" cx="35%" cy="32%" r="70%"><stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.92"/><stop offset="55%" stop-color="#F5D0D6" stop-opacity="1"/><stop offset="100%" stop-color="#F5D0D6" stop-opacity="1"/></radialGradient>
+<ellipse cx="305.85" cy="140.10" rx="15.62" ry="15.62" fill="url(#sphere-grad-1)" stroke="#334155" stroke-width="1.00"/>
+<radialGradient id="sphere-grad-2" cx="35%" cy="32%" r="70%"><stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.92"/><stop offset="55%" stop-color="#F5D0D6" stop-opacity="1"/><stop offset="100%" stop-color="#F5D0D6" stop-opacity="1"/></radialGradient>
+<ellipse cx="491.10" cy="159.94" rx="13.10" ry="13.10" fill="url(#sphere-grad-2)" stroke="#334155" stroke-width="1.00"/>
+<radialGradient id="sphere-grad-3" cx="35%" cy="32%" r="70%"><stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.92"/><stop offset="55%" stop-color="#F5D0D6" stop-opacity="1"/><stop offset="100%" stop-color="#F5D0D6" stop-opacity="1"/></radialGradient>
+<ellipse cx="1037.24" cy="177.91" rx="15.62" ry="15.62" fill="url(#sphere-grad-3)" stroke="#334155" stroke-width="1.00"/>
+<radialGradient id="sphere-grad-4" cx="35%" cy="32%" r="70%"><stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.92"/><stop offset="55%" stop-color="#F5D0D6" stop-opacity="1"/><stop offset="100%" stop-color="#F5D0D6" stop-opacity="1"/></radialGradient>
+<ellipse cx="762.98" cy="304.34" rx="15.62" ry="15.62" fill="url(#sphere-grad-4)" stroke="#334155" stroke-width="1.00"/>
+<text x="305.85" y="144.15" text-anchor="middle"><tspan font-family="Arial, Arial, sans-serif" font-size="11.90" fill="#000000" font-weight="bold">Man</tspan></text>
+<text x="491.10" y="163.99" text-anchor="middle"><tspan font-family="Arial, Arial, sans-serif" font-size="11.90" fill="#000000" font-weight="bold">Man</tspan></text>
+<text x="1037.24" y="181.96" text-anchor="middle"><tspan font-family="Arial, Arial, sans-serif" font-size="11.90" fill="#000000" font-weight="bold">Man</tspan></text>
+<text x="762.98" y="308.38" text-anchor="middle"><tspan font-family="Arial, Arial, sans-serif" font-size="11.90" fill="#000000" font-weight="bold">Man</tspan></text>
+<line x1="336.33" y1="179.57" x2="360.71" y2="173.18" stroke="#000000" stroke-width="3.66" stroke-linecap="round"/>
+<line x1="597.29" y1="173.92" x2="621.67" y2="167.53" stroke="#000000" stroke-width="3.66" stroke-linecap="round"/>
+<text x="513.28" y="164.84" text-anchor="middle"><tspan font-family="Arial, Arial, sans-serif" font-size="14.00" fill="#000000" font-weight="bold">≡</tspan></text>
+<text x="497.30" y="225.99" text-anchor="middle"><tspan font-family="Arial, Arial, sans-serif" font-size="13.50" fill="#000000" font-weight="bold">Man</tspan><tspan font-family="Arial, Helvetica, sans-serif" font-size="13.50" fill="#000000" font-weight="bold">α</tspan><tspan font-family="Arial, Arial, sans-serif" font-size="13.50" fill="#000000" font-weight="bold">1-6Glc</tspan><tspan font-family="Arial, Helvetica, sans-serif" font-size="13.50" fill="#000000" font-weight="bold">β</tspan><tspan font-family="Arial, Arial, sans-serif" font-size="13.50" fill="#000000" font-weight="bold">-OMe</tspan></text>
+<text x="497.30" y="243.49" text-anchor="middle"><tspan font-family="Arial, Arial, sans-serif" font-size="13.00" fill="#000000">92% (</tspan><tspan font-family="Arial, Helvetica, sans-serif" font-size="13.00" fill="#000000">α</tspan><tspan font-family="Arial, Arial, sans-serif" font-size="13.00" fill="#000000">-selective)</tspan></text>
+<text x="988.31" y="225.99" text-anchor="middle"><tspan font-family="Arial, Arial, sans-serif" font-size="13.50" fill="#000000" font-weight="bold">(-)-Menthyl </tspan><tspan font-family="Arial, Helvetica, sans-serif" font-size="13.50" fill="#000000" font-weight="bold">α</tspan><tspan font-family="Arial, Arial, sans-serif" font-size="13.50" fill="#000000" font-weight="bold">-D-Manp</tspan></text>
+<text x="988.31" y="243.49" text-anchor="middle"><tspan font-family="Arial, Arial, sans-serif" font-size="13.00" fill="#000000">88% (</tspan><tspan font-family="Arial, Helvetica, sans-serif" font-size="13.00" fill="#000000">α</tspan><tspan font-family="Arial, Arial, sans-serif" font-size="13.00" fill="#000000">-selective)</tspan></text>
+<text x="29.34" y="192.21" text-anchor="start"><tspan font-family="Arial, Arial, sans-serif" font-size="14.50" fill="#1E3A8A" font-weight="bold" font-style="italic">Primary &amp; 2° ROH</tspan></text>
+<text x="742.80" y="439.35" text-anchor="middle"><tspan font-family="Arial, Arial, sans-serif" font-size="13.50" fill="#000000" font-weight="bold">1-Adamantyl </tspan><tspan font-family="Arial, Helvetica, sans-serif" font-size="13.50" fill="#000000" font-weight="bold">α</tspan><tspan font-family="Arial, Arial, sans-serif" font-size="13.50" fill="#000000" font-weight="bold">-D-Manp</tspan></text>
+<text x="742.80" y="456.85" text-anchor="middle"><tspan font-family="Arial, Arial, sans-serif" font-size="13.00" fill="#000000">84% (</tspan><tspan font-family="Arial, Helvetica, sans-serif" font-size="13.00" fill="#000000">α</tspan><tspan font-family="Arial, Arial, sans-serif" font-size="13.00" fill="#000000">-selective)</tspan></text>
+<text x="29.34" y="384.54" text-anchor="start"><tspan font-family="Arial, Arial, sans-serif" font-size="14.50" fill="#1E3A8A" font-weight="bold" font-style="italic">Sterically Hindered 3° ROH</tspan></text>
+<text x="1235.07" y="498.17" text-anchor="end"><tspan font-family="Arial, Arial, sans-serif" font-size="12.00" fill="#000000">Shared Man sphere legend rendered once above; all products verified by Gate 1 &amp; Gate 2.</tspan></text>
+<text x="33.97" y="75.84" text-anchor="start"><tspan font-family="Arial, Arial, sans-serif" font-size="15.50" fill="#000000" font-weight="bold">Public Textbook Examples</tspan></text>
+<text x="629.68" y="53.36" text-anchor="middle"><tspan font-family="Arial, Arial, sans-serif" font-size="16.00" fill="#1E3A8A" font-style="italic">Representative primary &amp; hindered alcohol acceptors</tspan></text>
+<text x="629.68" y="30.96" text-anchor="middle"><tspan font-family="Arial, Arial, sans-serif" font-size="18.00" fill="#000000" font-weight="bold" font-style="italic">Glycosylation Substrate Scope</tspan></text>
+</svg>

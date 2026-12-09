@@ -1,0 +1,534 @@
+"""Strict UTF-8 CDXML DTD serializer."""
+
+from __future__ import annotations
+
+import xml.etree.ElementTree as ET
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Tuple
+from xml.sax.saxutils import escape
+
+from ..core.rich_text import parse_atom_label, parse_rich_text, resolve_atom_label_layout
+from ..layout.models import AssembledMolecule, AssembledScene
+from ..layout.scene_primitives import scene_bbox
+
+
+def _hex_to_rgb01(hx: str) -> Tuple[float, float, float]:
+    s = hx.lstrip("#")
+    r = int(s[0:2], 16) / 255.0
+    g = int(s[2:4], 16) / 255.0
+    b = int(s[4:6], 16) / 255.0
+    return (r, g, b)
+
+
+def _format_num(v: float) -> str:
+    return f"{v:.2f}"
+
+
+def _spans_to_s_xml(spans: List[Dict[str, Any]]) -> str:
+    parts: List[str] = []
+    for sp in spans:
+        f_attr = f' face="{int(sp["face"])}"' if int(sp.get("face", 0)) else ""
+        parts.append(
+            f'<s font="{int(sp["font"])}" size="{float(sp["size"]):.1f}"{f_attr} '
+            f'color="{int(sp["color_idx"])}">{escape(sp["text"])}</s>'
+        )
+    return "".join(parts)
+
+
+class _IdGen:
+    def __init__(self, start: int = 100) -> None:
+        self._id = start
+        self._z = 1
+
+    def next_id(self) -> int:
+        val = self._id
+        self._id += 1
+        return val
+
+    def next_z(self) -> int:
+        val = self._z
+        self._z += 1
+        return val
+
+
+def scene_to_cdxml_text(scene: AssembledScene) -> str:
+    """Serialize an AssembledScene (one or more molecules, spheres, boxes, arrows, captions) to CDXML."""
+    style = scene.style
+    bond_len = float(style.get("bond_length", 25.2))
+    label_size = float(style.get("label_size", 14.0))
+    line_width = float(style.get("line_width", 1.59))
+    bold_width = float(style.get("bold_width", 3.66))
+    bond_spacing = float(style.get("bond_spacing", 16))
+    hash_spacing = float(style.get("hash_spacing", 5.05))
+    margin_width = float(style.get("margin_width", 2.01))
+    label_font_id = int(style.get("label_font_id", 3))
+    label_font_name = str(style.get("label_font_name", "Arial"))
+    symbol_font_id = int(style.get("symbol_font_id", 7))
+    symbol_font_name = str(style.get("symbol_font_name", "Symbol"))
+
+    colors_dict: Dict[str, str] = style.get("colors", {"bg": "#FFFFFF", "fg": "#000000"})
+    cidx_map: Dict[str, int] = style.get("color_indices", {"bg": 2, "fg": 3})
+
+    # Compute overall bounding box + shift everything into comfortable positive page coordinates (margin 60pt)
+    min_x, min_y, max_x, max_y = scene_bbox(scene, style, pad=24.0)
+    shift_x = 60.0 - min_x
+    shift_y = 60.0 - min_y
+    page_w = max(540.0, (max_x - min_x) + 120.0)
+    page_h = max(720.0, (max_y - min_y) + 120.0)
+
+    def sx(x: float) -> str:
+        return _format_num(x + shift_x)
+
+    def sy(y: float) -> str:
+        return _format_num(y + shift_y)
+
+    idg = _IdGen(100)
+    lines: List[str] = [
+        '<?xml version="1.0" encoding="UTF-8" ?>',
+        '<!DOCTYPE CDXML SYSTEM "http://www.cambridgesoft.com/xml/cdxml.dtd" >',
+        (
+            f'<CDXML CreationProgram="chemsmith" '
+            f'BondLength="{bond_len:.2f}" '
+            f'LabelFont="{label_font_id}" LabelSize="{label_size:.1f}" '
+            f'CaptionFont="{label_font_id}" CaptionSize="{label_size:.1f}" '
+            f'LineWidth="{line_width:.2f}" BoldWidth="{bold_width:.2f}" '
+            f'BondSpacing="{bond_spacing:g}" HashSpacing="{hash_spacing:.2f}" MarginWidth="{margin_width:.2f}" '
+            f'color="3" bgcolor="2" '
+            f'BoundingBox="{_format_num(40)} {_format_num(40)} {_format_num(page_w - 40)} {_format_num(page_h - 40)}">'
+        ),
+        "<colortable>",
+    ]
+
+    # Color index 0 = bg (#FFFFFF -> color="2"), index 1 = fg (#000000 -> color="3"), etc.
+    ordered_colors = sorted(cidx_map.items(), key=lambda kv: kv[1])
+    for name, cidx in ordered_colors:
+        r, g, b = _hex_to_rgb01(colors_dict.get(name, "#000000"))
+        lines.append(f'  <color r="{r:.4f}" g="{g:.4f}" b="{b:.4f}"/>')
+    lines.append("</colortable>")
+
+    lines.extend([
+        "<fonttable>",
+        f'  <font id="{label_font_id}" charset="iso-8859-1" name="{escape(label_font_name)}"/>',
+        '  <font id="4" charset="iso-8859-1" name="Times New Roman"/>',
+        f'  <font id="{symbol_font_id}" charset="x-mac-roman" name="{escape(symbol_font_name)}"/>',
+        "</fonttable>",
+        f'<page id="{idg.next_id()}" BoundingBox="0 0 {_format_num(page_w)} {_format_num(page_h)}" '
+        f'Width="{_format_num(page_w)}" Height="{_format_num(page_h)}" '
+        f'HeaderPosition="36" FooterPosition="36" DrawingSpace="poster">',
+    ])
+
+    # Emit outer frame first (lowest Z), then panel dividers, then white banner pill (higher Z than border!)
+    for fr in sorted(scene.frames, key=lambda x: int(x.get("z_layer", 1 if x.get("fill_solid") else 0))):
+        rtype = fr.get("rect_type", "")
+        rtype_attr = f' RectangleType="{rtype}"' if rtype else ""
+        shad_attr = f' ShadowSize="{int(fr["shadow_size"])}"' if fr.get("shadow_size") else ""
+        crad_attr = f' CornerRadius="{int(fr["corner_radius"])}"' if fr.get("corner_radius") else ""
+        lw = float(fr.get("line_width", 1.2))
+        lw_attr = f' LineWidth="{lw:.2f}"' if lw > 0 else ' LineWidth="0.00"'
+        fill_attr = ' FillType="Solid"' if fr.get("fill_solid") else ""
+        lines.append(
+            f'  <graphic id="{idg.next_id()}" Z="{idg.next_z()}" '
+            f'GraphicType="Rectangle"{rtype_attr}{shad_attr}{fill_attr}{crad_attr} '
+            f'BoundingBox="{sx(fr["x0"])} {sy(fr["y0"])} {sx(fr["x1"])} {sy(fr["y1"])}" '
+            f'color="{int(fr.get("color_idx", 3))}"{lw_attr}/>'
+        )
+    for dv in scene.dividers:
+        p1, p2 = dv["p1"], dv["p2"]
+        lw = float(dv.get("line_width", 1.4))
+        lt_attr = f' LineType="{dv["line_type"]}"' if dv.get("line_type") else ""
+        lines.append(
+            f'  <graphic id="{idg.next_id()}" Z="{idg.next_z()}" GraphicType="Line"{lt_attr} '
+            f'BoundingBox="{sx(p1[0])} {sy(p1[1])} {sx(p2[0])} {sy(p2[1])}" '
+            f'color="{int(dv.get("color_idx", 3))}" LineWidth="{lw:.2f}"/>'
+        )
+    for gr in getattr(scene, "graphics", []):
+        gkind = gr.get("kind", "")
+        gcol = int(gr.get("color_idx", 3))
+        glw = float(gr.get("line_width", 1.2))
+        if gkind == "orbital_lobe":
+            cx, cy = gr["center"]
+            tx_o, ty_o = gr["tip"]
+            otype = gr.get("orbital_type", "pFilled")
+            lines.append(
+                f'  <graphic id="{idg.next_id()}" Z="{idg.next_z()}" GraphicType="Orbital" '
+                f'OrbitalType="{escape(str(otype))}" '
+                f'Center3D="{sx(cx)} {sy(cy)} 0" MajorAxisEnd3D="{sx(tx_o)} {sy(ty_o)} 0" '
+                f'BoundingBox="{sx(tx_o)} {sy(ty_o)} {sx(cx)} {sy(cy)}" '
+                f'color="{gcol}" LineWidth="{glw:.2f}"/>'
+            )
+        elif gkind == "bracket":
+            p1, p2 = gr["p1"], gr["p2"]
+            btype = gr.get("bracket_type", "Square")
+            lip = float(gr.get("lip_size", 60.0))
+            lines.append(
+                f'  <graphic id="{idg.next_id()}" Z="{idg.next_z()}" GraphicType="Bracket" '
+                f'BracketType="{escape(str(btype))}" LipSize="{lip:.0f}" '
+                f'BoundingBox="{sx(p1[0])} {sy(p1[1])} {sx(p2[0])} {sy(p2[1])}" '
+                f'color="{gcol}" LineWidth="{glw:.2f}"/>'
+            )
+        elif gkind == "arc":
+            p1, p2 = gr["p1"], gr["p2"]
+            ang = float(gr.get("angular_size", 180.0))
+            lines.append(
+                f'  <graphic id="{idg.next_id()}" Z="{idg.next_z()}" GraphicType="Arc" '
+                f'AngularSize="{ang:.1f}" '
+                f'BoundingBox="{sx(p1[0])} {sy(p1[1])} {sx(p2[0])} {sy(p2[1])}" '
+                f'color="{gcol}" LineWidth="{glw:.2f}"/>'
+            )
+        elif gkind == "symbol":
+            cx_s, cy_s = gr["center"]
+            stype = str(gr.get("symbol_type", "Electron"))
+            sz_s = float(gr.get("radius", 10.0))
+            lines.append(
+                f'  <graphic id="{idg.next_id()}" Z="{idg.next_z()}" GraphicType="Symbol" '
+                f'SymbolType="{escape(stype)}" '
+                f'BoundingBox="{sx(cx_s)} {sy(cy_s)} {sx(cx_s + sz_s)} {sy(cy_s)}" '
+                f'color="{gcol}"/>'
+            )
+
+    # Pre-allocate bond XML IDs across all molecules so cross-fragment Markush CrossingBonds resolve cleanly!
+    per_mol_bond_xml_ids: List[Dict[Tuple[str, str], int]] = []
+    global_bond_xml_ids: Dict[Tuple[str, str], int] = {}
+    for mol in scene.molecules:
+        bmap_m: Dict[Tuple[str, str], int] = {}
+        for bd in mol.bonds:
+            bid = idg.next_id()
+            ksort = tuple(sorted((bd["b"], bd["e"])))
+            bmap_m[ksort] = bid
+            global_bond_xml_ids[ksort] = bid
+        per_mol_bond_xml_ids.append(bmap_m)
+
+    for mol_idx, mol in enumerate(scene.molecules):
+        # 0. Emit semantic atom highlight halos underneath molecules (lowest Z among mol primitives)
+        for hl in mol.halos:
+            lines.append(
+                f'  <graphic id="{idg.next_id()}" Z="{idg.next_z()}" '
+                f'GraphicType="Oval" OvalType="Circle Filled" '
+                f'Center3D="{sx(hl.cx)} {sy(hl.cy)} 0" '
+                f'MajorAxisEnd3D="{sx(hl.cx + hl.radius)} {sy(hl.cy)} 0" '
+                f'MinorAxisEnd3D="{sx(hl.cx)} {sy(hl.cy + hl.radius)} 0" '
+                f'color="{hl.color_idx}"/>'
+            )
+        # 1. Emit legend rounded boxes first (low Z)
+        for bx in mol.boxes:
+            lines.append(
+                f'  <graphic id="{idg.next_id()}" Z="{idg.next_z()}" '
+                f'GraphicType="Rectangle" RectangleType="RoundEdge" CornerRadius="700" '
+                f'BoundingBox="{sx(bx.x0)} {sy(bx.y0)} {sx(bx.x1)} {sy(bx.y1)}" '
+                f'color="{bx.color_idx}" LineWidth="1.20"/>'
+            )
+            if bx.caption:
+                lines.append(
+                    f'  <t id="{idg.next_id()}" Z="{idg.next_z()}" p="{sx(bx.caption_xy[0])} {sy(bx.caption_xy[1])}" '
+                    f'CaptionJustification="Center" Justification="Center" LabelJustification="Center">'
+                    f'<s font="{label_font_id}" size="{label_size:.1f}" face="1" color="{bx.color_idx}">{escape(bx.caption)}</s></t>'
+                )
+
+        # 2. Emit sphere link stubs (trimmed at sphere rim so bond never cuts into sphere label)
+        for sp in mol.spheres:
+            if sp.attach_atom_id and sp.attach_atom_id in mol.nodes:
+                an = mol.nodes[sp.attach_atom_id]
+                dx_sp = sp.cx - an["x"]
+                dy_sp = sp.cy - an["y"]
+                dist_sp = (dx_sp * dx_sp + dy_sp * dy_sp) ** 0.5 or 1.0
+                ux_sp, uy_sp = dx_sp / dist_sp, dy_sp / dist_sp
+                rim_x = sp.cx - ux_sp * sp.radius
+                rim_y = sp.cy - uy_sp * sp.radius
+                lcol = sp.link_color_idx if sp.link_color_idx is not None else 3
+                disp_attr = f' LineType="{sp.display_link}"' if sp.display_link else ""
+                lw_attr = f' LineWidth="{bold_width:.2f}"' if sp.display_link == "Bold" else ""
+                lines.append(
+                    f'  <graphic id="{idg.next_id()}" Z="{idg.next_z()}" GraphicType="Line" '
+                    f'BoundingBox="{sx(rim_x)} {sy(rim_y)} {sx(an["x"])} {sy(an["y"])}" '
+                    f'color="{lcol}"{disp_attr}{lw_attr}/>'
+                )
+
+        # 3. Emit Shaded Oval/Orbital spheres (Circle Shaded -> radial gradient fill!) + high-Z centered labels
+        for sp in mol.spheres:
+            lines.append(
+                f'  <graphic id="{idg.next_id()}" Z="{idg.next_z()}" '
+                f'GraphicType="Oval" OvalType="Circle Shaded" FillType="Shaded" '
+                f'Center3D="{sx(sp.cx)} {sy(sp.cy)} 0" '
+                f'MajorAxisEnd3D="{sx(sp.cx + sp.radius)} {sy(sp.cy)} 0" '
+                f'MinorAxisEnd3D="{sx(sp.cx)} {sy(sp.cy + sp.radius)} 0" '
+                f'color="{sp.color_idx}"/>'
+            )
+        # Emit sphere labels AFTER molecule nodes/bonds so Z ordering stays clean, or keep track cleanly
+
+        # 4. Emit molecular fragment (<fragment>)
+        frag_id = idg.next_id()
+        lines.append(f'  <fragment id="{frag_id}">')
+
+        node_xml_ids: Dict[str, int] = {}
+        for aid, nd in mol.nodes.items():
+            nid = idg.next_id()
+            node_xml_ids[aid] = nid
+
+        # Use pre-allocated bond XML IDs (supports both intra- and cross-fragment CrossingBonds!)
+        bond_xml_ids: Dict[Tuple[str, str], int] = per_mol_bond_xml_ids[mol_idx]
+
+        # Assign monotonic Z to nodes and bonds (boosting front crossing bonds above rear bonds!)
+        base_node_z: Dict[str, int] = {}
+        for aid in mol.nodes:
+            base_node_z[aid] = idg.next_z()
+
+        normal_bond_z: Dict[Tuple[str, str], int] = {}
+        for bd in sorted(mol.bonds, key=lambda b: int(b.get("z_boost", 0))):
+            ksort = tuple(sorted((bd["b"], bd["e"])))
+            normal_bond_z[ksort] = idg.next_z()
+
+        nbr_xs_map: Dict[str, List[float]] = {}
+        for bd in mol.bonds:
+            b_id, e_id = bd["b"], bd["e"]
+            if b_id in mol.nodes and e_id in mol.nodes:
+                nbr_xs_map.setdefault(b_id, []).append(float(mol.nodes[e_id]["x"]))
+                nbr_xs_map.setdefault(e_id, []).append(float(mol.nodes[b_id]["x"]))
+
+        # Write nodes
+        for aid, nd in mol.nodes.items():
+            nid = node_xml_ids[aid]
+            nz = base_node_z[aid]
+            col = int(nd.get("color_idx", 3))
+            px, py = sx(nd["x"]), sy(nd["y"])
+            if nd["node_type"] == "Fragment" and nd.get("fragment_data"):
+                fd = nd["fragment_data"]
+                tl = fd["text_layout"]
+                just = tl["justification"]
+                lines.append(
+                    f'    <n id="{nid}" p="{px} {py}" Z="{nz}" NodeType="Fragment" NeedsClean="yes" '
+                    f'color="{col}" LabelJustification="{just}">'
+                )
+                lines.append(f'      <fragment id="{idg.next_id()}">')
+                inner_id_map: Dict[int, int] = {}
+                for inn in fd["inner_nodes"]:
+                    in_xml_id = idg.next_id()
+                    inner_id_map[inn["local_idx"]] = in_xml_id
+                    if inn["node_type"] == "ExternalConnectionPoint":
+                        lines.append(
+                            f'        <n id="{in_xml_id}" p="{sx(inn["x"])} {sy(inn["y"])}" Z="{idg.next_z()}" '
+                            f'NodeType="ExternalConnectionPoint" ExternalConnectionNum="1"/>'
+                        )
+                    else:
+                        el = int(inn["element"])
+                        chg_attr = f' Charge="{inn["charge"]}"' if inn.get("charge") else ""
+                        iso_attr = f' Isotope="{inn["isotope"]}"' if inn.get("isotope") else ""
+                        lines.append(
+                            f'        <n id="{in_xml_id}" p="{sx(inn["x"])} {sy(inn["y"])}" Z="{idg.next_z()}" '
+                            f'Element="{el}"{chg_attr}{iso_attr}/>'
+                        )
+                for ib in fd["inner_bonds"]:
+                    b_ord = ib["order"]
+                    ord_attr = f' Order="{int(b_ord) if b_ord in (1.0, 2.0, 3.0) else b_ord}"' if b_ord != 1.0 else ""
+                    idisp = ib.get("display") or ""
+                    idisp_attr = f' Display="{idisp}"' if idisp else ""
+                    lines.append(
+                        f'        <b id="{idg.next_id()}" Z="{idg.next_z()}" '
+                        f'B="{inner_id_map[ib["a_idx"]]}" E="{inner_id_map[ib["b_idx"]]}"{ord_attr}{idisp_attr}/>'
+                    )
+                lines.append("      </fragment>")
+                lines.append(
+                    f'      <t p="{sx(tl["x"])} {sy(tl["y"])}" Justification="{just}" LabelJustification="{just}">'
+                    f'<s font="{label_font_id}" size="{label_size:.1f}" color="{col}">{escape(fd["label"])}</s></t>'
+                )
+                lines.append("    </n>")
+            else:
+                el = int(nd.get("element", 6))
+                nt_val = nd.get("node_type", "")
+                el_attr = f' Element="{el}"' if (el != 6 and el != 0) else ""
+                chg_attr = f' Charge="{nd["charge"]}"' if nd.get("charge") else ""
+                rad_attr = f' Radical="Doublet"' if nd.get("radical") == 1 else ""
+                iso_attr = f' Isotope="{nd["isotope"]}"' if nd.get("isotope") else ""
+                col_attr = f' color="{col}"' if col != 3 else ""
+                extra_custom = nd.get("custom_text")
+                exp_lbl = nd.get("explicit_label")
+                shown_lbl = extra_custom or exp_lbl
+                if shown_lbl and not nd.get("suppress_label"):
+                    disp_lbl, just, tx, ty = resolve_atom_label_layout(
+                        nd, nbr_xs_map.get(aid, []), bond_len=bond_len, label_size=label_size
+                    )
+                    if nt_val == "GenericNickname" and just == "Right" and ("(" in disp_lbl or ")" in disp_lbl):
+                        nt_val = "Nickname"
+                    nt_attr = f' NodeType="{nt_val}"' if nt_val not in ("", "Element") else ""
+                    lbl_spans = parse_atom_label(
+                        disp_lbl,
+                        default_color_idx=col,
+                        default_size=label_size,
+                        label_font_id=label_font_id,
+                        symbol_font_id=symbol_font_id,
+                        style=style,
+                    )
+                    lines.append(
+                        f'    <n id="{nid}" p="{px} {py}" Z="{nz}"{nt_attr}{el_attr}{chg_attr}{rad_attr}{iso_attr}{col_attr}>'
+                    )
+                    lines.append(
+                        f'      <t p="{sx(tx)} {sy(ty)}" Justification="{just}" LabelJustification="{just}">'
+                        f'{_spans_to_s_xml(lbl_spans)}</t>'
+                    )
+                    lines.append("    </n>")
+                else:
+                    nt_attr = f' NodeType="{nt_val}"' if nt_val not in ("", "Element") else ""
+                    lines.append(
+                        f'    <n id="{nid}" p="{px} {py}" Z="{nz}"{nt_attr}{el_attr}{chg_attr}{rad_attr}{iso_attr}{col_attr}/>'
+                    )
+
+        # Write bonds
+        for bd in mol.bonds:
+            ksort = tuple(sorted((bd["b"], bd["e"])))
+            bid = bond_xml_ids[ksort]
+            bz = normal_bond_z[ksort]
+            b_xml = node_xml_ids[bd["b"]]
+            e_xml = node_xml_ids[bd["e"]]
+            ord_v = float(bd.get("order", 1.0))
+            if ord_v == 1.5:
+                ord_attr = ' Order="1.5"'
+            elif ord_v in (2.0, 3.0):
+                ord_attr = f' Order="{int(ord_v)}"'
+            else:
+                ord_attr = ""
+            disp = bd.get("display") or ""
+            disp_attr = f' Display="{disp}"' if disp else ""
+            col = int(bd.get("color_idx", 3))
+            col_attr = f' color="{col}"' if col != 3 else ""
+            cross_ids = [
+                str(bond_xml_ids.get(ck, global_bond_xml_ids.get(ck)))
+                for ck in bd.get("crosses_keys", [])
+                if (ck in bond_xml_ids or ck in global_bond_xml_ids)
+            ]
+            cb_attr = f' CrossingBonds="{" ".join(cross_ids)}"' if cross_ids else ""
+            lines.append(
+                f'    <b id="{bid}" Z="{bz}" B="{b_xml}" E="{e_xml}"{ord_attr}{disp_attr}{col_attr}{cb_attr}/>'
+            )
+
+        lines.append("  </fragment>")
+
+        # 4b. Emit extra per-molecule graphics (wavy scission bars, etc.)
+        for eln in getattr(mol, "extra_lines", []):
+            p1, p2 = eln["p1"], eln["p2"]
+            lt_e = f' LineType="{eln["line_type"]}"' if eln.get("line_type") else ""
+            lines.append(
+                f'  <graphic id="{idg.next_id()}" Z="{idg.next_z()}" GraphicType="Line"{lt_e} '
+                f'BoundingBox="{sx(p1[0])} {sy(p1[1])} {sx(p2[0])} {sy(p2[1])}" '
+                f'color="{int(eln.get("color_idx", 3))}" LineWidth="{float(eln.get("line_width", 1.5)):.2f}"/>'
+            )
+
+        # 4c. Emit visible single-electron radical dots along widest open bisector
+        import math as _math
+        for aid, nd in mol.nodes.items():
+            if int(nd.get("radical", 0) or 0) < 1 or nd.get("node_type") == "Fragment":
+                continue
+            nbr_angs: List[float] = []
+            for bd in mol.bonds:
+                other_id = bd["e"] if bd["b"] == aid else (bd["b"] if bd["e"] == aid else None)
+                if other_id and other_id in mol.nodes:
+                    on = mol.nodes[other_id]
+                    nbr_angs.append(_math.atan2(on["y"] - nd["y"], on["x"] - nd["x"]))
+            if not nbr_angs:
+                open_ang = -_math.pi * 0.25
+            elif len(nbr_angs) == 1:
+                open_ang = nbr_angs[0] + _math.pi
+            else:
+                s_angs = sorted(nbr_angs)
+                best_gap = -1.0
+                open_ang = 0.0
+                for idx_a in range(len(s_angs)):
+                    a_curr = s_angs[idx_a]
+                    a_next = s_angs[(idx_a + 1) % len(s_angs)] + (2.0 * _math.pi if idx_a + 1 == len(s_angs) else 0.0)
+                    gap_a = a_next - a_curr
+                    if gap_a > best_gap:
+                        best_gap = gap_a
+                        open_ang = a_curr + 0.5 * gap_a
+            has_lbl = bool(nd.get("custom_text") or nd.get("explicit_label") or int(nd.get("element", 6)) != 6)
+            dot_dist = (0.52 if has_lbl else 0.34) * bond_len
+            rx = nd["x"] + dot_dist * _math.cos(open_ang)
+            ry = nd["y"] + dot_dist * _math.sin(open_ang)
+            rcol = int(nd.get("color_idx", 3))
+            lines.append(
+                f'  <graphic id="{idg.next_id()}" Z="{idg.next_z()}" GraphicType="Symbol" SymbolType="Electron" '
+                f'BoundingBox="{sx(rx)} {sy(ry)} {sx(rx + 10.0)} {sy(ry)}" color="{rcol}"/>'
+            )
+
+        # 5. Sphere centered labels AFTER bonds & fragment so high Z renders crisply on sphere!
+        for sp in mol.spheres:
+            lines.append(
+                f'  <t id="{idg.next_id()}" Z="{idg.next_z()}" '
+                f'p="{sx(sp.cx)} {sy(sp.cy + 0.34 * (label_size * 0.85))}" '
+                f'CaptionJustification="Center" Justification="Center" LabelJustification="Center">'
+                f'<s font="{label_font_id}" size="{label_size * 0.85:.1f}" face="1" color="{sp.text_color_idx}">{escape(sp.label)}</s></t>'
+            )
+
+    # 6. Scene arrows (linear, curved, dashed, retrosynthetic, double-headed, no-go) and multi-span captions
+    for arr in scene.arrows:
+        tx, ty = arr["tail"]
+        hx, hy = arr["head"]
+        acol = int(arr.get("color_idx", 3))
+        htype = arr.get("head_type", "Full")
+        ttype = arr.get("tail_type", "")
+        astyle = arr.get("arrow_style", "Solid")
+        ltype = arr.get("line_type", "")
+        hsize = int(arr.get("head_size", 1000))
+        ht_attr = f' ArrowheadHead="{htype}"' if htype else ""
+        tt_attr = f' ArrowheadTail="{ttype}"' if ttype else ""
+        lt_attr = f' LineType="{ltype}"' if ltype else ""
+        lw_v = arr.get("line_width")
+        lw_attr = f' LineWidth="{float(lw_v):.2f}"' if lw_v is not None else ""
+        sp_attr = f' ArrowShaftSpacing="{int(arr["shaft_spacing"])}"' if arr.get("shaft_spacing") else ""
+        curve_attrs = ""
+        if arr.get("angular_size") is not None and arr.get("center") is not None and arr.get("major_end") is not None and arr.get("minor_end") is not None:
+            cx_a, cy_a = arr["center"]
+            mx_a, my_a = arr["major_end"]
+            nx_a, my_mn = arr["minor_end"]
+            curve_attrs = (
+                f' Center3D="{sx(cx_a)} {sy(cy_a)} 0"'
+                f' MajorAxisEnd3D="{sx(mx_a)} {sy(my_a)} 0"'
+                f' MinorAxisEnd3D="{sx(nx_a)} {sy(my_mn)} 0"'
+                f' AngularSize="{float(arr["angular_size"]):.2f}"'
+            )
+        lines.append(
+            f'  <arrow id="{idg.next_id()}" Z="{idg.next_z()}" '
+            f'Tail3D="{sx(tx)} {sy(ty)} 0" Head3D="{sx(hx)} {sy(hy)} 0"{curve_attrs}'
+            f'{ht_attr}{tt_attr} ArrowheadType="{astyle}" HeadSize="{hsize}"{sp_attr}{lt_attr}{lw_attr} color="{acol}"/>'
+        )
+        for sp1, sp2 in arr.get("slash_lines", []):
+            lines.append(
+                f'  <graphic id="{idg.next_id()}" Z="{idg.next_z()}" GraphicType="Line" '
+                f'BoundingBox="{sx(sp1[0])} {sy(sp1[1])} {sx(sp2[0])} {sy(sp2[1])}" '
+                f'color="{acol}" LineWidth="1.80"/>'
+            )
+    for cap in scene.captions:
+        just = cap.get("justification", "Center")
+        ccol = int(cap.get("color_idx", 3))
+        csz = float(cap.get("size", label_size))
+        cface = int(cap.get("face", 0))
+        cfont = int(cap.get("font_id", label_font_id))
+        spans = parse_rich_text(
+            cap["text"],
+            default_color_idx=ccol,
+            default_size=csz,
+            default_face=cface,
+            label_font_id=cfont,
+            symbol_font_id=symbol_font_id,
+            style=style,
+        )
+        lh_attr = ' LineHeight="auto"' if any("\n" in sp["text"] for sp in spans) else ""
+        lines.append(
+            f'  <t id="{idg.next_id()}" Z="{idg.next_z()}" '
+            f'p="{sx(cap["x"])} {sy(cap["y"])}" '
+            f'CaptionJustification="{just}" Justification="{just}" LabelJustification="{just}"{lh_attr}>'
+            + _spans_to_s_xml(spans)
+            + "</t>"
+        )
+
+    lines.append("</page>")
+    lines.append("</CDXML>")
+    return "\n".join(lines) + "\n"
+
+
+def write_cdxml(scene: AssembledScene, out_path: str | Path) -> Path:
+    """Write an AssembledScene to disk as UTF-8 CDXML."""
+    out = Path(out_path)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    text = scene_to_cdxml_text(scene)
+    # Validate XML well-formedness before returning
+    ET.fromstring(text)
+    out.write_text(text, encoding="utf-8")
+    return out

@@ -1,0 +1,20 @@
+{
+  "name": "chemsmith",
+  "version": "0.1.0",
+  "private": false,
+  "description": "Clean-room chemistry vector drawing engine for DeepSeek Harness: publication-grade stereochemistry, carbohydrate chairs/Haworth, reaction schemes, CDXML, SVG, and PNG.",
+  "type": "module",
+  "license": "MIT",
+  "keywords": ["dsh-plugin", "deepseek-harness", "chemistry", "cdxml", "svg", "rdkit", "carbohydrates", "mcp", "ai4s"],
+  "files": ["cordis.patch.yml", "README.md"],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/WeiQiLuo-DS/chemsmith.git",
+    "directory": "dsh-bundle"
+  }
+}

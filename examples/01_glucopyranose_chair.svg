@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="424.33" height="166.65" viewBox="0 0 424.33 166.65">
+<defs>
+  <filter id="chemsmith-shadow" x="-5%" y="-5%" width="115%" height="115%">
+    <feDropShadow dx="2.0" dy="2.0" stdDeviation="2.2" flood-color="#94A3B8" flood-opacity="0.35"/>
+  </filter>
+</defs>
+<rect x="0" y="0" width="424.33" height="166.65" fill="#FFFFFF"/>
+<polygon points="132.18,70.36 108.42,62.21 107.15,67.03 131.84,71.65" fill="#000000" stroke="#000000" stroke-width="0.50" stroke-linejoin="round"/>
+<polygon points="351.06,75.04 327.30,66.89 326.03,71.71 350.72,76.33" fill="#000000" stroke="#000000" stroke-width="0.50" stroke-linejoin="round"/>
+<polygon points="70.21,47.70 81.21,72.18 85.60,69.84 71.39,47.07" fill="#000000" stroke="#000000" stroke-width="0.50" stroke-linejoin="round"/>
+<polygon points="289.09,52.37 300.09,76.86 304.48,74.52 290.27,51.75" fill="#000000" stroke="#000000" stroke-width="0.50" stroke-linejoin="round"/>
+<line x1="95.03" y1="53.77" x2="70.80" y2="47.38" stroke="#000000" stroke-width="1.59" stroke-linecap="round"/>
+<line x1="313.91" y1="58.45" x2="289.68" y2="52.06" stroke="#000000" stroke-width="1.59" stroke-linecap="round"/>
+<line x1="113.25" y1="49.00" x2="95.03" y2="53.77" stroke="#000000" stroke-width="1.59" stroke-linecap="round"/>
+<line x1="332.13" y1="53.67" x2="313.91" y2="58.45" stroke="#000000" stroke-width="1.59" stroke-linecap="round"/>
+<line x1="132.01" y1="71.01" x2="123.00" y2="54.10" stroke="#000000" stroke-width="1.59" stroke-linecap="round"/>
+<line x1="350.89" y1="75.69" x2="341.88" y2="58.78" stroke="#000000" stroke-width="1.59" stroke-linecap="round"/>
+<line x1="132.01" y1="71.01" x2="132.01" y2="89.49" stroke="#000000" stroke-width="1.59" stroke-linecap="round"/>
+<line x1="350.89" y1="75.69" x2="369.11" y2="70.91" stroke="#000000" stroke-width="1.59" stroke-linecap="round"/>
+<line x1="107.78" y1="64.62" x2="103.06" y2="82.24" stroke="#000000" stroke-width="1.59" stroke-linecap="round"/>
+<line x1="326.66" y1="69.30" x2="334.94" y2="84.81" stroke="#000000" stroke-width="1.59" stroke-linecap="round"/>
+<line x1="83.40" y1="71.01" x2="66.54" y2="69.00" stroke="#000000" stroke-width="1.59" stroke-linecap="round"/>
+<line x1="302.28" y1="75.69" x2="285.42" y2="73.68" stroke="#000000" stroke-width="1.59" stroke-linecap="round"/>
+<line x1="70.80" y1="47.38" x2="52.20" y2="50.90" stroke="#000000" stroke-width="1.59" stroke-linecap="round"/>
+<line x1="289.68" y1="52.06" x2="271.08" y2="55.58" stroke="#000000" stroke-width="1.59" stroke-linecap="round"/>
+<line x1="95.03" y1="53.77" x2="83.16" y2="31.54" stroke="#000000" stroke-width="1.59" stroke-linecap="round"/>
+<line x1="313.91" y1="58.45" x2="302.04" y2="36.22" stroke="#000000" stroke-width="1.59" stroke-linecap="round"/>
+<line x1="83.16" y1="31.54" x2="64.12" y2="31.54" stroke="#000000" stroke-width="1.59" stroke-linecap="round"/>
+<line x1="302.04" y1="36.22" x2="283.00" y2="36.22" stroke="#000000" stroke-width="1.59" stroke-linecap="round"/>
+<text x="65.84" y="73.72" text-anchor="end"><tspan font-family="Arial, Arial, sans-serif" font-size="14.00" fill="#000000">BnO</tspan></text>
+<text x="51.50" y="57.52" text-anchor="end"><tspan font-family="Arial, Arial, sans-serif" font-size="14.00" fill="#000000">BnO</tspan></text>
+<text x="63.42" y="37.00" text-anchor="end"><tspan font-family="Arial, Arial, sans-serif" font-size="14.00" fill="#000000">BnO</tspan></text>
+<text x="119.41" y="52.28" text-anchor="middle"><tspan font-family="Arial, Arial, sans-serif" font-size="14.00" fill="#000000">O</tspan></text>
+<text x="126.55" y="101.67" text-anchor="start"><tspan font-family="Arial, Arial, sans-serif" font-size="14.00" fill="#000000">OMe</tspan></text>
+<text x="106.72" y="94.42" text-anchor="end"><tspan font-family="Arial, Arial, sans-serif" font-size="14.00" fill="#000000">BnO</tspan></text>
+<text x="284.72" y="78.40" text-anchor="end"><tspan font-family="Arial, Arial, sans-serif" font-size="14.00" fill="#000000">BnO</tspan></text>
+<text x="270.38" y="62.20" text-anchor="end"><tspan font-family="Arial, Arial, sans-serif" font-size="14.00" fill="#000000">BnO</tspan></text>
+<text x="282.30" y="41.68" text-anchor="end"><tspan font-family="Arial, Arial, sans-serif" font-size="14.00" fill="#000000">BnO</tspan></text>
+<text x="338.29" y="56.96" text-anchor="middle"><tspan font-family="Arial, Arial, sans-serif" font-size="14.00" fill="#000000">O</tspan></text>
+<text x="369.81" y="74.75" text-anchor="start"><tspan font-family="Arial, Arial, sans-serif" font-size="14.00" fill="#000000">OMe</tspan></text>
+<text x="333.07" y="96.99" text-anchor="start"><tspan font-family="Arial, Arial, sans-serif" font-size="14.00" fill="#000000">OBn</tspan></text>
+<line x1="83.40" y1="71.01" x2="107.78" y2="64.62" stroke="#000000" stroke-width="3.66" stroke-linecap="round"/>
+<line x1="302.28" y1="75.69" x2="326.66" y2="69.30" stroke="#000000" stroke-width="3.66" stroke-linecap="round"/>
+<text x="89.03" y="129.89" text-anchor="middle"><tspan font-family="Arial, Helvetica, sans-serif" font-size="14.00" fill="#000000" font-weight="bold">α</tspan><tspan font-family="Arial, Arial, sans-serif" font-size="14.00" fill="#000000" font-weight="bold">-D-Glcp(OBn)</tspan><tspan font-family="Arial, Arial, sans-serif" font-size="10.08" fill="#000000" font-weight="bold" dy="3.08">4</tspan><tspan font-family="Arial, Arial, sans-serif" font-size="14.00" fill="#000000" font-weight="bold" dy="-3.08">-OMe</tspan></text>
+<text x="89.03" y="146.69" text-anchor="middle"><tspan font-family="Arial, Arial, sans-serif" font-size="14.00" fill="#000000">Axial </tspan><tspan font-family="Arial, Helvetica, sans-serif" font-size="14.00" fill="#000000">α</tspan><tspan font-family="Arial, Arial, sans-serif" font-size="14.00" fill="#000000">-OMe (4C1)</tspan></text>
+<text x="320.09" y="125.21" text-anchor="middle"><tspan font-family="Arial, Helvetica, sans-serif" font-size="14.00" fill="#000000" font-weight="bold">β</tspan><tspan font-family="Arial, Arial, sans-serif" font-size="14.00" fill="#000000" font-weight="bold">-D-Glcp(OBn)</tspan><tspan font-family="Arial, Arial, sans-serif" font-size="10.08" fill="#000000" font-weight="bold" dy="3.08">4</tspan><tspan font-family="Arial, Arial, sans-serif" font-size="14.00" fill="#000000" font-weight="bold" dy="-3.08">-OMe</tspan></text>
+<text x="320.09" y="142.01" text-anchor="middle"><tspan font-family="Arial, Arial, sans-serif" font-size="14.00" fill="#000000">Equatorial </tspan><tspan font-family="Arial, Helvetica, sans-serif" font-size="14.00" fill="#000000">β</tspan><tspan font-family="Arial, Arial, sans-serif" font-size="14.00" fill="#000000">-OMe (4C1)</tspan></text>
+</svg>

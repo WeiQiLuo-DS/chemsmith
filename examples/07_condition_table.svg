@@ -1,0 +1,71 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="609.31" height="270.77" viewBox="0 0 609.31 270.77">
+<defs>
+  <filter id="chemsmith-shadow" x="-5%" y="-5%" width="115%" height="115%">
+    <feDropShadow dx="2.0" dy="2.0" stdDeviation="2.2" flood-color="#94A3B8" flood-opacity="0.35"/>
+  </filter>
+</defs>
+<rect x="0" y="0" width="609.31" height="270.77" fill="#FFFFFF"/>
+<rect x="91.31" y="205.82" width="409.92" height="25.35" fill="#E5E7EB" stroke="none" stroke-width="0"/>
+<line x1="75.71" y1="186.25" x2="173.65" y2="186.25" stroke="#8EAADB" stroke-width="1.60" stroke-linecap="round"/>
+<line x1="418.89" y1="186.25" x2="516.83" y2="186.25" stroke="#8EAADB" stroke-width="1.60" stroke-linecap="round"/>
+<line x1="75.71" y1="186.25" x2="75.71" y2="252.77" stroke="#8EAADB" stroke-width="1.60" stroke-linecap="round"/>
+<line x1="516.83" y1="186.25" x2="516.83" y2="252.77" stroke="#8EAADB" stroke-width="1.60" stroke-linecap="round"/>
+<line x1="75.71" y1="252.77" x2="516.83" y2="252.77" stroke="#8EAADB" stroke-width="1.60" stroke-linecap="round"/>
+<line x1="43.10" y1="61.43" x2="61.21" y2="63.59" stroke="#000000" stroke-width="1.40" stroke-linecap="round"/>
+<line x1="540.38" y1="77.05" x2="522.89" y2="81.64" stroke="#000000" stroke-width="1.40" stroke-linecap="round"/>
+<polygon points="48.70,41.36 59.14,64.70 63.29,62.48 49.73,40.81" fill="#000000" stroke="#000000" stroke-width="0.50" stroke-linejoin="round"/>
+<line x1="522.89" y1="81.64" x2="514.21" y2="65.37" stroke="#000000" stroke-width="1.40" stroke-linecap="round"/>
+<line x1="49.21" y1="41.09" x2="31.72" y2="45.68" stroke="#000000" stroke-width="1.40" stroke-linecap="round"/>
+<line x1="505.17" y1="60.63" x2="487.67" y2="65.22" stroke="#000000" stroke-width="1.40" stroke-linecap="round"/>
+<line x1="72.29" y1="47.17" x2="49.21" y2="41.09" stroke="#000000" stroke-width="1.40" stroke-linecap="round"/>
+<line x1="487.67" y1="65.22" x2="476.36" y2="44.05" stroke="#000000" stroke-width="1.40" stroke-linecap="round"/>
+<line x1="72.29" y1="47.17" x2="60.99" y2="26.00" stroke="#000000" stroke-width="1.40" stroke-linecap="round"/>
+<line x1="476.36" y1="44.05" x2="458.08" y2="44.05" stroke="#000000" stroke-width="1.40" stroke-linecap="round"/>
+<line x1="60.99" y1="26.00" x2="42.71" y2="26.00" stroke="#000000" stroke-width="1.40" stroke-linecap="round"/>
+<line x1="487.67" y1="65.22" x2="464.59" y2="59.13" stroke="#000000" stroke-width="1.40" stroke-linecap="round"/>
+<line x1="89.79" y1="42.59" x2="72.29" y2="47.17" stroke="#000000" stroke-width="1.40" stroke-linecap="round"/>
+<line x1="464.59" y1="59.13" x2="447.10" y2="63.72" stroke="#000000" stroke-width="1.40" stroke-linecap="round"/>
+<line x1="107.51" y1="63.59" x2="98.84" y2="47.33" stroke="#000000" stroke-width="1.40" stroke-linecap="round"/>
+<polygon points="464.07,59.41 474.52,82.74 478.66,80.53 465.11,58.86" fill="#000000" stroke="#000000" stroke-width="0.50" stroke-linejoin="round"/>
+<line x1="107.51" y1="63.59" x2="125.00" y2="59.00" stroke="#000000" stroke-width="1.40" stroke-linecap="round"/>
+<line x1="476.59" y1="81.64" x2="458.48" y2="79.48" stroke="#000000" stroke-width="1.40" stroke-linecap="round"/>
+<line x1="136.44" y1="63.28" x2="147.60" y2="74.56" stroke="#000000" stroke-width="1.40" stroke-linecap="round"/>
+<line x1="499.81" y1="75.55" x2="507.78" y2="90.48" stroke="#000000" stroke-width="1.40" stroke-linecap="round"/>
+<line x1="147.60" y1="74.56" x2="170.82" y2="68.47" stroke="#000000" stroke-width="1.40" stroke-linecap="round"/>
+<line x1="151.94" y1="77.85" x2="168.66" y2="73.47" stroke="#000000" stroke-width="1.40" stroke-linecap="round"/>
+<polygon points="523.04,81.07 500.41,73.28 499.21,77.82 522.74,82.20" fill="#000000" stroke="#000000" stroke-width="0.50" stroke-linejoin="round"/>
+<line x1="170.82" y1="68.47" x2="187.70" y2="85.53" stroke="#000000" stroke-width="1.40" stroke-linecap="round"/>
+<line x1="187.70" y1="85.53" x2="181.36" y2="108.68" stroke="#000000" stroke-width="1.40" stroke-linecap="round"/>
+<line x1="182.68" y1="87.64" x2="178.12" y2="104.31" stroke="#000000" stroke-width="1.40" stroke-linecap="round"/>
+<line x1="181.36" y1="108.68" x2="158.15" y2="114.77" stroke="#000000" stroke-width="1.40" stroke-linecap="round"/>
+<line x1="158.15" y1="114.77" x2="141.27" y2="97.71" stroke="#000000" stroke-width="1.40" stroke-linecap="round"/>
+<line x1="158.83" y1="109.37" x2="146.68" y2="97.08" stroke="#000000" stroke-width="1.40" stroke-linecap="round"/>
+<polygon points="107.66,63.02 85.03,55.23 83.84,59.78 107.36,64.16" fill="#000000" stroke="#000000" stroke-width="0.50" stroke-linejoin="round"/>
+<line x1="84.43" y1="57.51" x2="92.41" y2="72.44" stroke="#000000" stroke-width="1.40" stroke-linecap="round"/>
+<line x1="141.27" y1="97.71" x2="147.60" y2="74.56" stroke="#000000" stroke-width="1.40" stroke-linecap="round"/>
+<text x="42.06" y="65.30" text-anchor="end"><tspan font-family="Arial, Arial, sans-serif" font-size="13.00" fill="#000000">H</tspan><tspan font-family="Arial, Arial, sans-serif" font-size="13.00" fill="#000000">O</tspan></text>
+<text x="130.72" y="62.05" text-anchor="middle"><tspan font-family="Arial, Arial, sans-serif" font-size="13.00" fill="#000000">O</tspan></text>
+<text x="91.06" y="83.23" text-anchor="start"><tspan font-family="Arial, Arial, sans-serif" font-size="13.00" fill="#000000">O</tspan><tspan font-family="Arial, Arial, sans-serif" font-size="13.00" fill="#000000">H</tspan></text>
+<text x="30.68" y="51.73" text-anchor="end"><tspan font-family="Arial, Arial, sans-serif" font-size="13.00" fill="#000000">H</tspan><tspan font-family="Arial, Arial, sans-serif" font-size="13.00" fill="#000000">O</tspan></text>
+<text x="41.67" y="30.55" text-anchor="end"><tspan font-family="Arial, Arial, sans-serif" font-size="13.00" fill="#000000">H</tspan><tspan font-family="Arial, Arial, sans-serif" font-size="13.00" fill="#000000">O</tspan></text>
+<text x="95.51" y="45.64" text-anchor="middle"><tspan font-family="Arial, Arial, sans-serif" font-size="13.00" fill="#000000">O</tspan></text>
+<text x="457.44" y="83.34" text-anchor="end"><tspan font-family="Arial, Arial, sans-serif" font-size="13.00" fill="#000000">H</tspan><tspan font-family="Arial, Arial, sans-serif" font-size="13.00" fill="#000000">O</tspan></text>
+<text x="506.43" y="101.27" text-anchor="start"><tspan font-family="Arial, Arial, sans-serif" font-size="13.00" fill="#000000">O</tspan><tspan font-family="Arial, Arial, sans-serif" font-size="13.00" fill="#000000">H</tspan></text>
+<text x="541.03" y="80.61" text-anchor="start"><tspan font-family="Arial, Arial, sans-serif" font-size="13.00" fill="#000000">OMe</tspan></text>
+<text x="510.89" y="63.68" text-anchor="middle"><tspan font-family="Arial, Arial, sans-serif" font-size="13.00" fill="#000000">O</tspan></text>
+<text x="457.04" y="48.60" text-anchor="end"><tspan font-family="Arial, Arial, sans-serif" font-size="13.00" fill="#000000">H</tspan><tspan font-family="Arial, Arial, sans-serif" font-size="13.00" fill="#000000">O</tspan></text>
+<text x="446.06" y="69.77" text-anchor="end"><tspan font-family="Arial, Arial, sans-serif" font-size="13.00" fill="#000000">H</tspan><tspan font-family="Arial, Arial, sans-serif" font-size="13.00" fill="#000000">O</tspan></text>
+<line x1="476.59" y1="81.64" x2="499.81" y2="75.55" stroke="#000000" stroke-width="3.30" stroke-linecap="round"/>
+<line x1="61.21" y1="63.59" x2="84.43" y2="57.51" stroke="#000000" stroke-width="3.30" stroke-linecap="round"/>
+<line x1="226.10" y1="70.38" x2="398.10" y2="70.38" stroke="#000000" stroke-width="1.50" stroke-linecap="round"/>
+<polygon points="402.98,70.38 395.48,66.18 397.58,70.38 395.48,74.58" fill="#000000"/>
+<text x="106.85" y="138.12" text-anchor="middle"><tspan font-family="Arial, Arial, sans-serif" font-size="13.00" fill="#000000" font-weight="bold">Model Phenyl </tspan><tspan font-family="Arial, Helvetica, sans-serif" font-size="13.00" fill="#000000" font-weight="bold">β</tspan><tspan font-family="Arial, Arial, sans-serif" font-size="13.00" fill="#000000" font-weight="bold">-Glycoside</tspan></text>
+<text x="314.54" y="61.93" text-anchor="middle"><tspan font-family="Arial, Arial, sans-serif" font-size="13.00" fill="#000000">Catalyst (5 mol%)</tspan></text>
+<text x="314.54" y="87.93" text-anchor="middle"><tspan font-family="Arial, Arial, sans-serif" font-size="13.00" fill="#000000">Solvent, T (°C), 12 h</tspan></text>
+<text x="503.95" y="120.07" text-anchor="middle"><tspan font-family="Arial, Arial, sans-serif" font-size="13.00" fill="#000000" font-weight="bold">Methyl Glycoside Product</tspan></text>
+<text x="296.27" y="191.18" text-anchor="middle"><tspan font-family="Arial, Arial, sans-serif" font-size="14.50" fill="#163A70" font-weight="bold">Condition Screening Summary</tspan></text>
+<text x="120.51" y="222.79" text-anchor="middle"><tspan font-family="Arial, Arial, sans-serif" font-size="13.00" fill="#000000" font-weight="bold">Entry</tspan></text>
+<text x="291.47" y="222.79" text-anchor="middle"><tspan font-family="Arial, Arial, sans-serif" font-size="13.00" fill="#163A70" font-weight="bold">Deviation from standard conditions</tspan></text>
+<text x="467.23" y="222.79" text-anchor="middle"><tspan font-family="Arial, Arial, sans-serif" font-size="13.00" fill="#000000" font-weight="bold">Yield</tspan><tspan font-family="Arial, Arial, sans-serif" font-size="9.36" fill="#000000" font-weight="bold" dy="-4.42">a</tspan></text>
+</svg>

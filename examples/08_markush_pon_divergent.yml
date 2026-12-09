@@ -1,0 +1,73 @@
+output: 08_markush_pon_divergent.cdxml
+style_pack: standard_acs
+items:
+  - ir:
+      atoms:
+        - { id: c1, element: C }
+        - { id: c2, element: C }
+        - { id: c3, element: C }
+        - { id: c4, element: C }
+        - { id: c5, element: C }
+        - { id: o5, element: O }
+        - { id: c6, element: C }
+        - { id: o6, element: "*", label: "PGO" }
+        - { id: x2, element: "*", label: "OPG" }
+        - { id: x3, element: "*", label: "(PO)n" }
+        - { id: x4, element: "*", label: "OPG" }
+        - { id: h1, element: O }
+      bonds:
+        - { id: b1, a: c1, b: c2 }
+        - { id: b2, a: c2, b: c3 }
+        - { id: b3, a: c3, b: c4 }
+        - { id: b4, a: c4, b: c5 }
+        - { id: b5, a: c5, b: o5 }
+        - { id: b6, a: o5, b: c1 }
+        - { id: b7, a: c5, b: c6 }
+        - { id: b8, a: c6, b: o6 }
+        - { id: b9, a: c2, b: x2 }
+        - { id: b10, a: c3, b: x3 }
+        - { id: b11, a: c4, b: x4 }
+        - { id: b12, a: c1, b: h1 }
+      stereo:
+        - { kind: tetrahedral, atoms: [c1, o5, c2, h1], value: R }
+        - { kind: tetrahedral, atoms: [c2, c1, c3, x2], value: R }
+        - { kind: tetrahedral, atoms: [c3, c2, c4, x3], value: S }
+        - { kind: tetrahedral, atoms: [c4, c3, c5, x4], value: R }
+        - { kind: tetrahedral, atoms: [c5, c4, o5, c6], value: R }
+      motifs:
+        - plugin: pyranose
+          atom_map: { O5: o5, C1: c1, C2: c2, C3: c3, C4: c4, C5: c5, C6: c6, O6: o6, O2: x2, O3: x3, O4: x4 }
+          params: { conformer: "4C1", residue_id: "pyr_1" }
+  - smiles: "CO[C@@H]1O[C@H](CO)[C@@H](O)[C@H](O)[C@H]1O"
+  - smiles: "O[C@H]1[C@H](O)[C@@H](CO)O[C@@H](F)[C@@H]1O"
+scene:
+  kind: divergent
+  branch_style: fork
+  stem:
+    mol_indices: [0]
+    scene:
+      kind: single
+      titles: ["Protected Pyranose Donor"]
+  branches:
+    - mol_indices: [1]
+      arrow:
+        reagent: "MeOH, promoter"
+        condition: "Glycosylation"
+        color: accent_teal
+      scene:
+        kind: single
+        titles: ["Path A: O-Glycoside"]
+      card:
+        style: plain
+        color: accent_teal
+        bg_color: soft_blue_bg
+    - mol_indices: [2]
+      reagent: "HF•pyridine"
+      condition: "Fluoride trap"
+      color: section_navy
+      scene:
+        kind: single
+        titles: ["Path B: Glycosyl Fluoride"]
+      card:
+        style: shadow
+        color: section_navy

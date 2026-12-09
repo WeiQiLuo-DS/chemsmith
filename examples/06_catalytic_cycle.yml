@@ -1,0 +1,35 @@
+output: 06_catalytic_cycle.cdxml
+style_pack: standard_acs
+items:
+  - smiles: "CC1(C)O[C@@H]2[C@H](O1)[C](C(F)(F)F)O[C@@H]2[C@H]1COC(C)(C)O1"
+  - smiles: "CC1(C)O[C@@H]2[C@H](O1)C(C(F)(F)F)=[O+][C@@H]2[C@H]1COC(C)(C)O1"
+  - smiles: "C=C1O[C@@H]2[C@H](O1)[C@H]1OC(C)(C)O[C@@H]1[C@@H]2O"
+  - smiles: "CC1(C)O[C@@H]2[C@H](O1)[C@](O)(C(F)(F)F)O[C@@H]2[C@H]1COC(C)(C)O1"
+scene:
+  kind: catalytic_cycle
+  cycle_nodes:
+    - text: "**Photocat. / Ox.**"
+      color: section_navy
+      box: true
+      bg_color: card_bg_soft
+      subtitle: "Catalyst"
+    - 0
+    - 1
+  angles_deg: [-90.0, 25.0, 155.0]
+  titles:
+    - "Glycosyl Radical (Int-I)"
+    - "Oxocarbenium (Int-II)"
+    - "Exo-Glycal Substrate"
+    - "Hemiketal Product"
+  steps:
+    - label: "SET / radical\naddition"
+      in_mol: 2
+      in_label: "•CF3 addition"
+      color: accent_blue
+    - label: "SET (-e^{-})\noxidation"
+      color: accent_purple
+    - label: "H2O trap"
+      out_mol: 3
+      out_label: "- H^{+} / product"
+      color: accent_teal
+  center_label: "Photoredox\nORPC Cycle"

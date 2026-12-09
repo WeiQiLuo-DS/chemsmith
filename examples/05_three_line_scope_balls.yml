@@ -1,0 +1,43 @@
+output: 05_three_line_scope_balls.cdxml
+style_pack: standard_acs
+items:
+  - smiles: "CO[C@@H]1O[C@H](CO[C@@H]2O[C@H](CO)[C@@H](O)[C@H](O)[C@@H]2O)[C@@H](O)[C@H](O)[C@H]1O"
+  - smiles: "CC(C)[C@@H]1CC[C@@H](C)C[C@H]1O[C@@H]1O[C@H](CO)[C@@H](O)[C@H](O)[C@@H]1O"
+  - smiles: "O[C@H]1[C@H](O)[C@@H](CO)O[C@H](OC23CC4CC(CC(C4)C2)C3)[C@@H]1O"
+scene:
+  kind: three_line_scope
+  slide_header:
+    title: "Glycosylation Substrate Scope"
+    subtitle: "Representative primary & hindered alcohol acceptors"
+    section: "Public Textbook Examples"
+  groups:
+    - title: "Primary & 2° ROH"
+      title_color: slide_navy
+      items: [0, 1]
+      per_row: 2
+    - title: "Sterically Hindered 3° ROH"
+      title_color: slide_navy
+      items: [2]
+      per_row: 1
+  titles: ["Manα1-6Glcβ-OMe", "(-)-Menthyl α-D-Manp", "1-Adamantyl α-D-Manp"]
+  subtitles: ["92% (α-selective)", "88% (α-selective)", "84% (α-selective)"]
+  footnote: "Shared Man sphere legend rendered once above; all products verified by Gate 1 & Gate 2."
+  per_molecule_intents:
+    - balls:
+        - atoms: ["pyr_1.*"]
+          label: "Man"
+          color: ball_pink
+          legend_box: true
+          legend_symbol: "≡"
+          cut_style: wavy
+          legend_side: right
+    - balls:
+        - atoms: ["pyr_1.*"]
+          label: "Man"
+          color: ball_pink
+          legend_box: false
+    - balls:
+        - atoms: ["pyr_1.*"]
+          label: "Man"
+          color: ball_pink
+          legend_box: false

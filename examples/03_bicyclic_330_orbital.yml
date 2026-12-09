@@ -1,0 +1,33 @@
+output: 03_bicyclic_330_orbital.cdxml
+style_pack: standard_acs
+items:
+  - smiles: "CC1(C)O[C@@H]2[C@H](O1)C(=[O+][C@@H]2[C@H]1COC(C)(C)O1)C"
+orientations:
+  fur_1:
+    view: envelope_330
+    rotate_deg: -18
+annotations:
+  - kind: orbital_2p
+    mol: 0
+    atom: a8
+    angle_deg: -85
+    lobe_len_bl: 1.05
+    top_phase: pFilled
+    bottom_phase: lobe
+    label: "LUMO (2p)"
+    label_offset_bl: 0.48
+    color: accent_blue
+  - kind: attack_arrow
+    tail: { mol: 0, atom: a8, dx_bl: 1.95, dy_bl: 0.25 }
+    head: { mol: 0, atom: a8, dx_bl: 0.25, dy_bl: 0.22 }
+    curvature: -0.25
+    label: "convex (β) approach"
+    label_dx_bl: 1.85
+    label_dy_bl: -0.35
+    color: accent_green
+scene:
+  kind: single
+  titles:
+    - "[3.3.0] Bicyclic Furanosyl Canopy"
+  subtitles:
+    - "Stereo-locked cis-fused dioxolane envelope + orbital annotation"

@@ -1,0 +1,125 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE CDXML SYSTEM "http://www.cambridgesoft.com/xml/cdxml.dtd" >
+<CDXML CreationProgram="chemsmith" BondLength="24.00" LabelFont="3" LabelSize="13.0" CaptionFont="3" CaptionSize="13.0" LineWidth="1.40" BoldWidth="3.30" BondSpacing="17" HashSpacing="4.80" MarginWidth="1.90" color="3" bgcolor="2" BoundingBox="40.00 40.00 701.31 680.00">
+<colortable>
+  <color r="1.0000" g="1.0000" b="1.0000"/>
+  <color r="0.0000" g="0.0000" b="0.0000"/>
+  <color r="0.0863" g="0.2275" b="0.4392"/>
+  <color r="0.7608" g="0.2549" b="0.0471"/>
+  <color r="0.4863" g="0.2275" b="0.9294"/>
+  <color r="0.0510" g="0.5804" b="0.5333"/>
+  <color r="0.7255" g="0.1098" b="0.1098"/>
+  <color r="0.9608" g="0.8157" b="0.8392"/>
+  <color r="0.3765" g="0.6471" b="0.9804"/>
+  <color r="0.3922" g="0.4549" b="0.5451"/>
+  <color r="1.0000" g="0.8000" b="0.6980"/>
+  <color r="0.0863" g="0.2275" b="0.4392"/>
+  <color r="0.2902" g="0.4275" b="0.5608"/>
+  <color r="0.5569" g="0.6667" b="0.8588"/>
+  <color r="0.8980" g="0.9059" b="0.9216"/>
+  <color r="0.9529" g="0.9647" b="0.9804"/>
+  <color r="0.7961" g="0.8353" b="0.8824"/>
+  <color r="0.7255" g="0.1098" b="0.1098"/>
+  <color r="0.0824" g="0.5020" b="0.2392"/>
+  <color r="0.9451" g="0.9608" b="0.9765"/>
+  <color r="0.9961" g="0.9490" b="0.9490"/>
+  <color r="0.9373" g="0.9647" b="1.0000"/>
+  <color r="0.0863" g="0.2275" b="0.4392"/>
+</colortable>
+<fonttable>
+  <font id="3" charset="iso-8859-1" name="Arial"/>
+  <font id="4" charset="iso-8859-1" name="Times New Roman"/>
+  <font id="7" charset="x-mac-roman" name="Symbol"/>
+</fonttable>
+<page id="100" BoundingBox="0 0 741.31 720.00" Width="741.31" Height="720.00" HeaderPosition="36" FooterPosition="36" DrawingSpace="poster">
+  <graphic id="101" Z="1" GraphicType="Rectangle" RectangleType="Filled" FillType="Solid" BoundingBox="157.31 271.82 567.23 297.17" color="16" LineWidth="0.00"/>
+  <graphic id="102" Z="2" GraphicType="Line" BoundingBox="141.71 252.25 239.65 252.25" color="15" LineWidth="1.60"/>
+  <graphic id="103" Z="3" GraphicType="Line" BoundingBox="484.89 252.25 582.83 252.25" color="15" LineWidth="1.60"/>
+  <graphic id="104" Z="4" GraphicType="Line" BoundingBox="141.71 252.25 141.71 318.77" color="15" LineWidth="1.60"/>
+  <graphic id="105" Z="5" GraphicType="Line" BoundingBox="582.83 252.25 582.83 318.77" color="15" LineWidth="1.60"/>
+  <graphic id="106" Z="6" GraphicType="Line" BoundingBox="141.71 318.77 582.83 318.77" color="15" LineWidth="1.60"/>
+  <fragment id="138">
+    <n id="139" p="103.38 126.75" Z="7" Element="8"/>
+    <n id="140" p="196.72 123.50" Z="8" Element="8"/>
+    <n id="141" p="213.60 140.56" Z="9"/>
+    <n id="142" p="236.82 134.47" Z="10"/>
+    <n id="143" p="253.70 151.53" Z="11"/>
+    <n id="144" p="247.36 174.68" Z="12"/>
+    <n id="145" p="224.15 180.77" Z="13"/>
+    <n id="146" p="207.27 163.71" Z="14"/>
+    <n id="147" p="150.43 123.51" Z="15"/>
+    <n id="148" p="161.74 144.68" Z="16" Element="8"/>
+    <n id="149" p="127.21 129.59" Z="17"/>
+    <n id="150" p="115.21 107.09" Z="18"/>
+    <n id="151" p="92.00 113.18" Z="19" Element="8"/>
+    <n id="152" p="138.29 113.17" Z="20"/>
+    <n id="153" p="126.99 92.00" Z="21"/>
+    <n id="154" p="102.99 92.00" Z="22" Element="8"/>
+    <n id="155" p="161.51 107.09" Z="23" Element="8"/>
+    <n id="156" p="173.51 129.59" Z="24"/>
+    <b id="107" Z="25" B="139" E="149"/>
+    <b id="108" Z="26" B="150" E="149" Display="WedgeBegin"/>
+    <b id="109" Z="27" B="150" E="151"/>
+    <b id="110" Z="28" B="152" E="150"/>
+    <b id="111" Z="29" B="152" E="153"/>
+    <b id="112" Z="30" B="153" E="154"/>
+    <b id="113" Z="31" B="155" E="152"/>
+    <b id="114" Z="32" B="156" E="155"/>
+    <b id="115" Z="33" B="156" E="140"/>
+    <b id="116" Z="34" B="140" E="141"/>
+    <b id="117" Z="35" B="141" E="142" Order="2"/>
+    <b id="118" Z="36" B="142" E="143"/>
+    <b id="119" Z="37" B="143" E="144" Order="2"/>
+    <b id="120" Z="38" B="144" E="145"/>
+    <b id="121" Z="39" B="145" E="146" Order="2"/>
+    <b id="122" Z="40" B="147" E="156" Display="WedgeEnd"/>
+    <b id="123" Z="41" B="147" E="148"/>
+    <b id="124" Z="43" B="149" E="147" Display="Bold"/>
+    <b id="125" Z="42" B="146" E="141"/>
+  </fragment>
+  <fragment id="157">
+    <n id="158" p="542.59 147.64" Z="44"/>
+    <n id="159" p="518.76 144.79" Z="45" Element="8"/>
+    <n id="160" p="565.81 141.55" Z="46"/>
+    <n id="161" p="577.11 162.72" Z="47" Element="8"/>
+    <n id="162" p="612.10 141.54" Z="48" NodeType="Fragment" NeedsClean="yes" color="3" LabelJustification="Left">
+      <fragment id="170">
+        <n id="171" p="588.89 147.64" Z="68" NodeType="ExternalConnectionPoint" ExternalConnectionNum="1"/>
+        <n id="172" p="612.10 141.54" Z="69" Element="8"/>
+        <n id="173" p="618.43 118.39" Z="70" Element="6"/>
+        <b id="174" Z="71" B="171" E="172"/>
+        <b id="175" Z="72" B="172" E="173"/>
+      </fragment>
+      <t p="607.03 146.61" Justification="Left" LabelJustification="Left"><s font="3" size="13.0" color="3">OMe</s></t>
+    </n>
+    <n id="163" p="588.89 147.64" Z="49"/>
+    <n id="164" p="576.89 125.13" Z="50" Element="8"/>
+    <n id="165" p="553.67 131.22" Z="51"/>
+    <n id="166" p="542.36 110.05" Z="52"/>
+    <n id="167" p="518.36 110.05" Z="53" Element="8"/>
+    <n id="168" p="530.59 125.13" Z="54"/>
+    <n id="169" p="507.38 131.22" Z="55" Element="8"/>
+    <b id="126" Z="56" B="162" E="163"/>
+    <b id="127" Z="57" B="163" E="164"/>
+    <b id="128" Z="58" B="164" E="165"/>
+    <b id="129" Z="59" B="165" E="166"/>
+    <b id="130" Z="60" B="166" E="167"/>
+    <b id="131" Z="61" B="165" E="168"/>
+    <b id="132" Z="62" B="168" E="169"/>
+    <b id="133" Z="63" B="168" E="158" Display="WedgeBegin"/>
+    <b id="134" Z="64" B="158" E="159"/>
+    <b id="135" Z="67" B="158" E="160" Display="Bold"/>
+    <b id="136" Z="65" B="160" E="161"/>
+    <b id="137" Z="66" B="160" E="163" Display="WedgeEnd"/>
+  </fragment>
+  <arrow id="176" Z="73" Tail3D="292.10 136.38 0" Head3D="468.98 136.38 0" ArrowheadHead="Full" ArrowheadType="Solid" HeadSize="1000" LineWidth="1.50" color="3"/>
+  <t id="177" Z="74" p="172.85 204.12" CaptionJustification="Center" Justification="Center" LabelJustification="Center"><s font="3" size="13.0" face="1" color="3">Model Phenyl </s><s font="7" size="13.0" face="1" color="3">b</s><s font="3" size="13.0" face="1" color="3">-Glycoside</s></t>
+  <t id="178" Z="75" p="380.54 127.93" CaptionJustification="Center" Justification="Center" LabelJustification="Center"><s font="3" size="13.0" color="3">Catalyst (5 mol%)</s></t>
+  <t id="179" Z="76" p="380.54 153.93" CaptionJustification="Center" Justification="Center" LabelJustification="Center"><s font="3" size="13.0" color="3">Solvent, T (°C), 12 h</s></t>
+  <t id="180" Z="77" p="569.95 186.07" CaptionJustification="Center" Justification="Center" LabelJustification="Center"><s font="3" size="13.0" face="1" color="3">Methyl Glycoside Product</s></t>
+  <t id="181" Z="78" p="362.27 257.18" CaptionJustification="Center" Justification="Center" LabelJustification="Center"><s font="3" size="14.5" face="1" color="13">Condition Screening Summary</s></t>
+  <t id="182" Z="79" p="186.51 288.79" CaptionJustification="Center" Justification="Center" LabelJustification="Center"><s font="3" size="13.0" face="1" color="3">Entry</s></t>
+  <t id="183" Z="80" p="357.47 288.79" CaptionJustification="Center" Justification="Center" LabelJustification="Center"><s font="3" size="13.0" face="1" color="13">Deviation from standard conditions</s></t>
+  <t id="184" Z="81" p="533.23 288.79" CaptionJustification="Center" Justification="Center" LabelJustification="Center"><s font="3" size="13.0" face="1" color="3">Yield</s><s font="3" size="13.0" face="65" color="3">a</s></t>
+</page>
+</CDXML>
