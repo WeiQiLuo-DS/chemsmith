@@ -609,11 +609,14 @@ def _validate_residue(
         if len(sites) != 2:
             raise ValueError(f"INVALID_ACETAL_SITES: {ac!r}")
         s1, s2 = sites
-        if s1 in entry.ring_stereo_up and s2 in entry.ring_stereo_up:
+        anom_pos = "C2" if entry.ring_type == "ulopyranosonic" else "C1"
+        u1 = anomeric_is_up(entry, anomer) if s1 == anom_pos else entry.ring_stereo_up.get(s1)
+        u2 = anomeric_is_up(entry, anomer) if s2 == anom_pos else entry.ring_stereo_up.get(s2)
+        if u1 is not None and u2 is not None:
             # Vicinal ring diol cyclic acetal must be CIS!
-            if entry.ring_stereo_up[s1] != entry.ring_stereo_up[s2]:
+            if u1 != u2:
                 raise ValueError(
-                    f"INVALID_TRANS_ACETAL: residue {res_name!r} ({entry.canonical_name}) has trans substituents at {s1} (up={entry.ring_stereo_up[s1]}) and {s2} (up={entry.ring_stereo_up[s2]}); cannot form fused 5-membered cyclic acetal"
+                    f"INVALID_TRANS_ACETAL: residue {res_name!r} ({entry.canonical_name}) has trans substituents at {s1} (up={u1}) and {s2} (up={u2}); cannot form fused 5-membered cyclic acetal"
                 )
     if anomeric_quat and len(anomeric_quat) > 2:
         raise ValueError(f"INVALID_ANOMERIC_QUAT: max 2 substituents (alpha, beta), got {anomeric_quat!r}")
@@ -757,7 +760,7 @@ def compile_sugar_spec(spec: Dict[str, Any]) -> ChemIR:
                     v_sub = vd
                 if (res_id, "C1") in linked_donors:
                     site_attach_points[(res_id, "C1")] = (atom_map_idx["C1"], None, tuple(v_sub))
-                else:
+                elif "C1" not in acetal_sites:
                     c1_sub = subs.get("C1", "OH")
                     _attach(atom_map_idx["C1"], tuple(v_sub), _sub_smiles_for_name(c1_sub, abbr_map), f"{res_id}.C1sub")
 
@@ -1051,7 +1054,10 @@ def compile_sugar_spec(spec: Dict[str, Any]) -> ChemIR:
                     # pyranose ring carbon
                     k_ring = ring_labels.index(sname)
                     vu_l, vd_l = _tet_dirs_at_ring_vertex(ring_coords, ring_labels, k_ring)
-                    is_u = entry.ring_stereo_up[sname]
+                    if sname == anom_cname:
+                        is_u = bool(anomeric_is_up(entry, anomer))
+                    else:
+                        is_u = entry.ring_stereo_up[sname]
                     dvec = tuple(vu_l if is_u else vd_l)
                 pos[o_idx] = (pos[c_idx][0] + 1.43 * dvec[0], pos[c_idx][1] + 1.43 * dvec[1], pos[c_idx][2] + 1.43 * dvec[2])
             pa, pb = pos[o_a], pos[o_b]

@@ -464,13 +464,21 @@ class FuranoseHaworthPlugin:
                     uv_n = (math.cos(ang_w), math.sin(ang_w))
                     vis_up = None
                 else:
-                    uv_n = (0.0, -1.0 if vis_up else +1.0)
-                sxy = (cx + uv_n[0] * bond_len, cy + uv_n[1] * bond_len)
-                coords[nb] = sxy
-                exo_disp = ""
-                if role == "C1" and (not is_dbl) and anom_style in ("wavy", "plain") and len(nbs) == 1:
-                    exo_disp = "Wavy" if anom_style == "wavy" else ""
-                    bond_styles[(cid, nb)] = {"display": exo_disp, "b": cid, "e": nb}
+                    if role == "C4" and amap.get("C5") == nb and vis_up is not None:
+                        c3_same_face = any(
+                            (((not exo_up.get(x, False)) if is_left else exo_up.get(x, False)) == vis_up)
+                            for x in ir.neighbor_ids(c3)
+                            if x not in ring_ids
+                        )
+                        if c3_same_face:
+                            ang_c5 = math.radians(
+                                (-66.0 if vis_up else +66.0) if is_left else (-114.0 if vis_up else +114.0)
+                            )
+                            uv_n = (math.cos(ang_c5), math.sin(ang_c5))
+                        else:
+                            uv_n = (0.0, -1.0 if vis_up else +1.0)
+                    else:
+                        uv_n = (0.0, -1.0 if vis_up else +1.0)
                 cross_key = None
                 z_boost = 0
                 # Visually upward bonds from C2/C3 cross rear O4-C1 / O4-C4 respectively!
@@ -487,6 +495,14 @@ class FuranoseHaworthPlugin:
                     z_overrides[(cid, nb)] = 5
                     z_overrides[(o4, c4)] = -5
 
+                exo_len_bl = 1.14 if cross_key is not None else 1.0
+                sxy = (cx + uv_n[0] * bond_len * exo_len_bl, cy + uv_n[1] * bond_len * exo_len_bl)
+                coords[nb] = sxy
+                exo_disp = ""
+                if role == "C1" and (not is_dbl) and anom_style in ("wavy", "plain") and len(nbs) == 1:
+                    exo_disp = "Wavy" if anom_style == "wavy" else ""
+                    bond_styles[(cid, nb)] = {"display": exo_disp, "b": cid, "e": nb}
+
                 exocyclic_sites.append(
                     ExocyclicSite(
                         core_atom_id=cid,
@@ -494,7 +510,7 @@ class FuranoseHaworthPlugin:
                         core_xy=(cx, cy),
                         sub_xy=sxy,
                         dir_vec=uv_n,
-                        length_bl=1.0,
+                        length_bl=exo_len_bl,
                         is_up=vis_up,
                         display=exo_disp,
                         z_boost=z_boost,

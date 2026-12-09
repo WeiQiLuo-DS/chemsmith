@@ -7,6 +7,7 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Set, Tuple
 
+from ..canvas.vector_doc import _heteroatom_h_on_left
 from ..core.rich_text import estimate_spans_bbox
 from ..scaffolds.pyranose_chair import chair_exo_lobes
 from ..scaffolds.templates import (
@@ -288,7 +289,20 @@ def _validate_geometry_page(
                 el = int(child.attrib.get("Element", "6"))
                 nt = child.attrib.get("NodeType", "")
                 chg = int(child.attrib.get("Charge", "0"))
-                nodes[nid] = {"id": nid, "x": x, "y": y, "element": el, "charge": chg, "node_type": nt, "z": int(child.attrib.get("Z", "1"))}
+                rad_str = str(child.attrib.get("Radical", "")).strip().lower()
+                rad_v = 1 if rad_str == "doublet" else (2 if rad_str in ("triplet", "diradical", "singlet") else 0)
+                nh_v = int(child.attrib["NumHydrogens"]) if "NumHydrogens" in child.attrib else None
+                nodes[nid] = {
+                    "id": nid,
+                    "x": x,
+                    "y": y,
+                    "element": el,
+                    "charge": chg,
+                    "radical": rad_v,
+                    "num_h": nh_v,
+                    "node_type": nt,
+                    "z": int(child.attrib.get("Z", "1")),
+                }
                 adj[nid] = set()
                 t = child.find("t")
                 if t is not None:
@@ -303,12 +317,14 @@ def _validate_geometry_page(
                 e_id = child.attrib["E"]
                 disp = child.attrib.get("Display", "")
                 ord_str = child.attrib.get("Order", "1.0")
+                ord_low = ord_str.strip().lower()
+                non_cov = ord_low in ("hydrogen", "ionic", "dative") or disp.strip().lower() == "dative"
                 try:
                     ord_v = float(ord_str)
                 except ValueError:
                     ord_v = 1.0
                 cb = set((child.attrib.get("CrossingBonds") or "").split())
-                bd = {"id": bid, "b": b_id, "e": e_id, "order": ord_v, "display": disp, "cb": cb, "z": int(child.attrib.get("Z", "1"))}
+                bd = {"id": bid, "b": b_id, "e": e_id, "order": ord_v, "non_covalent": non_cov, "display": disp, "cb": cb, "z": int(child.attrib.get("Z", "1"))}
                 bonds.append(bd)
                 if bid:
                     bond_by_id[bid] = bd
@@ -318,26 +334,63 @@ def _validate_geometry_page(
             if bd["b"] in adj and bd["e"] in adj:
                 adj[bd["b"]].add(bd["e"])
                 adj[bd["e"]].add(bd["b"])
-                bo_sum[bd["b"]] += float(bd.get("order", 1.0))
-                bo_sum[bd["e"]] += float(bd.get("order", 1.0))
+                if not bd.get("non_covalent"):
+                    bo_sum[bd["b"]] += float(bd.get("order", 1.0))
+                    bo_sum[bd["e"]] += float(bd.get("order", 1.0))
 
-        # Add implicit heteroatom label rects so label collisions against O/OH/HO/H are caught too!
+        # Add implicit heteroatom label rects so label collisions against O/OH/HO/NH/PH/SH/H are caught too!
         pt_syms = {1: "H", 7: "N", 8: "O", 9: "F", 15: "P", 16: "S", 17: "Cl", 35: "Br", 53: "I"}
+        val_shells = {
+            1: (1,), 5: (3,), 6: (4,), 7: (3,), 8: (2,), 9: (1,),
+            14: (4,), 15: (3, 5), 16: (2, 4, 6), 17: (1,), 35: (1,), 53: (1,),
+        }
         for nid, nd in nodes.items():
             if nd["node_type"] != "Fragment" and nd["element"] in pt_syms and not any(o == nid for o, _, _ in all_label_rects):
                 deg = len(adj[nid])
-                sym = pt_syms[nd["element"]]
-                if nd["element"] in (8, 16) and deg == 1 and bo_sum.get(nid, 1.0) <= 1.1 and nd["charge"] == 0:
-                    par_id = next(iter(adj[nid]))
-                    dx_bond = nd["x"] - nodes[par_id]["x"]
-                    top = nd["y"] - 0.65 * default_size
-                    bot = nd["y"] + 0.13 * default_size
-                    if dx_bond < -0.5:
-                        all_label_rects.append((nid, (nd["x"] - 1.15 * default_size, top, nd["x"] + 0.42 * default_size, bot), f"H{sym}"))
-                    elif dx_bond > 0.5:
-                        all_label_rects.append((nid, (nd["x"] - 0.42 * default_size, top, nd["x"] + 1.15 * default_size, bot), f"{sym}H"))
+                el = nd["element"]
+                sym = pt_syms[el]
+                chg_n = int(nd.get("charge", 0) or 0)
+                rad_n = int(nd.get("radical", 0) or 0)
+                if nd.get("num_h") is not None:
+                    num_h = max(0, int(nd["num_h"]))
+                else:
+                    sh = val_shells.get(el)
+                    if el == 1 and chg_n > 0:
+                        num_h = 0
+                    elif sh:
+                        if chg_n > 0 and el in (7, 8, 15, 16, 17, 35, 53):
+                            tgt = sh[0] + chg_n
+                        elif chg_n < 0:
+                            tgt = max(0, sh[0] + chg_n)
+                        else:
+                            tgt = sh[0]
+                            for cand_s in sh:
+                                tgt = cand_s
+                                if cand_s >= bo_sum.get(nid, 0.0) - 1e-6:
+                                    break
+                        num_h = max(0, int(round(tgt - bo_sum.get(nid, 0.0) - rad_n)))
                     else:
-                        all_label_rects.append((nid, (nd["x"] - 0.85 * default_size, top, nd["x"] + 0.85 * default_size, bot), f"{sym}H"))
+                        num_h = 0
+
+                if num_h > 0:
+                    nbr_xs = [nodes[x]["x"] for x in adj[nid] if x in nodes]
+                    nbr_pts = [(nodes[x]["x"], nodes[x]["y"]) for x in adj[nid] if x in nodes]
+                    h_on_left = _heteroatom_h_on_left(nd["x"], nd["y"], nbr_xs, nbr_pts=nbr_pts)
+                    h_txt = "H" if num_h == 1 else f"H{num_h}"
+                    lbl_txt = f"{h_txt}{sym}" if h_on_left else f"{sym}{h_txt}"
+                    if el in (8, 16) and deg == 1 and bo_sum.get(nid, 1.0) <= 1.1 and chg_n == 0:
+                        top = nd["y"] - 0.37 * default_size
+                        bot = nd["y"] + 0.49 * default_size
+                        if h_on_left:
+                            all_label_rects.append((nid, (nd["x"] - 1.15 * default_size, top, nd["x"] + 0.42 * default_size, bot), lbl_txt))
+                        elif nbr_xs and abs(nd["x"] - nbr_xs[0]) > 0.5:
+                            all_label_rects.append((nid, (nd["x"] - 0.42 * default_size, top, nd["x"] + 1.15 * default_size, bot), lbl_txt))
+                        else:
+                            all_label_rects.append((nid, (nd["x"] - 0.42 * default_size, top, nd["x"] + 1.15 * default_size, bot), lbl_txt))
+                    else:
+                        tx_h = nd["x"] + 0.36 * default_size if h_on_left else nd["x"] - 0.36 * default_size
+                        just_h = "Right" if h_on_left else "Left"
+                        all_label_rects.append((nid, _label_rect_from_t(lbl_txt, tx_h, nd["y"] + 0.35 * default_size, just_h, default_size), lbl_txt))
                 else:
                     all_label_rects.append((nid, _label_rect_from_t(sym, nd["x"], nd["y"] + 0.35 * default_size, "Center", default_size * 0.9), sym))
 
@@ -639,11 +692,10 @@ def _validate_geometry_page(
                         if b1["z"] <= b2["z"]:
                             errors.append({"code": "crossing_wrong_z_order", "front": b1["id"], "rear": b2["id"]})
 
-        # 5. Check Fragment superatom label bbox vs non-incident bonds in same fragment
+        # 5. Check multi-character atom/superatom label bboxes vs non-incident bonds in same fragment
         frag_rects = [(o, r, t) for o, r, t in all_label_rects if o in nodes]
         for owner_id, rect, txt in frag_rects:
-            is_frag_sa = nodes[owner_id].get("node_type") == "Fragment"
-            if (not is_frag_sa) or len(txt) < 2:
+            if len(txt) < 2:
                 continue
             inset_rect = (rect[0] + 1.0, rect[1] + 1.0, rect[2] - 1.0, rect[3] - 1.0)
             for bd in bonds:

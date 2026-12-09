@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import re
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -483,3 +484,20 @@ def symbol_ascii_to_unicode(text: str) -> str:
     if not text:
         return text
     return "".join(SYMBOL_ASCII_TO_UNICODE.get(ch, ch) for ch in text)
+
+
+def _heteroatom_h_on_left(
+    x: float,
+    y: float,
+    nbr_xs: List[float],
+    nbr_pts: Optional[List[Tuple[float, float]]] = None,
+) -> bool:
+    """Choose whether implicit H sits on the left ('HO'/'HP') or right ('OH'/'PH') using angular clearance."""
+    if nbr_pts:
+        nbr_angs = [math.atan2(ny - y, nx - x) for nx, ny in nbr_pts]
+        min_right = min(abs((a + math.pi) % (2.0 * math.pi) - math.pi) for a in nbr_angs)
+        min_left = min(abs(((a - math.pi) + math.pi) % (2.0 * math.pi) - math.pi) for a in nbr_angs)
+        if abs(min_left - min_right) > 0.08:
+            return min_left > min_right
+    mean_dx = (x - (sum(nbr_xs) / len(nbr_xs))) if nbr_xs else 0.0
+    return mean_dx < -0.5

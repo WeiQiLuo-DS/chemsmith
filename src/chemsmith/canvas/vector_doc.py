@@ -17,6 +17,7 @@ from typing import Any, Dict, List, Optional, Set, Tuple, Union
 from rdkit import Chem
 
 from ..core.rich_text import (
+    _heteroatom_h_on_left,
     flip_prefix_oxygen_label,
     parse_atom_label,
     parse_rich_text,
@@ -451,6 +452,7 @@ def _heteroatom_display(
     ctable: Dict[int, str],
     label_font_name: str,
     label_size: float,
+    nbr_pts: Optional[List[Tuple[float, float]]] = None,
 ) -> Optional[Tuple[Tuple[Tuple[VTextRun, ...], ...], str, float, float]]:
     """Build clean element + implicit H + charge runs and placement for non-carbon/explicit atoms."""
     el = int(nd.get("element", 6))
@@ -501,8 +503,7 @@ def _heteroatom_display(
     y = float(nd["y"])
     ty = y + 0.35 * label_size
 
-    mean_dx = (x - (sum(nbr_xs) / len(nbr_xs))) if nbr_xs else 0.0
-    h_on_left = mean_dx < -0.5
+    h_on_left = _heteroatom_h_on_left(x, y, nbr_xs, nbr_pts=nbr_pts)
 
     runs: List[VTextRun] = []
 
@@ -536,8 +537,6 @@ def _heteroatom_display(
         _add_h_runs()
     if chg and not suppress_chg:
         runs.append(VTextRun(_charge_str(chg), font_family=label_font_name, size=label_size, color=col, script="super"))
-    if num_h > 0 and mean_dx > 0.5:
-        return ((tuple(runs),), "left", x - 0.36 * label_size, ty)
     if num_h > 0:
         return ((tuple(runs),), "left", x - 0.36 * label_size, ty)
     return ((tuple(runs),), "center", x, ty)
@@ -549,6 +548,8 @@ def _trim_seg(
     trim_start: bool,
     trim_end: bool,
     label_size: float,
+    start_h_dir: int = 0,
+    end_h_dir: int = 0,
 ) -> Tuple[Tuple[float, float], Tuple[float, float]]:
     """Trim bond endpoints directionally away from labeled atom centers so bonds never overlap letters."""
     if not trim_start and not trim_end:
@@ -560,15 +561,20 @@ def _trim_seg(
     if L < 1e-4:
         return p1, p2
     ux, uy = dx / L, dy / L
-    hx = 0.44 * label_size
+    base_hx = 0.44 * label_size
     hy = 0.48 * label_size
-    d = min(hx / max(abs(ux), 1e-4), hy / max(abs(uy), 1e-4), 0.36 * L)
     if trim_start:
-        x1 += ux * d
-        y1 += uy * d
+        hx_s = 1.05 * label_size if (start_h_dir != 0 and ux * start_h_dir > 0.15) else base_hx
+        cap_s = 0.48 * L if hx_s > base_hx else 0.36 * L
+        ds = min(hx_s / max(abs(ux), 1e-4), hy / max(abs(uy), 1e-4), cap_s)
+        x1 += ux * ds
+        y1 += uy * ds
     if trim_end:
-        x2 -= ux * d
-        y2 -= uy * d
+        hx_e = 1.05 * label_size if (end_h_dir != 0 and (-ux) * end_h_dir > 0.15) else base_hx
+        cap_e = 0.48 * L if hx_e > base_hx else 0.36 * L
+        de = min(hx_e / max(abs(ux), 1e-4), hy / max(abs(uy), 1e-4), cap_e)
+        x2 -= ux * de
+        y2 -= uy * de
     return (x1, y1), (x2, y2)
 
 
@@ -1008,6 +1014,7 @@ def scene_to_vector_doc(scene: AssembledScene, pad: float = 18.0) -> VectorDoc:
                 inc_bonds_map[e_id].append(bd)
 
         labeled_nodes: Set[str] = set()
+        h_dir_map: Dict[str, int] = {}
         for aid, nd in mol.nodes.items():
             if nd.get("node_type") == "Fragment" and nd.get("fragment_data"):
                 labeled_nodes.add(aid)
@@ -1015,8 +1022,17 @@ def scene_to_vector_doc(scene: AssembledScene, pad: float = 18.0) -> VectorDoc:
                 labeled_nodes.add(aid)
             elif not nd.get("suppress_label"):
                 nbr_xs_chk = [float(mol.nodes[x]["x"]) for x in adj.get(aid, []) if x in mol.nodes]
-                if _heteroatom_display(nd, inc_bonds_map.get(aid, []), nbr_xs_chk, ctable, label_font_name, label_size) is not None:
+                nbr_pts_chk = [(float(mol.nodes[x]["x"]), float(mol.nodes[x]["y"])) for x in adj.get(aid, []) if x in mol.nodes]
+                res_chk = _heteroatom_display(
+                    nd, inc_bonds_map.get(aid, []), nbr_xs_chk, ctable, label_font_name, label_size, nbr_pts=nbr_pts_chk
+                )
+                if res_chk is not None:
                     labeled_nodes.add(aid)
+                    if len(res_chk[0][0]) >= 2:
+                        if res_chk[1] == "left":
+                            h_dir_map[aid] = 1
+                        elif res_chk[1] == "right":
+                            h_dir_map[aid] = -1
 
         # Sphere link stubs
         for sp in mol.spheres:
@@ -1090,7 +1106,15 @@ def scene_to_vector_doc(scene: AssembledScene, pad: float = 18.0) -> VectorDoc:
                 lambda xid: (sx(mol.nodes[xid]["x"]), sy(mol.nodes[xid]["y"])),
             )
 
-            tp1, tp2 = _trim_seg(p1, p2, b_id in labeled_nodes, e_id in labeled_nodes, label_size)
+            tp1, tp2 = _trim_seg(
+                p1,
+                p2,
+                b_id in labeled_nodes,
+                e_id in labeled_nodes,
+                label_size,
+                start_h_dir=h_dir_map.get(b_id, 0),
+                end_h_dir=h_dir_map.get(e_id, 0),
+            )
             if ksort in cross_under_keys:
                 gap_bg = _bg_fill_at(0.5 * (tp1[0] + tp2[0]), 0.5 * (tp1[1] + tp2[1]), items, bg_hex)
                 items.append(VLine(tp1[0], tp1[1], tp2[0], tp2[1], stroke=gap_bg, width=max(line_width * 3.6, bold_width * 1.45), cap="butt", z=z_b - 0.1))
@@ -1188,8 +1212,9 @@ def scene_to_vector_doc(scene: AssembledScene, pad: float = 18.0) -> VectorDoc:
                         )
                     )
             elif not nd.get("suppress_label"):
+                nbr_pts_a = [(float(mol.nodes[x]["x"]), float(mol.nodes[x]["y"])) for x in adj.get(aid, []) if x in mol.nodes]
                 res_h = _heteroatom_display(
-                    nd, inc_bonds_map.get(aid, []), nbr_xs, ctable, label_font_name, label_size
+                    nd, inc_bonds_map.get(aid, []), nbr_xs, ctable, label_font_name, label_size, nbr_pts=nbr_pts_a
                 )
                 if res_h is not None:
                     runs_h, align_h, htx, hty = res_h
@@ -1709,13 +1734,23 @@ def _render_cdxml_page_into(
 
             # Pre-compute labeled nodes inside fragment so bonds trim cleanly without white halo patches
             labeled_f: Set[str] = set()
+            h_dir_f: Dict[str, int] = {}
             for nid, nd in fnodes.items():
                 if nd["t_elem"] is not None:
                     labeled_f.add(nid)
                 else:
                     nbr_xs_f = [fnodes[x]["x"] for x in adj_f.get(nid, []) if x in fnodes]
-                    if _heteroatom_display(nd, inc_f.get(nid, []), nbr_xs_f, ctable, "Arial", label_size) is not None:
+                    nbr_pts_f = [(fnodes[x]["x"], fnodes[x]["y"]) for x in adj_f.get(nid, []) if x in fnodes]
+                    res_chk_f = _heteroatom_display(
+                        nd, inc_f.get(nid, []), nbr_xs_f, ctable, "Arial", label_size, nbr_pts=nbr_pts_f
+                    )
+                    if res_chk_f is not None:
                         labeled_f.add(nid)
+                        if len(res_chk_f[0][0]) >= 2:
+                            if res_chk_f[1] == "left":
+                                h_dir_f[nid] = 1
+                            elif res_chk_f[1] == "right":
+                                h_dir_f[nid] = -1
 
             # Crossing bonds gap under-stroke
             sorted_fb = sorted(fbonds, key=lambda d: d["z"])
@@ -1736,7 +1771,15 @@ def _render_cdxml_page_into(
                     lambda xid: (sx(fnodes[xid]["x"]), sy(fnodes[xid]["y"])),
                 )
 
-                tp1, tp2 = _trim_seg(p1, p2, bd["b"] in labeled_f, bd["e"] in labeled_f, label_size)
+                tp1, tp2 = _trim_seg(
+                    p1,
+                    p2,
+                    bd["b"] in labeled_f,
+                    bd["e"] in labeled_f,
+                    label_size,
+                    start_h_dir=h_dir_f.get(bd["b"], 0),
+                    end_h_dir=h_dir_f.get(bd["e"], 0),
+                )
                 # If this bond has higher Z than a crossing neighbor (intra-mol or cross-fragment), emit background halo underneath
                 for cb_id in bd["cb"]:
                     other_z = global_cdxml_bond_z.get(cb_id)
@@ -1778,7 +1821,8 @@ def _render_cdxml_page_into(
                         items.append(VText(x=ntx, y=nty, lines=lines_n, align=just_n, halo_fill=None, z=36.0))
                 else:
                     nbr_xs = [fnodes[x]["x"] for x in adj_f.get(nid, []) if x in fnodes]
-                    res_h = _heteroatom_display(nd, inc_f.get(nid, []), nbr_xs, ctable, "Arial", label_size)
+                    nbr_pts_fd = [(fnodes[x]["x"], fnodes[x]["y"]) for x in adj_f.get(nid, []) if x in fnodes]
+                    res_h = _heteroatom_display(nd, inc_f.get(nid, []), nbr_xs, ctable, "Arial", label_size, nbr_pts=nbr_pts_fd)
                     if res_h is not None:
                         runs_h, align_h, htx, hty = res_h
                         items.append(VText(x=sx(htx), y=sy(hty), lines=runs_h, align=align_h, halo_fill=None, z=36.0))

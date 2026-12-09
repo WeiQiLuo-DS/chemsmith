@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import math
-from typing import Any, Dict, List, Optional, Tuple
+import re
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from ..core.ir import ChemIR, DisplayIntent, normalize_and_validate_scene
 from ..core.rich_text import estimate_spans_width_height, parse_rich_text
 from ..packs import PackBundle, load_packs
+from ..scaffolds import default_scaffold_registry
 from .core_align import align_common_cores_across_molecules
 from .models import AssembledMolecule, AssembledScene, _resolve_color_idx
 from .mol_assembler import assemble_molecule
@@ -69,6 +71,113 @@ def _mol_ring_center_y(mol: AssembledMolecule) -> float:
     return 0.5 * (b[1] + b[3])
 
 
+_AUTO_SCAFFOLD_ID_RE = re.compile(r"^(?:fur|pyr)_\d+$")
+_SCAFFOLD_OPT_KEYS = (
+    "view", "conformer", "anomeric_bond_style", "projection",
+    "rotate_deg", "auto_rotate", "c6_rotamer",
+)
+
+
+def _merge_orientations(base: Dict[str, Any], override: Dict[str, Any]) -> Dict[str, Any]:
+    out = {k: (dict(v) if isinstance(v, dict) else v) for k, v in (base or {}).items()}
+    for k, v in (override or {}).items():
+        if isinstance(v, dict) and isinstance(out.get(k), dict):
+            out[k] = {**out[k], **v}
+        else:
+            out[k] = dict(v) if isinstance(v, dict) else v
+    return out
+
+
+def _slice_orientations_for_subset(
+    parent_orients: Dict[str, Any],
+    irs_sub: Sequence[ChemIR],
+    orig_indices: Sequence[int],
+    fur_offset: int,
+    pyr_offset: int,
+    scaffold_registry,
+) -> Tuple[Dict[str, Any], int, int]:
+    """Map scene-level sequential scaffold & molecule-prefixed orientations into a subset's local namespace."""
+    if not parent_orients:
+        # Still advance offsets accurately across subblocks
+        g_fur, g_pyr = fur_offset, pyr_offset
+        for ir_i in irs_sub:
+            for _, m in scaffold_registry.match_all(ir_i):
+                if m.plugin_name == "furanose":
+                    g_fur += 1
+                elif m.plugin_name == "pyranose":
+                    g_pyr += 1
+        return {}, g_fur, g_pyr
+
+    sliced: Dict[str, Any] = {}
+    if isinstance(parent_orients.get("__molecule__"), dict):
+        sliced["__molecule__"] = dict(parent_orients["__molecule__"])
+    if "align_core" in parent_orients:
+        sliced["align_core"] = parent_orients["align_core"]
+
+    local_fur = 0
+    local_pyr = 0
+    g_fur = fur_offset
+    g_pyr = pyr_offset
+
+    for (sub_i, orig_i), ir_i in zip(enumerate(orig_indices), irs_sub):
+        mol_id = ir_i.identity.get("id") or ir_i.provenance.get("id")
+        prefixes = [p for p in (str(mol_id) if mol_id else "", f"mol_{orig_i}", f"m{orig_i}", str(orig_i)) if p]
+        mol_lvl_spec: Dict[str, Any] = {}
+        for pref in reversed(prefixes):
+            pv = parent_orients.get(pref)
+            if isinstance(pv, dict):
+                mol_lvl_spec.update(pv)
+        if mol_lvl_spec:
+            sliced[f"mol_{sub_i}"] = dict(mol_lvl_spec)
+            if mol_id:
+                sliced[str(mol_id)] = dict(mol_lvl_spec)
+            if len(irs_sub) == 1:
+                mol_meta = dict(sliced.get("__molecule__", {}))
+                for mk in ("color", "rotate_deg", "align_core"):
+                    if mk in mol_lvl_spec:
+                        mol_meta[mk] = mol_lvl_spec[mk]
+                if mol_meta:
+                    sliced["__molecule__"] = mol_meta
+
+        hits = scaffold_registry.match_all(ir_i)
+        for _, m in hits:
+            if m.plugin_name == "furanose":
+                g_fur += 1
+                local_fur += 1
+                global_key = f"fur_{g_fur}"
+                local_key = f"fur_{local_fur}"
+            elif m.plugin_name == "pyranose":
+                g_pyr += 1
+                local_pyr += 1
+                global_key = f"pyr_{g_pyr}"
+                local_key = f"pyr_{local_pyr}"
+            else:
+                global_key = m.match_id
+                local_key = m.match_id
+
+            is_auto = bool(_AUTO_SCAFFOLD_ID_RE.match(m.match_id))
+            spec: Dict[str, Any] = {}
+            if isinstance(parent_orients.get(global_key), dict):
+                spec.update(parent_orients[global_key])
+            if (not is_auto) and isinstance(parent_orients.get(m.match_id), dict):
+                spec.update(parent_orients[m.match_id])
+            for mk in _SCAFFOLD_OPT_KEYS:
+                if mk in mol_lvl_spec:
+                    spec[mk] = mol_lvl_spec[mk]
+            for pref in reversed(prefixes):
+                for sc_k in (global_key, m.match_id):
+                    if not sc_k:
+                        continue
+                    pk = f"{pref}.{sc_k}"
+                    if isinstance(parent_orients.get(pk), dict):
+                        spec.update(parent_orients[pk])
+            if spec:
+                target_k = local_key if is_auto else m.match_id
+                sliced[target_k] = spec
+
+    return sliced, g_fur, g_pyr
+
+
 def _sub_intent(
     parent: DisplayIntent,
     override: Dict[str, Any],
@@ -79,7 +188,7 @@ def _sub_intent(
         style_pack=str(override.get("style_pack", parent.style_pack)),
         abbreviate={**parent.abbreviate, **override.get("abbreviate", {})},
         balls=list(override.get("balls", per_mol_balls if per_mol_balls is not None else parent.balls)),
-        orientations={**parent.orientations, **override.get("orientations", {})},
+        orientations=_merge_orientations(parent.orientations, override.get("orientations", {})),
         layout_policy=override.get("layout_policy", parent.layout_policy),
         highlights=list(parent.highlights) + list(override.get("highlights", [])),
         annotations=list(override.get("annotations", [])),
@@ -345,21 +454,46 @@ def _assemble_scene_impl(
     kind = str(scene_spec.get("kind", "single")).lower()
     per_mol_intents = list(scene_spec.get("per_molecule_intents", []))
 
-    def _assemble_subblock(bdict: Dict[str, Any], *, row_target_w: Optional[float] = None) -> AssembledScene:
+    scaffold_registry = default_scaffold_registry()
+
+    def _assemble_subblock(
+        bdict: Dict[str, Any],
+        *,
+        row_target_w: Optional[float] = None,
+        fur_offset: int = 0,
+        pyr_offset: int = 0,
+    ) -> Tuple[AssembledScene, int, int]:
         if "children" in bdict and "scene" not in bdict:
             s_sc = dict(bdict)
         else:
             s_sc = dict(bdict.get("scene", {"kind": "single"}))
         has_mol_idxs_key = "mol_indices" in bdict
         m_idxs = [int(i) for i in bdict.get("mol_indices", []) if 0 <= int(i) < len(irs)]
-        if m_idxs:
+        is_text_blk = str(s_sc.get("kind", "")).lower() == "text_card" and not m_idxs
+        if is_text_blk:
+            s_irs: List[ChemIR] = []
+            orig_indices: List[int] = []
+            s_pmis: List[Dict[str, Any]] = []
+        elif m_idxs:
             s_irs = [irs[i] for i in m_idxs]
+            orig_indices = m_idxs
             s_pmis = [per_mol_intents[i] if i < len(per_mol_intents) else {} for i in m_idxs]
         else:
             s_irs = list(irs)
+            orig_indices = list(range(len(irs)))
             s_pmis = list(per_mol_intents)
         if s_pmis and "per_molecule_intents" not in s_sc:
             s_sc["per_molecule_intents"] = s_pmis
+
+        sliced_orients, next_fur, next_pyr = _slice_orientations_for_subset(
+            intent.orientations,
+            s_irs,
+            orig_indices,
+            fur_offset,
+            pyr_offset,
+            scaffold_registry,
+        )
+        sub_orients = _merge_orientations(sliced_orients, bdict.get("orientations") or {})
 
         sub_anns = list(bdict.get("annotations", []))
         for ann in (intent.annotations or []):
@@ -379,7 +513,7 @@ def _assemble_scene_impl(
             style_pack=intent.style_pack,
             abbreviate=intent.abbreviate,
             balls=list(bdict.get("balls", intent.balls if not s_pmis else [])),
-            orientations=dict(intent.orientations),
+            orientations=sub_orients,
             layout_policy=intent.layout_policy,
             highlights=list(intent.highlights) + list(bdict.get("highlights", [])),
             annotations=sub_anns,
@@ -387,13 +521,14 @@ def _assemble_scene_impl(
             align_core=intent.align_core,
             scene=s_sc,
         )
-        return _assemble_scene_impl(
+        sc_res = _assemble_scene_impl(
             s_irs,
             intent=b_in,
             bundle=bundle,
             flatten_affiliated=False,
             target_row_w=row_target_w,
         )
+        return sc_res, next_fur, next_pyr
 
     def _finalize_scene(sc: AssembledScene) -> AssembledScene:
         if flatten_affiliated:
@@ -414,8 +549,11 @@ def _assemble_scene_impl(
         if not stem_spec and len(irs) >= 1:
             stem_spec = {"mol_indices": [0]}
 
+        div_fur, div_pyr = 0, 0
+
         def _build_div_block(bdict: Dict[str, Any]) -> AssembledScene:
-            sc_sub = _assemble_subblock(bdict)
+            nonlocal div_fur, div_pyr
+            sc_sub, div_fur, div_pyr = _assemble_subblock(bdict, fur_offset=div_fur, pyr_offset=div_pyr)
             if bdict.get("card"):
                 _wrap_card_around_scene(sc_sub, bdict["card"], style, bond_len, label_size)
             return sc_sub
@@ -594,7 +732,13 @@ def _assemble_scene_impl(
         col_gap = float(scene_spec.get("col_gap_bl", scene_spec.get("gap_bl", 2.0))) * bond_len
         row_gap = float(scene_spec.get("row_gap_bl", scene_spec.get("gap_bl", 2.2))) * bond_len
 
-        raw_boxes = [Box(_assemble_subblock(blk), style, meta=blk) for blk in blocks]
+        raw_boxes: List[Box] = []
+        blk_offsets: List[Tuple[int, int]] = []
+        cur_fur, cur_pyr = 0, 0
+        for blk in blocks:
+            blk_offsets.append((cur_fur, cur_pyr))
+            sc_blk, cur_fur, cur_pyr = _assemble_subblock(blk, fur_offset=cur_fur, pyr_offset=cur_pyr)
+            raw_boxes.append(Box(sc_blk, style, meta=blk))
         block_bboxes: List[Tuple[float, float, float, float]] = []
 
         if raw_boxes and comp_layout == "grid":
@@ -655,11 +799,9 @@ def _assemble_scene_impl(
                     elif str((_subblock_scene_dict(blk) or {}).get("kind", "")).lower() == "text_card":
                         bx.expand_base_frames(target_col_w, bx.height)
                     elif _is_nested_row_of_cards(blk) and nat_ws[idx_b] < target_col_w - 1e-3:
-                        raw_boxes[idx_b] = Box(
-                            _assemble_subblock(blk, row_target_w=target_col_w),
-                            style,
-                            meta=blk,
-                        )
+                        f_off, p_off = blk_offsets[idx_b]
+                        sc_re, _, _ = _assemble_subblock(blk, row_target_w=target_col_w, fur_offset=f_off, pyr_offset=p_off)
+                        raw_boxes[idx_b] = Box(sc_re, style, meta=blk)
             else:
                 for blk, bx in zip(blocks, raw_boxes):
                     if blk.get("card"):
@@ -744,10 +886,30 @@ def _assemble_scene_impl(
         return _finalize_scene(merged)
 
     asms: List[AssembledMolecule] = []
+    cur_fur_m, cur_pyr_m = 0, 0
     for idx_m, item_ir in enumerate(irs):
-        mol_intent = intent
+        sliced_m, cur_fur_m, cur_pyr_m = _slice_orientations_for_subset(
+            intent.orientations,
+            [item_ir],
+            [idx_m],
+            cur_fur_m,
+            cur_pyr_m,
+            scaffold_registry,
+        )
+        mol_intent = DisplayIntent(
+            style_pack=intent.style_pack,
+            abbreviate=intent.abbreviate,
+            balls=list(intent.balls),
+            orientations=sliced_m,
+            layout_policy=intent.layout_policy,
+            highlights=list(intent.highlights),
+            annotations=list(intent.annotations),
+            face_toward=list(intent.face_toward),
+            align_core=intent.align_core,
+            scene=intent.scene,
+        )
         if idx_m < len(per_mol_intents) and isinstance(per_mol_intents[idx_m], dict) and per_mol_intents[idx_m]:
-            mol_intent = _sub_intent(intent, per_mol_intents[idx_m], intent.scene)
+            mol_intent = _sub_intent(mol_intent, per_mol_intents[idx_m], intent.scene)
         asms.append(assemble_molecule(item_ir, intent=mol_intent, style_override=style, bundle=bundle))
 
     align_common_cores_across_molecules(irs, asms, scene_spec, intent, bond_len=bond_len)

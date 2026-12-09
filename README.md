@@ -30,7 +30,7 @@
 
 | ✅ 非常擅长（开箱即用，出图即达科研/汇报水准） | ⚠️ 暂不适合（建议换专用软件） |
 | :--- | :--- |
-| • **糖化学**：椅式构象（`4C1` / `1C4`）、半椅、Haworth、SNFG 单糖球标（`Man` 等）、寡糖拼装、`1,2`-原酸酯 `⇌` 氧鎓离子<br/>• **迁移与重排机理**：**卤素迁移**（`[C···Br···C]‡` 等五元/三元虚线过渡态）、**氨基迁移 / Smiles 重排**（`[C···N···C]‡`）、氢原子转移 HAT（`[C···H···N]‡`）<br/>• **常见有机机理与汇报大图**：双环轨道 + 弯箭头、双色对比卡片、三行对齐底物范围（Scope）、催化循环、条件优化筛选表、Markush 括号<br/>• **标准排版**：内置 **68 种常用化学缩写**（`Ac`, `Bz`, `Bn`, `TBS`, `PMB`, `Boc`, `Fmoc`, `Tf`, `OTf`, `NHTs`, `Bpin`, `OMe` 等）与 `ACS` / `RSC` / `Angew` 期刊样式 | • 蛋白大分子晶体结构、表面静电势图（建议用 PyMOL / ChimeraX）<br/>• 极不规则的多核金属簇、三维空间晶体堆积图<br/>• 全自动化谱图解析（NMR/HRMS 请先解析完再报结构画图） |
+| • **糖化学**：椅式构象（`4C1` / `1C4` / 二缩丙酮 `4C1`）、半椅、Haworth、SNFG 单糖球标（`Man` 等）、寡糖拼装、`1,2`-原酸酯 `⇌` 氧鎓离子<br/>• **迁移与重排机理**：**卤素迁移**（`[C···Br···C]‡` 等五元/三元虚线过渡态）、**氨基迁移 / Smiles 重排**（`[C···N···C]‡`）、氢原子转移 HAT（`[C···H···N]‡`）<br/>• **常见有机机理与汇报大图**：双环轨道 + 弯箭头、双色对比卡片、三行对齐底物范围（Scope）、催化循环、条件优化筛选表、Markush 括号<br/>• **标准排版**：内置 **72 种常用化学缩写**（`Ac`, `Bz`, `Bn`, `TBS`, `TIPS`, `TES`, `PMB`, `Boc`, `Fmoc`, `Tf`, `OTf`, `NHTs`, `Bpin`, `OMe` 等）与 `ACS` / `RSC` / `Angew` 期刊样式 | • 蛋白大分子晶体结构、表面静电势图（建议用 PyMOL / ChimeraX）<br/>• 极不规则的多核金属簇、三维空间晶体堆积图<br/>• 全自动化谱图解析（NMR/HRMS 请先解析完再报结构画图） |
 
 ---
 
@@ -297,7 +297,7 @@ python -X utf8 -m unittest discover -s tests -p "test_*.py" -v
   - `chem_draw`：将结构化 YAML/JSON 配方、SMILES、糖化学规格或扁平化填空参数（`title`、`kind`、`style_pack`、`reactants`、`products`、`reagent`、`condition`、`yield`）渲染为 `.cdxml` + `.svg` + `.png`（可选 `.cdx`）并执行双闸门质检；支持严格未知参数纠偏提示与 `row` / `col` / `grid` 自动子图排布。
   - `chem_verify`：校验已有 `.cdxml` 文件的 DTD 标签结构与立体几何合法性（Gate 1 + Gate 2），可选同步生成预览图。
   - `chem_read`：解析并读取已有 `.cdxml` 文件中的分子与文本对象，便于续画或风格改造。
-  - `chem_catalog`：列出已安装样式包（`standard_acs`、`rsc`、`angew` 等）、糖环模板（含 `4H5` *endo*-糖烯、双环 `envelope_330` / `bicyclic_330`）、12 类场景布局、全部 68 个内置缩写，以及 **`playbooks` 四类顶刊图形设计剧本**（`mechanism`、`control_experiments`、`condition_screening`、`substrate_scope`，配合 Fast-Lane 极速直出与 Mentor 提问梳理模式）。
+  - `chem_catalog`：列出已安装样式包（`standard_acs`、`rsc`、`angew` 等）、糖环模板（含 `4H5` *endo*-糖烯、双环 `envelope_330` / `bicyclic_330`）、12 类场景布局、全部 72 个内置缩写，以及 **`playbooks` 四类顶刊图形设计剧本**（`mechanism`、`control_experiments`、`condition_screening`、`substrate_scope`，配合 Fast-Lane 极速直出与 Mentor 提问梳理模式）。
   - `mcp --selftest` 自检同时包含 4 大工具全链路测试与真实 stdio JSON-RPC（`initialize` + `tools/list`）握手验证。
 - **CLI**（`render` 默认同时导出 `.cdxml`、`.svg` 与 `.png`，无需传 `--png`；如只需部分格式可加 `--no-svg` / `--no-png`）：
   ```bash
@@ -318,7 +318,7 @@ python -X utf8 -m unittest discover -s tests -p "test_*.py" -v
 ### 4. 四层纯净 MIT 架构
 
 1. **核心层 (`core/`)**：样式预设（ACS/RSC/Angew）、单位换算、双闸门（Gate 1 DTD/Schema + Gate 2 立体几何重叠/长度校验）。
-2. **分子与场景布局层 (`scaffolds/` & `layout/`)**：基于 RDKit / CoordGen 坐标生成、68 种可展开缩写、部分虚线键（`partial` / `hbond`）迁移过渡态、`BondIR.display`（`wavy`/`wedge`/`hash`/`plain`/`bold`）、`SceneGraph` 无碰撞排布（支持 `align_common_core`、`equal_width`/`equal_height`、`slide_frame.title`、`"retro"` 逆合成箭头与 `"no_go"` 叉号箭头）与弯箭头连接。
+2. **分子与场景布局层 (`scaffolds/` & `layout/`)**：基于 RDKit / CoordGen 坐标生成、72 种可展开缩写、部分虚线键（`partial` / `hbond`）迁移过渡态、`BondIR.display`（`wavy`/`wedge`/`hash`/`plain`/`bold`）、`SceneGraph` 无碰撞排布（支持 `align_common_core`、`equal_width`/`equal_height`、子块级 `orientations` 与跨分子 `fur_1`/`fur_2` 顺序朝向映射、`slide_frame.title`、`"retro"` 逆合成箭头与 `"no_go"` 叉号箭头）与弯箭头连接。
 3. **统一矢量画布层 (`canvas/`)**：从单一 `VectorDoc` 中间表示同时导出纯标准库 `.svg` 与 Pillow 2 倍超采样 `.png`（含方向性键端避让裁剪，避免彩色卡片白框问题）；可选通过环境变量 `CHEMSMITH_CDX_CMD` 调用外部命令输出 `.cdx`。
 4. **严格 CDXML 读写与入口层 (`io/` & `mcp_server.py` & `cli.py`)**：严格生成与解析符合 ChemDraw DTD 规范的 `.cdxml`，不依赖任何专有逆向代码或第三方二进制库。
 

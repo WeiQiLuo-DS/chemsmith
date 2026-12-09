@@ -160,6 +160,7 @@ def _apply_face_toward_hints(
                     ref_cand[k] = (px + 2.0 * proj * ux - dx_k, py + 2.0 * proj * uy - dy_k)
                 cands.append(ref_cand)
             if u not in core_all and len(adj_kept.get(u, [])) <= 2:
+                p_prev = next((n for n in adj_kept.get(u, []) if n != v and n in coords), None)
                 for deg in (-120.0, -60.0, 60.0, 120.0, 180.0):
                     rad = math.radians(deg)
                     cr, sr = math.cos(rad), math.sin(rad)
@@ -167,6 +168,14 @@ def _apply_face_toward_hints(
                         k: (px + (coords[k][0] - px) * cr - (coords[k][1] - py) * sr, py + (coords[k][0] - px) * sr + (coords[k][1] - py) * cr)
                         for k in sub
                     }
+                    if p_prev is not None and v in rot_c:
+                        v1x, v1y = coords[p_prev][0] - px, coords[p_prev][1] - py
+                        v2x, v2y = rot_c[v][0] - px, rot_c[v][1] - py
+                        n1 = math.hypot(v1x, v1y) or 1.0
+                        n2 = math.hypot(v2x, v2y) or 1.0
+                        bend_deg = math.degrees(math.acos(max(-1.0, min(1.0, (v1x * v2x + v1y * v2y) / (n1 * n2)))))
+                        if bend_deg > 160.0 or bend_deg < 80.0:
+                            continue
                     cands.append(rot_c)
 
             # Evaluate collision-free distance to target
@@ -222,6 +231,247 @@ def _apply_face_toward_hints(
             if best_cand is not None:
                 for k, xy in best_cand.items():
                     coords[k] = xy
+
+
+def _relax_stitched_rotamers(
+    *,
+    coords: Dict[str, Tuple[float, float]],
+    ir: ChemIR,
+    locked_list: List[LockedSubgraph],
+    adj_kept: Dict[str, List[str]],
+    bond_pairs: List[Tuple[str, str]],
+    superatoms: Dict[str, FoldedSuperatom],
+    bond_styles: Dict[Tuple[str, str], Dict[str, Any]],
+    exo_priors: List[ExoPrior],
+    known_cross: Set[Tuple[Tuple[str, str], Tuple[str, str]]],
+    bond_len: float,
+    label_size: float,
+    scaffold_meta: List[Dict[str, Any]],
+) -> None:
+    """Sample acyclic peripheral hinge rotamers & non-chiral flips (e.g. C1-CH2-P(=O)Ph2) to avoid label/ring clashes."""
+    core_all: Set[str] = set()
+    internal_all: Set[str] = set()
+    for lk in locked_list:
+        core_all |= set(lk.match.core_atom_ids)
+        internal_all |= set(lk.internal_atom_ids)
+    if not core_all:
+        return
+
+    b_ord_map = {(b.a, b.b): b.order for b in ir.bonds} | {(b.b, b.a): b.order for b in ir.bonds}
+    chiral_atoms = {
+        st.atoms[0] for st in ir.stereo
+        if st.kind == "tetrahedral" and st.atoms and st.value in ("R", "S")
+    }
+
+    hinges: List[Tuple[str, str, str, Set[str]]] = []
+    seen_hinges: Set[Tuple[str, str]] = set()
+    for b_ir in ir.bonds:
+        if b_ir.kind != "covalent" or b_ir.order >= 1.5:
+            continue
+        for u, v in ((b_ir.a, b_ir.b), (b_ir.b, b_ir.a)):
+            if u not in coords or v not in coords or (u, v) in seen_hinges:
+                continue
+            if u in core_all or u in internal_all or v in core_all or v in internal_all:
+                continue
+            u_nbs = [n for n in adj_kept.get(u, []) if n in coords]
+            if len(u_nbs) != 2:
+                continue
+            bs_uv = bond_styles.get((u, v)) or bond_styles.get((v, u)) or {}
+            if "wedge" in str(bs_uv.get("display", "")).lower():
+                continue
+            p_prev = u_nbs[0] if u_nbs[1] == v else u_nbs[1]
+            # BFS subtree beyond v avoiding u
+            sub: Set[str] = set()
+            q_s = [v]
+            hits_u = False
+            while q_s:
+                cur = q_s.pop()
+                if cur in sub:
+                    continue
+                sub.add(cur)
+                for nb in adj_kept.get(cur, []):
+                    if cur == v and nb == u:
+                        continue
+                    if nb == u:
+                        hits_u = True
+                        break
+                    if nb not in sub and nb in coords:
+                        q_s.append(nb)
+                if hits_u:
+                    break
+            if hits_u or (sub & core_all) or (sub & internal_all) or not (2 <= len(sub) <= 32):
+                continue
+            seen_hinges.add((u, v))
+            hinges.append((p_prev, u, v, sub))
+
+    if not hinges:
+        return
+
+    def _cur_e() -> float:
+        return evaluate_layout_energy(
+            coords=coords,
+            ir=ir,
+            adj=adj_kept,
+            bond_pairs=bond_pairs,
+            superatoms=superatoms,
+            exo_priors=exo_priors,
+            bridges=[],
+            known_crossings=known_cross,
+            bond_len=bond_len,
+            label_size=label_size,
+            scaffold_meta=scaffold_meta,
+            record_hotspots=False,
+        ).total
+
+    best_e = _cur_e()
+    for p_prev, u, v, sub in hinges:
+        px, py = coords[u]
+        vx0, vy0 = coords[v][0] - px, coords[v][1] - py
+        ang_cur = math.atan2(vy0, vx0)
+        ang_in = math.atan2(py - coords[p_prev][1], px - coords[p_prev][0])
+        has_stereo_sub = bool(sub & chiral_atoms) or any(
+            (a_k in sub or b_k in sub) and "wedge" in str(bs_v.get("display", "")).lower()
+            for (a_k, b_k), bs_v in bond_styles.items()
+        )
+        # Build optional cyclic slot permutations around achiral v (e.g. swapping =O vs Ph around P)
+        orig_sub = {k: coords[k] for k in sub}
+        v_nbs = [n for n in adj_kept.get(v, []) if n != u and n in sub]
+        v_slot_variants: List[Dict[str, Tuple[float, float]]] = [dict(orig_sub)]
+        if len(v_nbs) >= 2 and v not in chiral_atoms and not has_stereo_sub:
+            v_branches: List[Tuple[str, float, Set[str]]] = []
+            pvx, pvy = orig_sub[v]
+            disjoint_ok = True
+            seen_v_all: Set[str] = {v}
+            for wn in v_nbs:
+                br_set: Set[str] = set()
+                qw = [wn]
+                while qw:
+                    cw = qw.pop()
+                    if cw in br_set:
+                        continue
+                    if cw in seen_v_all or cw not in sub:
+                        disjoint_ok = False
+                        break
+                    br_set.add(cw)
+                    seen_v_all.add(cw)
+                    for nbw in adj_kept.get(cw, []):
+                        if nbw != v and nbw in sub and nbw not in br_set:
+                            qw.append(nbw)
+                if not disjoint_ok:
+                    break
+                ang_w = math.atan2(orig_sub[wn][1] - pvy, orig_sub[wn][0] - pvx)
+                v_branches.append((wn, ang_w, br_set))
+            if disjoint_ok and len(v_branches) == len(v_nbs):
+                for shift in range(1, len(v_branches)):
+                    var_map: Dict[str, Tuple[float, float]] = {v: (pvx, pvy)}
+                    for idx_b, (_, ang_src, br_set) in enumerate(v_branches):
+                        ang_dst = v_branches[(idx_b + shift) % len(v_branches)][1]
+                        d_b = ang_dst - ang_src
+                        for bk in br_set:
+                            rx_b, ry_b = _rot_xy((orig_sub[bk][0] - pvx, orig_sub[bk][1] - pvy), d_b)
+                            var_map[bk] = (pvx + rx_b, pvy + ry_b)
+                    v_slot_variants.append(var_map)
+
+        # Sample natural sp3 zig-zag turns around u, plus pure 180-deg flip around u->v when achiral
+        cand_angles = [ang_cur] + [ang_in + math.radians(t) for t in (60.0, -60.0, 45.0, -45.0, 75.0, -75.0)]
+        mirrors = (False,) if has_stereo_sub else (False, True)
+        best_sub: Optional[Dict[str, Tuple[float, float]]] = None
+
+        for var_idx, base_sub in enumerate(v_slot_variants):
+            for target_ang in cand_angles:
+                drot = target_ang - ang_cur
+                ux_t, uy_t = math.cos(target_ang), math.sin(target_ang)
+                for mf in mirrors:
+                    if var_idx == 0 and abs(drot) < 1e-6 and not mf:
+                        continue
+                    for k in sub:
+                        rx, ry = _rot_xy((base_sub[k][0] - px, base_sub[k][1] - py), drot)
+                        if mf:
+                            dp = rx * ux_t + ry * uy_t
+                            rx, ry = 2.0 * dp * ux_t - rx, 2.0 * dp * uy_t - ry
+                        coords[k] = (px + rx, py + ry)
+                    ce = _cur_e()
+                    if ce < best_e - 1e-3:
+                        best_e = ce
+                        best_sub = {k: coords[k] for k in sub}
+
+        coords.update(best_sub if best_sub is not None else orig_sub)
+
+
+def _emit_explicit_ph_bonds(
+    *,
+    ir: ChemIR,
+    kept_ids: Set[str],
+    superatoms: Dict[str, FoldedSuperatom],
+    coords: Dict[str, Tuple[float, float]],
+    adj_kept: Dict[str, List[str]],
+    bond_pairs_all: List[Tuple[str, str]],
+    extra_display_h: Dict[str, Dict[str, Any]],
+    bond_len: float,
+) -> Set[str]:
+    """Place explicit P-H bonds in the largest open angular sector on >=3-coord PH centers (e.g. Ph2P(O)H)."""
+    cleared_parents: Set[str] = set()
+    b_inc_sum: Dict[str, float] = {aid: 0.0 for aid in kept_ids}
+    for b in ir.bonds:
+        if b.kind in ("hbond", "ionic", "dative"):
+            continue
+        bo = float(b.order or 1.0)
+        if b.a in b_inc_sum:
+            b_inc_sum[b.a] += bo
+        if b.b in b_inc_sum:
+            b_inc_sum[b.b] += bo
+
+    for aid in sorted(kept_ids):
+        if aid in superatoms or aid not in coords:
+            continue
+        air = ir.atom_by_id(aid)
+        if air.element != "P" or air.charge != 0:
+            continue
+        nbs = [n for n in adj_kept.get(aid, []) if n in coords]
+        if len(nbs) < 3:
+            continue
+        if air.explicit_h is not None:
+            nh = int(air.explicit_h)
+        else:
+            bo_s = b_inc_sum.get(aid, 0.0)
+            target = 3 if 3 >= bo_s - 1e-6 else 5
+            nh = max(0, int(round(target - bo_s - air.radical)))
+        if nh != 1:
+            continue
+
+        px, py = coords[aid]
+        nbr_angs = sorted(math.atan2(coords[nb][1] - py, coords[nb][0] - px) for nb in nbs)
+        best_gap = -1.0
+        open_ang = -0.5 * math.pi
+        for idx_a in range(len(nbr_angs)):
+            a_curr = nbr_angs[idx_a]
+            a_next = nbr_angs[(idx_a + 1) % len(nbr_angs)] + (2.0 * math.pi if idx_a + 1 == len(nbr_angs) else 0.0)
+            gap = a_next - a_curr
+            if gap > best_gap:
+                best_gap = gap
+                open_ang = a_curr + 0.5 * gap
+        if best_gap < math.radians(85.0):
+            continue
+
+        hx = px + 0.88 * bond_len * math.cos(open_ang)
+        hy = py + 0.88 * bond_len * math.sin(open_ang)
+        if any(_dist_pt((hx, hy), coords[k]) < 0.55 * bond_len for k in coords if k != aid):
+            continue
+        if any(
+            aid not in (u, v) and u in coords and v in coords and _seg_intersect((px, py), (hx, hy), coords[u], coords[v])
+            for u, v in bond_pairs_all
+        ):
+            continue
+
+        h_id = f"__h_p_{aid}"
+        coords[h_id] = (hx, hy)
+        extra_display_h[h_id] = {"parent": aid, "display": ""}
+        adj_kept.setdefault(aid, []).append(h_id)
+        adj_kept[h_id] = [aid]
+        bond_pairs_all.append((aid, h_id))
+        cleared_parents.add(aid)
+
+    return cleared_parents
 
 
 def _is_quaternary_carbon_branch_atom(air: AtomIR) -> bool:
@@ -493,6 +743,11 @@ def _assemble_core(
     if not scaffold_hits:
         # Pure generic molecule via RDKit rdCoordGen!
         coords, bond_styles = layout_subgraph_coordgen(ir, kept_ids, bond_len=bond_len)
+        rot_deg_mol = float(intent.orientations.get("__molecule__", {}).get("rotate_deg", 0.0))
+        if abs(rot_deg_mol) > 1e-3:
+            rot_rad_mol = math.radians(rot_deg_mol)
+            for k in list(coords.keys()):
+                coords[k] = _rot_xy(coords[k], rot_rad_mol)
         # Auto-mark internal bridged-cage crossings (e.g. 1-adamantyl) with CrossingBonds + Z separation
         for i_gb in range(len(bond_pairs_all)):
             u1, v1 = bond_pairs_all[i_gb]
@@ -610,6 +865,35 @@ def _assemble_core(
             label_size=label_size,
             scaffold_meta=sc_meta,
         )
+        if unplaced:
+            _relax_stitched_rotamers(
+                coords=coords,
+                ir=ir,
+                locked_list=[locked],
+                adj_kept=adj_kept,
+                bond_pairs=bond_pairs_all,
+                superatoms=superatoms,
+                bond_styles=bond_styles,
+                exo_priors=priors,
+                known_cross=known_cross,
+                bond_len=bond_len,
+                label_size=label_size,
+                scaffold_meta=sc_meta,
+            )
+            rep = relax_peripheral_energy(
+                coords=coords,
+                ir=ir,
+                adj=adj_kept,
+                bond_pairs=bond_pairs_all,
+                superatoms=superatoms,
+                exo_priors=priors,
+                bridges=[],
+                known_crossings=known_cross,
+                frozen_ids=frozen_ids,
+                bond_len=bond_len,
+                label_size=label_size,
+                scaffold_meta=sc_meta,
+            )
         energy_report = {"total": rep.total, "terms": rep.terms, "hotspots": rep.hotspots}
     else:
         # Multi-scaffold unified energy-based assembly (disaccharides, branched/linear oligosaccharides)
@@ -630,6 +914,17 @@ def _assemble_core(
             extra_display_h=extra_display_h,
         )
         energy_report = {"total": rep.total, "terms": rep.terms, "hotspots": rep.hotspots}
+
+    explicit_ph_parents = _emit_explicit_ph_bonds(
+        ir=ir,
+        kept_ids=kept_ids,
+        superatoms=superatoms,
+        coords=coords,
+        adj_kept=adj_kept,
+        bond_pairs_all=bond_pairs_all,
+        extra_display_h=extra_display_h,
+        bond_len=bond_len,
+    )
 
     # Assemble nodes dict with Fragment subgraphs & colors
     pt = Chem.GetPeriodicTable()
@@ -714,20 +1009,20 @@ def _assemble_core(
                     is_exo_up = False
                 h_id = f"__h_anom_{c1}"
                 h_disp = ""
+                rot_m = math.radians(float(intent.orientations.get(m.match_id, {}).get("rotate_deg", 0.0)))
                 if m.plugin_name == "pyranose":
                     conf_m = str(intent.orientations.get(m.match_id, {}).get("conformer", m.params.get("conformer", "4C1")))
                     view_m = str(intent.orientations.get(m.match_id, {}).get("view", m.params.get("view", "default")))
-                    rot_m = math.radians(float(intent.orientations.get(m.match_id, {}).get("rotate_deg", 0.0)))
                     lobes_m = chair_exo_lobes(conf_m, view_m)
                     h_face = "down" if is_exo_up else "up"
                     ang_h = math.radians(lobes_m["C1"][h_face][0][0]) + rot_m
                 else:
                     is_flat_pent = any(set(ac["sites"] if isinstance(ac, dict) else ac) == {"C2", "C3"} for ac in m.params.get("acetals", []))
                     if is_flat_pent:
-                        ang_h = math.radians(-56.0 if not is_exo_up else +20.0)
+                        ang_h = math.radians(-56.0 if not is_exo_up else +20.0) + rot_m
                         h_disp = "WedgeBegin" if not is_exo_up else "WedgedHashBegin"
                     else:
-                        ang_h = math.radians(-90.0 if not is_exo_up else +90.0)
+                        ang_h = math.radians(-90.0 if not is_exo_up else +90.0) + rot_m
                 hx = coords[c1][0] + 0.90 * bond_len * math.cos(ang_h)
                 hy = coords[c1][1] + 0.90 * bond_len * math.sin(ang_h)
                 coords[h_id] = (hx, hy)
@@ -854,7 +1149,7 @@ def _assemble_core(
                 "custom_text": air.label if znum == 0 else None,
                 "fragment_data": None,
                 "color_idx": atom_color_ov.get(aid, base_mol_col),
-                "num_h": air.explicit_h,
+                "num_h": 0 if aid in explicit_ph_parents else air.explicit_h,
             }
 
     for h_id, h_info in sorted(extra_display_h.items()):

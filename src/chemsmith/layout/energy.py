@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 
 from ..core.ir import ChemIR
+from ..core.rich_text import _heteroatom_h_on_left
 from ..scaffolds.base import ExocyclicSite, LockedSubgraph
 from ..scaffolds.pyranose_chair import chair_exo_lobes
 from ..superatom import FoldedSuperatom, compute_superatom_text_layout
@@ -22,7 +23,13 @@ def dist_pt(a: Tuple[float, float], b: Tuple[float, float]) -> float:
     return math.hypot(a[0] - b[0], a[1] - b[1])
 
 
-def seg_intersect(p1: Tuple[float, float], p2: Tuple[float, float], p3: Tuple[float, float], p4: Tuple[float, float]) -> bool:
+def seg_intersect(
+    p1: Tuple[float, float],
+    p2: Tuple[float, float],
+    p3: Tuple[float, float],
+    p4: Tuple[float, float],
+    eps: float = 0.04,
+) -> bool:
     x1, y1 = p1
     x2, y2 = p2
     x3, y3 = p3
@@ -32,7 +39,7 @@ def seg_intersect(p1: Tuple[float, float], p2: Tuple[float, float], p3: Tuple[fl
         return False
     t = ((x1 - x3) * (y3 - y4) - (y1 - y3) * (x3 - x4)) / denom
     u = -((x1 - x2) * (y1 - y3) - (y1 - y2) * (x1 - x3)) / denom
-    return 0.04 < t < 0.96 and 0.04 < u < 0.96
+    return eps < t < 1.0 - eps and eps < u < 1.0 - eps
 
 
 def estimate_label_rect(
@@ -88,7 +95,7 @@ def label_hits_graph(
         p1, p2 = pts[u], pts[v]
         if (x0 <= p1[0] <= x1 and y0 <= p1[1] <= y1) or (x0 <= p2[0] <= x1 and y0 <= p2[1] <= y1):
             return True
-        if any(seg_intersect(p1, p2, e1, e2) for e1, e2 in edges):
+        if any(seg_intersect(p1, p2, e1, e2, eps=0.0) for e1, e2 in edges):
             return True
     return False
 
@@ -101,6 +108,14 @@ def collect_label_rects(
     label_size: float = 14.0,
 ) -> List[Tuple[str, str, Tuple[float, float, float, float]]]:
     rects: List[Tuple[str, str, Tuple[float, float, float, float]]] = []
+    bo_sum: Dict[str, float] = {}
+    for bd in ir.bonds:
+        if bd.kind in ("hbond", "ionic", "dative"):
+            continue
+        bo = float(bd.order or 1.0)
+        bo_sum[bd.a] = bo_sum.get(bd.a, 0.0) + bo
+        bo_sum[bd.b] = bo_sum.get(bd.b, 0.0) + bo
+
     for k, (kx, ky) in pts.items():
         if k in superatoms:
             sa = superatoms[k]
@@ -112,27 +127,71 @@ def collect_label_rects(
             try:
                 air = ir.atom_by_id(k)
                 el = air.element
+                chg_k = int(air.charge or 0)
+                rad_k = int(air.radical or 0)
+                exp_h = air.explicit_h
+                exp_lbl = air.label
             except KeyError:
                 el = "H"
-            if el != "C":
-                nbs_k = [n for n in adj.get(k, []) if n in pts]
-                deg = len(adj.get(k, []))
-                if el in ("O", "S") and deg == 1 and len(nbs_k) == 1:
-                    txt = f"{el}H"
-                    px = pts[nbs_k[0]][0]
-                    dx_bond = kx - px
-                    top = ky - 0.65 * label_size
-                    bottom = ky + 0.13 * label_size
-                    if dx_bond < -0.5:
-                        # ChemDraw flips "OH" -> "HO" leftward from O atom
-                        rects.append((k, "HO", (kx - 1.15 * label_size, top, kx + 0.42 * label_size, bottom)))
-                    elif dx_bond > 0.5:
-                        rects.append((k, "OH", (kx - 0.42 * label_size, top, kx + 1.15 * label_size, bottom)))
-                    else:
-                        rects.append((k, txt, (kx - 1.00 * label_size, top, kx + 1.00 * label_size, bottom)))
+                chg_k = 0
+                rad_k = 0
+                exp_h = None
+                exp_lbl = None
+            nbs_k = [n for n in adj.get(k, []) if n in pts]
+            if exp_lbl:
+                dx_nbs = [kx - pts[n][0] for n in nbs_k]
+                mean_dx = (sum(dx_nbs) / len(dx_nbs)) if dx_nbs else 0.0
+                if mean_dx < -0.5:
+                    rects.append((k, exp_lbl, estimate_label_rect(exp_lbl, kx + 0.36 * label_size, ky + 0.35 * label_size, "Right", label_size)))
                 else:
-                    txt = f"{el}H" if (el in ("O", "S") and deg == 1) else el
-                    rects.append((k, txt, estimate_label_rect(txt, kx, ky + 0.35 * label_size, "Center", label_size * 0.9)))
+                    rects.append((k, exp_lbl, estimate_label_rect(exp_lbl, kx - 0.36 * label_size, ky + 0.35 * label_size, "Left", label_size)))
+            elif el != "C":
+                deg = len(adj.get(k, []))
+                val_shells = {
+                    "B": (3,), "N": (3,), "O": (2,), "F": (1,),
+                    "Si": (4,), "P": (3, 5), "S": (2, 4, 6), "Cl": (1,), "Br": (1,), "I": (1,),
+                }
+                if exp_h is not None:
+                    num_h = max(0, int(exp_h))
+                else:
+                    sh = val_shells.get(el)
+                    if el == "H" and chg_k > 0:
+                        num_h = 0
+                    elif sh:
+                        if chg_k > 0 and el in ("N", "O", "P", "S", "Cl", "Br", "I"):
+                            tgt = sh[0] + chg_k
+                        elif chg_k < 0:
+                            tgt = max(0, sh[0] + chg_k)
+                        else:
+                            tgt = sh[0]
+                            for cand_s in sh:
+                                tgt = cand_s
+                                if cand_s >= bo_sum.get(k, 0.0) - 1e-6:
+                                    break
+                        num_h = max(0, int(round(tgt - bo_sum.get(k, 0.0) - rad_k)))
+                    else:
+                        num_h = 0
+
+                if num_h > 0:
+                    nbr_pts = [pts[n] for n in nbs_k]
+                    nbr_xs = [p[0] for p in nbr_pts]
+                    h_on_left = _heteroatom_h_on_left(kx, ky, nbr_xs, nbr_pts=nbr_pts)
+                    h_txt = "H" if num_h == 1 else f"H{num_h}"
+                    txt = f"{h_txt}{el}" if h_on_left else f"{el}{h_txt}"
+                    if el in ("O", "S") and deg == 1 and bo_sum.get(k, 1.0) <= 1.1 and chg_k == 0:
+                        top = ky - 0.37 * label_size
+                        bottom = ky + 0.49 * label_size
+                        if h_on_left:
+                            # ChemDraw flips "OH" -> "HO" leftward from O atom
+                            rects.append((k, txt, (kx - 1.15 * label_size, top, kx + 0.42 * label_size, bottom)))
+                        else:
+                            rects.append((k, txt, (kx - 0.42 * label_size, top, kx + 1.15 * label_size, bottom)))
+                    else:
+                        tx_h = kx + 0.36 * label_size if h_on_left else kx - 0.36 * label_size
+                        just_h = "Right" if h_on_left else "Left"
+                        rects.append((k, txt, estimate_label_rect(txt, tx_h, ky + 0.35 * label_size, just_h, label_size)))
+                else:
+                    rects.append((k, el, estimate_label_rect(el, kx, ky + 0.35 * label_size, "Center", label_size * 0.9)))
     return rects
 
 
@@ -501,8 +560,9 @@ def evaluate_layout_energy(
 
     active_bonds = [(u, v) for u, v in bond_pairs if u in coords and v in coords]
     for oid, otxt, obx in rects_full:
-        if oid in superatoms and len(otxt) >= 2:
-            if label_hits_graph(obx, oid, coords, active_bonds, pad=2.5):
+        if len(otxt) >= 2:
+            pad_lbl = 2.5 if oid in superatoms else 1.0
+            if label_hits_graph(obx, oid, coords, active_bonds, pad=pad_lbl):
                 e_clearance += 140.0
                 if record_hotspots:
                     hotspots.append({
@@ -646,11 +706,11 @@ def relax_peripheral_energy(
             cur_len = math.hypot(dx, dy) or bond_len
             base_deg = math.degrees(math.atan2(dy, dx))
             if ep is not None and ep.is_axial:
-                deltas = (-3.0, +3.0, -6.0, +6.0)
-                len_choices = (ep.base_len_bl * bond_len,)
+                deltas = (-3.0, +3.0, -6.0, +6.0, -10.0, +10.0, -14.0, +14.0)
+                len_choices = (ep.base_len_bl * bond_len, 1.08 * bond_len, 1.14 * bond_len)
             else:
-                deltas = (-14.0, +14.0, -8.0, +8.0, -4.0, +4.0, -18.0, +18.0)
-                len_choices = (cur_len, bond_len, 1.08 * bond_len, 0.92 * bond_len) if (ep is None or abs(cur_len - bond_len) < 0.12 * bond_len) else (cur_len,)
+                deltas = (-14.0, +14.0, -8.0, +8.0, -4.0, +4.0, -18.0, +18.0, -26.0, +26.0, -32.0, +32.0)
+                len_choices = (cur_len, bond_len, 1.08 * bond_len, 0.92 * bond_len, 0.86 * bond_len) if (ep is None or abs(cur_len - bond_len) < 0.16 * bond_len) else (cur_len,)
 
             best_xy = orig_xy
             for dd in deltas:

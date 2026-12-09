@@ -236,10 +236,24 @@ _SLIDE_FRAME_ALLOWED_KEYS = frozenset({
 })
 
 _SUBBLOCK_ALLOWED_KEYS = frozenset({
-    "mol_indices", "scene", "card", "balls", "highlights", "annotations", "face_toward", "children",
+    "mol_indices", "scene", "card", "balls", "highlights", "annotations", "face_toward", "orientations", "children",
 })
 
 _BRANCH_ALLOWED_KEYS = _SUBBLOCK_ALLOWED_KEYS | _ARROW_ALLOWED_KEYS | frozenset({"arrow"})
+
+_ORIENTATION_ENTRY_ALLOWED_KEYS = frozenset({
+    "view",
+    "conformer",
+    "anomeric_bond_style",
+    "projection",
+    "rotate_deg",
+    "auto_rotate",
+    "c6_rotamer",
+    "flip_x",
+    "flip_y",
+    "align_core",
+    "color",
+})
 
 
 def reject_unknown_keys(
@@ -300,6 +314,28 @@ def _validate_arrow_list(items: Any, path: str, *, allow_kind: bool = False) -> 
         )
 
 
+def _validate_orientations(orientations: Any, *, path: str) -> Dict[str, Any]:
+    """Validate an orientations mapping from scaffold/molecule keys to orientation spec dicts."""
+    if orientations is None:
+        return {}
+    if not isinstance(orientations, dict):
+        raise ValueError(f"Field '{path}' must be a dict.")
+    clean: Dict[str, Any] = {}
+    for k, v in orientations.items():
+        if k == "align_core":
+            if not isinstance(v, bool):
+                raise ValueError(f"Field '{path}.align_core' must be a bool.")
+            clean[k] = v
+            continue
+        if v is None:
+            continue
+        if not isinstance(v, dict):
+            raise ValueError(f"Entry '{path}.{k}' must be a dict.")
+        reject_unknown_keys(v, _ORIENTATION_ENTRY_ALLOWED_KEYS, f"{path}.{k}")
+        clean[str(k)] = dict(v)
+    return clean
+
+
 def normalize_and_validate_scene(scene_spec: Optional[Dict[str, Any]], *, path: str = "scene") -> Dict[str, Any]:
     """Normalize unambiguous scene.title/subtitle aliases and strictly validate all scene keys."""
     if scene_spec is None:
@@ -338,6 +374,12 @@ def normalize_and_validate_scene(scene_spec: Optional[Dict[str, Any]], *, path: 
             raise ValueError(f"Field '{path}.optimization_table' must be a dict.")
         reject_unknown_keys(opt_tbl, _OPT_TABLE_ALLOWED_KEYS, f"{path}.optimization_table")
 
+    def _normalize_subblock_extras(b_dict: Dict[str, Any], b_path: str) -> None:
+        if "orientations" in b_dict:
+            b_dict["orientations"] = _validate_orientations(b_dict["orientations"], path=f"{b_path}.orientations")
+        if b_dict.get("scene") is not None:
+            b_dict["scene"] = normalize_and_validate_scene(b_dict["scene"], path=f"{b_path}.scene")
+
     for list_key in ("blocks", "children"):
         if list_key in sc and sc[list_key] is not None:
             if not isinstance(sc[list_key], list):
@@ -353,15 +395,16 @@ def normalize_and_validate_scene(scene_spec: Optional[Dict[str, Any]], *, path: 
                         {k: v for k, v in blk.items() if k in _SCENE_ALLOWED_KEYS},
                         path=b_path,
                     )
-                    for k_extra in ("mol_indices", "card", "balls", "highlights", "annotations", "face_toward"):
+                    for k_extra in ("mol_indices", "card", "balls", "highlights", "annotations", "face_toward", "orientations"):
                         if k_extra in blk:
                             blk_n[k_extra] = blk[k_extra]
+                    if "orientations" in blk_n:
+                        blk_n["orientations"] = _validate_orientations(blk_n["orientations"], path=f"{b_path}.orientations")
                     norm_list.append(blk_n)
                 else:
                     reject_unknown_keys(blk, _SUBBLOCK_ALLOWED_KEYS, b_path)
                     blk_c = dict(blk)
-                    if "scene" in blk_c and blk_c["scene"] is not None:
-                        blk_c["scene"] = normalize_and_validate_scene(blk_c["scene"], path=f"{b_path}.scene")
+                    _normalize_subblock_extras(blk_c, b_path)
                     norm_list.append(blk_c)
             sc[list_key] = norm_list
 
@@ -370,10 +413,9 @@ def normalize_and_validate_scene(scene_spec: Optional[Dict[str, Any]], *, path: 
         if not isinstance(stem, dict):
             raise ValueError(f"Field '{path}.stem' must be a dict.")
         reject_unknown_keys(stem, _SUBBLOCK_ALLOWED_KEYS, f"{path}.stem")
-        if stem.get("scene") is not None:
-            stem = dict(stem)
-            stem["scene"] = normalize_and_validate_scene(stem["scene"], path=f"{path}.stem.scene")
-            sc["stem"] = stem
+        stem = dict(stem)
+        _normalize_subblock_extras(stem, f"{path}.stem")
+        sc["stem"] = stem
 
     if sc.get("branches") is not None:
         if not isinstance(sc["branches"], list):
@@ -401,8 +443,7 @@ def normalize_and_validate_scene(scene_spec: Optional[Dict[str, Any]], *, path: 
                         ),
                     },
                 )
-            if br_c.get("scene") is not None:
-                br_c["scene"] = normalize_and_validate_scene(br_c["scene"], path=f"{br_path}.scene")
+            _normalize_subblock_extras(br_c, br_path)
             norm_branches.append(br_c)
         sc["branches"] = norm_branches
 
@@ -442,6 +483,8 @@ def normalize_and_validate_intent(data: Optional[Dict[str, Any]], *, path: str =
         if not isinstance(out["abbreviate"], dict):
             raise ValueError(f"Field '{path}.abbreviate' must be a dict.")
         reject_unknown_keys(out["abbreviate"], _ABBREVIATE_ALLOWED_KEYS, f"{path}.abbreviate")
+    if "orientations" in out:
+        out["orientations"] = _validate_orientations(out["orientations"], path=f"{path}.orientations")
     if "scene" in out and out["scene"] is not None:
         out["scene"] = normalize_and_validate_scene(out["scene"], path=f"{path}.scene")
     if "style_pack" in out and out["style_pack"] is not None:

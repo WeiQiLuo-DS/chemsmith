@@ -114,10 +114,11 @@ scene:
   ```
 
 ### Key `DisplayIntent` Presentation Knobs
-- `orientations.<match_id>`:
+- `orientations.<match_id>` (supports sequential cross-molecule `fur_1`/`fur_2`/`pyr_1`, molecule-prefixed keys `mol_0.fur_1`, and `composite` subblock-level `orientations`):
   - `view`: `"default"` | `"x_flip"` | `"left_anomer"` | `"envelope_330"` | `"bicyclic_330"` | `"haworth"`
   - `conformer`: `"4C1"` | `"1C4"` | `"5C2"` | `"2C5"` | `"4H5"` | `"5H4"` | `"4H3"` | `"3H4"`
   - `anomeric_bond_style`: `"auto"` | `"stereo"` | `"plain"` | `"wavy"`
+  - `rotate_deg`: in-plane rotation angle in degrees (works on both scaffolds and generic molecules)
 - `face_toward`: `[{"from": "<atom_or_role>", "to": "<atom_or_role>"}]` pre-organizes flexible substituents toward a target site cleanly at `1.000 BL` without collisions.
 - `balls`: Replace an intact sugar/substituent subgraph with a shaded sphere (`label`, `color: "ball_pink"|"ball_blue"`, `cut_style: "R"|"wavy"`, `legend_symbol: "="|"≡"`, `legend_box: true|false`).
 - `highlights`: Highlight bonds or semantic atom sites (`semantic: "anomeric_h" | "quaternary_branch" | "group:<label>"`, or `style: "halo"`).
@@ -129,7 +130,7 @@ scene:
 ## 3. Practical Chemical Rules
 - Always keep real stereocenters `@`/`@@` and explicit alkene `E`/`Z` bonds (`/` `\`) in input SMILES whenever true chiral/geometric purity is intended (`anomeric_bond_style="wavy"` is reserved for explicitly racemic/anomeric mixtures).
 - Use `BondIR(..., kind="partial")` or `kind="hbond"` in `ChemIR` for cyclic transition-state dashed bonds (`[C···Br···C]‡`, `[C···NR2···C]‡`, HAT `[C···H···N]‡`).
-- `68` built-in organic/ligand/sugar protecting-group abbreviations fold automatically cleanly (incl. `Ac`, `Bz`, `TBS`, `PMB`, `Boc`, `Fmoc`, `Tf`, `NHTs`, `NHNs`, `NHMs`, `NHCbz`, `NPhth`, `NHBoc`, `OTs`, `OMs`, `OTf`, `PPh3`, `OCF3`, `SCF3`, `SF5`, `Bpin`, `OBn`, `OBz`, `OAc`, ...).
+- `72` built-in organic/ligand/sugar protecting-group abbreviations fold automatically cleanly (incl. `Ac`, `Bz`, `Bn`, `TBS`, `TIPS`, `TES`, `OTIPS`, `OTES`, `PMB`, `Boc`, `Fmoc`, `Tf`, `NHTs`, `NHNs`, `NHMs`, `NHCbz`, `NPhth`, `NHBoc`, `OTs`, `OMs`, `OTf`, `PPh3`, `OCF3`, `SCF3`, `SF5`, `Bpin`, `OBn`, `OBz`, `OAc`, ...).
 - Never hand-write raw Unicode Greek (`α`, `β`, `Δ`) inside `.cdxml`; ChemSmith automatically encodes Greek as Symbol `font="7"` ASCII in `.cdxml` while rendering crisp Unicode Greek inside `.svg` and `.png`.
 - Use `chemsmith render recipe.yml` or `chem_draw` and check `result["ok"] == True` before delivering figures.
 - Before rendering plain-language requests, summarize the molecular formula and key stereocenters for user confirmation, and show the final `.png` for visual verification.

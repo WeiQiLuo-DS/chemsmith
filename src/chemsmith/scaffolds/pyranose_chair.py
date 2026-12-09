@@ -431,20 +431,45 @@ class PyranoseChairPlugin:
                 else:
                     continue
 
-            # Law 4 projection gate: strained bis-cis-fused 5-ring ketals (e.g. diacetonide
-            # pyranoses) cannot adopt a strain-free rigid chair and belong in flat Mills view.
+            # Law 4 projection gate: strained bis-fused 5-ring frameworks belong in flat Mills view,
+            # EXCEPT clean bis-cis-fused 1,3-dioxolane cyclic acetals/ketals (e.g. 1,2:3,4-di-O-isopropylidene-alpha-D-Galp)
+            # where every fused 5-ring is -O-C(R2)-O- on non-quaternary ring CH carbons and C5 is not 5-fused.
             ring_s = set(ring)
             ring_adj_edges = {
                 frozenset((ring[k], ring[(k + 1) % 6])) for k in range(6)
             }
             fused_5_edge_count = 0
+            all_clean_dioxolanes = True
+            fused_5_exo_pairs: List[Tuple[int, int]] = []
             for r5 in ri.AtomRings():
                 if len(r5) == 5:
                     shared = set(r5) & ring_s
                     if len(shared) == 2 and frozenset(shared) in ring_adj_edges:
                         fused_5_edge_count += 1
+                        rem3 = [x for x in r5 if x not in shared]
+                        rem_syms = sorted(mol.GetAtomWithIdx(x).GetSymbol() for x in rem3)
+                        u_sh, v_sh = tuple(shared)
+                        u_exo = [
+                            n.GetIdx() for n in mol.GetAtomWithIdx(u_sh).GetNeighbors()
+                            if n.GetIdx() not in ring_s and n.GetAtomicNum() > 1
+                        ]
+                        v_exo = [
+                            n.GetIdx() for n in mol.GetAtomWithIdx(v_sh).GetNeighbors()
+                            if n.GetIdx() not in ring_s and n.GetAtomicNum() > 1
+                        ]
+                        if (
+                            rem_syms == ["C", "O", "O"]
+                            and o_idx not in shared
+                            and len(u_exo) == 1
+                            and len(v_exo) == 1
+                        ):
+                            fused_5_exo_pairs.append((u_exo[0], v_exo[0]))
+                        else:
+                            all_clean_dioxolanes = False
             if fused_5_edge_count >= 2:
-                continue
+                both_o_adj_fused = (ri.NumAtomRings(adj_a) > 1) and (ri.NumAtomRings(adj_b) > 1)
+                if (not all_clean_dioxolanes) or both_o_adj_fused:
+                    continue
 
             # Distinguish C1 vs C5:
             def _score_as_c1(c_idx: int, other_idx: int) -> int:
@@ -527,6 +552,13 @@ class PyranoseChairPlugin:
 
             # Determine orientation (clockwise from UP) & conformer using single 3D embed
             up_map = _detect_up_down_via_3d_embed(mol, ordered, id_to_idx)
+            if fused_5_edge_count >= 2:
+                exo_face_by_ix = {nb_ix: is_u for lst in up_map.values() for nb_ix, is_u in lst}
+                if any(
+                    (ua not in exo_face_by_ix) or (va not in exo_face_by_ix) or (exo_face_by_ix[ua] != exo_face_by_ix[va])
+                    for ua, va in fused_5_exo_pairs
+                ):
+                    continue
             c5_exos = up_map.get(ordered[5], [])
             slot_map = {
                 "O5": idx_to_id[ordered[0]],
@@ -1045,9 +1077,9 @@ class PyranoseChairPlugin:
                 if is_xflip:
                     sgn_y = -sgn_y
                 if not is_1c4:
-                    ang_a = 90.0 * sgn_y
-                    ang_b = 114.0 * sgn_y
-                    la, lb = 1.24, 1.26
+                    ang_a = 70.0 * sgn_y
+                    ang_b = 110.0 * sgn_y
+                    la, lb = 1.05, 1.05
                 else:
                     ang_a = 72.0 * sgn_y
                     ang_b = 108.0 * sgn_y
@@ -1080,6 +1112,44 @@ class PyranoseChairPlugin:
                         if is_bold_r:
                             z_overrides[(c5, br_a)] = -5
                             z_overrides[(u_r, v_r)] = 10
+                if not is_1c4:
+                    c2_exos = [nb for nb in ir.neighbor_ids(c2) if nb not in ring_ids]
+                    if len(c2_exos) == 1:
+                        c2_exo = c2_exos[0]
+                        if (
+                            exo_up_map.get(c2_exo, False) == is_up_a
+                            and len(ir.neighbor_ids(c2_exo)) == 1
+                            and c2_exo in coords
+                        ):
+                            ang_c2 = 93.0 * sgn_y
+                            u_c2 = _unit_vec(ang_c2)
+                            sxy_c2 = (
+                                coords[c2][0] + u_c2[0] * 1.14 * bond_len,
+                                coords[c2][1] + u_c2[1] * 1.14 * bond_len,
+                            )
+                            if _seg_x(coords[c2], sxy_c2, pa, pb):
+                                coords[c2_exo] = sxy_c2
+                                protected_tail_ids.add(c2_exo)
+                                extra_crossing_pairs.append(((c2, c2_exo), (br_a, br_b)))
+                                z_overrides[(c2, c2_exo)] = -5
+                                z_overrides[(br_a, br_b)] = 10
+                                exocyclic_sites = [
+                                    ExocyclicSite(
+                                        core_atom_id=s.core_atom_id,
+                                        sub_atom_id=s.sub_atom_id,
+                                        core_xy=s.core_xy,
+                                        sub_xy=sxy_c2,
+                                        dir_vec=u_c2,
+                                        length_bl=1.14,
+                                        is_up=s.is_up,
+                                        display=s.display,
+                                        z_boost=-5,
+                                        crossing_bond_key=(br_a, br_b),
+                                    )
+                                    if s.sub_atom_id == c2_exo
+                                    else s
+                                    for s in exocyclic_sites
+                                ]
                 break
 
         def _seg_cross(p1, p2, p3, p4):
@@ -1116,20 +1186,29 @@ class PyranoseChairPlugin:
             va_pref = _unit_vec(lobes_table[role_a]["up" if exo_up_map.get(oa, False) else "down"][0][0])
             vb_pref = _unit_vec(lobes_table[role_b]["up" if exo_up_map.get(ob, False) else "down"][0][0])
             pref_sum = (va_pref[0] + vb_pref[0], va_pref[1] + vb_pref[1])
-            n_out = n1 if (n1[0] * pref_sum[0] + n1[1] * pref_sum[1]) >= (n2[0] * pref_sum[0] + n2[1] * pref_sum[1]) else n2
-            base_ang = math.degrees(math.atan2(n_out[1], n_out[0]))
+            pref_len = math.hypot(pref_sum[0], pref_sum[1]) or 1.0
+            pref_dir = (pref_sum[0] / pref_len, pref_sum[1] / pref_len)
+            n_out = n1 if (n1[0] * pref_dir[0] + n1[1] * pref_dir[1]) >= (n2[0] * pref_dir[0] + n2[1] * pref_dir[1]) else n2
+            base_ang = math.degrees(math.atan2(pref_dir[1], pref_dir[0]))
 
-            # Test whether projecting along n_out goes into/across rear ring bonds
+            # Test whether projecting along pref_dir goes into/across rear ring bonds
             rear_ring_edges = [
                 tuple(sorted((ring_order[k], ring_order[(k + 1) % 6])))
                 for k in range(6)
                 if {ring_order[k], ring_order[(k + 1) % 6]} != {ca, cb}
             ]
-            other_ring_pts = [coords[r] for r in ring_order if r not in (ca, cb)]
+            avoid_pts = [coords[r] for r in ring_order if r not in (ca, cb)]
+            if "C6" in amap and amap["C6"] in coords:
+                avoid_pts.append(coords[amap["C6"]])
+            for prev_id, prev_xy in coords.items():
+                if prev_id not in ring_ids and prev_id not in (oa, ob, ck, amap.get("C6")):
+                    avoid_pts.append(prev_xy)
             up_a_vecs = [_unit_vec(a) for a in chair_exo_lobes(conformer, "default", glycal=is_endo_glycal, oxocarbenium=is_oxocarbenium)[role_a]["up"][0]]
             dn_a_vecs = [_unit_vec(a) for a in chair_exo_lobes(conformer, "default", glycal=is_endo_glycal, oxocarbenium=is_oxocarbenium)[role_a]["down"][0]]
             up_b_vecs = [_unit_vec(a) for a in chair_exo_lobes(conformer, "default", glycal=is_endo_glycal, oxocarbenium=is_oxocarbenium)[role_b]["up"][0]]
             dn_b_vecs = [_unit_vec(a) for a in chair_exo_lobes(conformer, "default", glycal=is_endo_glycal, oxocarbenium=is_oxocarbenium)[role_b]["down"][0]]
+            is_ax_a = lobes_table[role_a]["up" if exo_up_map.get(oa, False) else "down"][2]
+            is_ax_b = lobes_table[role_b]["up" if exo_up_map.get(ob, False) else "down"][2]
 
             def _keeps_face(c_xy, o_xy, want_up, up_vs, dn_vs):
                 vx_c, vy_c = o_xy[0] - c_xy[0], o_xy[1] - c_xy[1]
@@ -1142,17 +1221,18 @@ class PyranoseChairPlugin:
                 got_up = du > dd if abs(du - dd) > 0.05 else (vy_c < 0.0)
                 return got_up == want_up
 
-            # Determine which side (+splay vs -splay) points oa toward ca's exterior vs ob toward cb's exterior
-            # Candidate (splay_a_deg, splay_b_deg, leg_a_bl, leg_b_bl, tilt_deg)
-            u_ca_out = _unit_vec(base_ang)
-            s_dir_test = math.radians(base_ang + 18.0)
-            cross_ab = abx * math.sin(s_dir_test) - aby * math.cos(s_dir_test)
-            # Small candidate grid preserving face truth and maximizing ring clearance
+            def _lobe_dev_deg(c_xy, o_xy, pref_v):
+                vx_c, vy_c = o_xy[0] - c_xy[0], o_xy[1] - c_xy[1]
+                ln_c = math.hypot(vx_c, vy_c) or 1.0
+                dot_p = max(-1.0, min(1.0, (vx_c * pref_v[0] + vy_c * pref_v[1]) / ln_c))
+                return math.degrees(math.acos(dot_p))
+
+            # Small candidate grid preserving face truth and maximizing ring/C6 clearance
             best_ac = None
             best_sc = -1e9
-            for tilt in (0.0, -6.0, +6.0, -12.0, +12.0, -20.0, +20.0, -28.0, +28.0, -36.0, +36.0):
+            for tilt in (0.0, -6.0, +6.0, -12.0, +12.0, -20.0, +20.0, -28.0, +28.0, -36.0, +36.0, -44.0, +44.0):
                 b_a_ang = base_ang + tilt
-                for splay in (4.0, 10.0, 16.0, 22.0, 28.0):
+                for splay in (4.0, 10.0, 16.0, 22.0, 28.0, 34.0):
                     for leg_bl in (1.00, 1.12, 1.24):
                         u1 = _unit_vec(b_a_ang + splay)
                         u2 = _unit_vec(b_a_ang - splay)
@@ -1164,6 +1244,8 @@ class PyranoseChairPlugin:
                         else:
                             poa = cand_oa2
                             pob = (pb0[0] + u1[0] * leg_bl * bond_len, pb0[1] + u1[1] * leg_bl * bond_len)
+                        if _seg_cross(pa0, poa, pb0, pob):
+                            continue
                         if not _keeps_face(pa0, poa, exo_up_map.get(oa, False), up_a_vecs, dn_a_vecs):
                             continue
                         if not _keeps_face(pb0, pob, exo_up_map.get(ob, False), up_b_vecs, dn_b_vecs):
@@ -1174,11 +1256,11 @@ class PyranoseChairPlugin:
                         mx_o, my_o = 0.5 * (poa[0] + pob[0]), 0.5 * (poa[1] + pob[1])
                         ux_o, uy_o = (pob[0] - poa[0]) / d_oo, (pob[1] - poa[1]) / d_oo
                         no1, no2 = (-uy_o, ux_o), (uy_o, -ux_o)
-                        no = no1 if (no1[0] * n_out[0] + no1[1] * n_out[1]) >= (no2[0] * n_out[0] + no2[1] * n_out[1]) else no2
+                        no = no1 if (no1[0] * pref_dir[0] + no1[1] * pref_dir[1]) >= (no2[0] * pref_dir[0] + no2[1] * pref_dir[1]) else no2
                         h_ck = math.sqrt(max((0.96 * bond_len) ** 2 - (0.5 * d_oo) ** 2, (0.45 * bond_len) ** 2))
                         pck = (mx_o + no[0] * h_ck, my_o + no[1] * h_ck)
                         min_clr = min(
-                            min((_dist(pt, rp) / bond_len for pt in (poa, pob, pck) for rp in other_ring_pts), default=2.0),
+                            min((_dist(pt, rp) / bond_len for pt in (poa, pob, pck) for rp in avoid_pts), default=2.0),
                             min((_dist(poa, pa0) / bond_len, _dist(pob, pb0) / bond_len)),
                         )
                         cross_cnt = 0
@@ -1188,12 +1270,22 @@ class PyranoseChairPlugin:
                                     continue
                                 if _seg_cross(sg1[2], sg1[3], coords[r_u], coords[r_v]):
                                     cross_cnt += 1
-                        sc = min_clr - 0.04 * abs(tilt) - 0.15 * abs(leg_bl - 1.0) - 0.06 * cross_cnt
+                        dev_a = _lobe_dev_deg(pa0, poa, va_pref)
+                        dev_b = _lobe_dev_deg(pb0, pob, vb_pref)
+                        ax_pen = (0.35 if (is_ax_a and dev_a > 18.0) or (is_ax_b and dev_b > 18.0) else 0.0)
+                        sc = (
+                            min(min_clr, 1.15)
+                            - 0.015 * abs(tilt)
+                            - 0.010 * (dev_a + dev_b)
+                            - ax_pen
+                            - 0.15 * abs(leg_bl - 1.0)
+                            - 0.50 * cross_cnt
+                        )
                         if min_clr >= 0.52 and sc > best_sc:
                             best_sc = sc
                             best_ac = (poa, pob, pck, no)
             if best_ac is None:
-                # Fallback clean outward placement
+                # Fallback clean outward placement along pref_dir
                 u1 = _unit_vec(base_ang + 18.0)
                 u2 = _unit_vec(base_ang - 18.0)
                 cand1 = (pa0[0] + u1[0] * bond_len, pa0[1] + u1[1] * bond_len)
@@ -1205,8 +1297,8 @@ class PyranoseChairPlugin:
                 mx_o, my_o = 0.5 * (poa[0] + pob[0]), 0.5 * (poa[1] + pob[1])
                 d_oo = _dist(poa, pob) or 1.0
                 h_ck = math.sqrt(max((0.96 * bond_len) ** 2 - (0.5 * d_oo) ** 2, (0.45 * bond_len) ** 2))
-                pck = (mx_o + n_out[0] * h_ck, my_o + n_out[1] * h_ck)
-                best_ac = (poa, pob, pck, n_out)
+                pck = (mx_o + pref_dir[0] * h_ck, my_o + pref_dir[1] * h_ck)
+                best_ac = (poa, pob, pck, pref_dir)
 
             poa, pob, pck, no_ck = best_ac
             coords[oa] = poa
@@ -1242,7 +1334,30 @@ class PyranoseChairPlugin:
 
             ck_subs = [x for x in ir.neighbor_ids(ck) if x not in (oa, ob)]
             ck_ang = math.degrees(math.atan2(no_ck[1], no_ck[0]))
-            sub_angs = [ck_ang - 36.0, ck_ang + 36.0] if len(ck_subs) == 2 else [ck_ang] if len(ck_subs) == 1 else []
+            if len(ck_subs) == 2:
+                best_subs = (ck_ang - 36.0, ck_ang + 36.0)
+                best_sub_sc = -1e9
+                sub_avoid = avoid_pts + [pa0, pb0, poa, pob]
+                for dt in (0.0, -10.0, +10.0, -20.0, +20.0):
+                    for sp_m in (36.0, 32.0, 42.0):
+                        a_pair = (ck_ang + dt - sp_m, ck_ang + dt + sp_m)
+                        pts_pair = [
+                            (pck[0] + _unit_vec(a_deg)[0] * bond_len, pck[1] + _unit_vec(a_deg)[1] * bond_len)
+                            for a_deg in a_pair
+                        ]
+                        clr_m = min(
+                            (_dist(mp, ap) / bond_len for mp in pts_pair for ap in sub_avoid),
+                            default=2.0,
+                        )
+                        sc_m = min(clr_m, 1.2) - 0.008 * abs(dt) - 0.004 * abs(sp_m - 36.0)
+                        if sc_m > best_sub_sc:
+                            best_sub_sc = sc_m
+                            best_subs = a_pair
+                sub_angs = list(best_subs)
+            elif len(ck_subs) == 1:
+                sub_angs = [ck_ang]
+            else:
+                sub_angs = []
             for s_id, s_deg in zip(ck_subs, sub_angs):
                 uv_s = _unit_vec(s_deg)
                 s_xy = (pck[0] + uv_s[0] * bond_len, pck[1] + uv_s[1] * bond_len)
