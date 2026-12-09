@@ -10,6 +10,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import threading
 from dataclasses import asdict
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -346,75 +347,123 @@ def dispatch_tool(name: str, arguments: Optional[Dict[str, Any]] = None) -> Dict
     raise ValueError(f"Unknown ChemSmith MCP tool: {name!r}")
 
 
-def _selftest_mcp_stdio() -> Dict[str, Any]:
-    """Verify create_server() and live stdio JSON-RPC initialize + tools/list handshake."""
-    expected_tools = {"chem_draw", "chem_verify", "chem_read", "chem_catalog"}
-    try:
-        srv = create_server()
-        if srv is None:
-            return {"mcp_installed": True, "mcp_ok": False, "error": "create_server() returned None"}
-    except Exception as exc:
-        return {"mcp_installed": True, "mcp_ok": False, "error": f"create_server() failed: {exc}"}
-
-    src_root = str(Path(__file__).resolve().parents[1])
-    env = os.environ.copy()
-    cur_pp = env.get("PYTHONPATH", "")
-    if src_root not in cur_pp.split(os.pathsep):
-        env["PYTHONPATH"] = f"{src_root}{os.pathsep}{cur_pp}" if cur_pp else src_root
-
-    msgs = [
-        {
-            "jsonrpc": "2.0",
-            "id": 1,
-            "method": "initialize",
-            "params": {
-                "protocolVersion": "2024-11-05",
-                "capabilities": {},
-                "clientInfo": {"name": "chemsmith-selftest", "version": "1.0"},
-            },
-        },
-        {"jsonrpc": "2.0", "method": "notifications/initialized"},
-        {"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}},
-    ]
-    payload = "\n".join(json.dumps(m) for m in msgs) + "\n"
-    try:
-        proc = subprocess.run(
-            [sys.executable, "-m", "chemsmith", "mcp"],
-            input=payload,
-            text=True,
-            capture_output=True,
-            timeout=10,
-            env=env,
-            encoding="utf-8",
-        )
-    except Exception as exc:
-        return {"mcp_installed": True, "mcp_ok": False, "error": f"stdio subprocess failed: {exc}"}
-
-    if proc.returncode != 0:
-        return {
-            "mcp_installed": True,
-            "mcp_ok": False,
-            "error": f"stdio server exited {proc.returncode}: {proc.stderr.strip()}",
-        }
-
-    responses: Dict[Any, Dict[str, Any]] = {}
-    for line in proc.stdout.splitlines():
+def _read_jsonrpc_response(
+    proc: subprocess.Popen[str],
+    target_id: Any,
+) -> tuple[Optional[Dict[str, Any]], Optional[str]]:
+    """Read stdout lines until a JSON-RPC message with matching id arrives or EOF."""
+    assert proc.stdout is not None
+    while True:
+        line = proc.stdout.readline()
+        if line == "":
+            return None, None
         line_s = line.strip()
         if not line_s:
             continue
         try:
             obj = json.loads(line_s)
         except json.JSONDecodeError as exc:
-            return {"mcp_installed": True, "mcp_ok": False, "error": f"Invalid JSON-RPC line {line_s!r}: {exc}"}
-        if "id" in obj:
-            responses[obj["id"]] = obj
+            return None, f"Invalid JSON-RPC line {line_s!r}: {exc}"
+        if isinstance(obj, dict) and obj.get("id") == target_id:
+            return obj, None
 
-    init_resp = responses.get(1, {})
-    list_resp = responses.get(2, {})
-    if "result" not in init_resp or "error" in init_resp:
-        return {"mcp_installed": True, "mcp_ok": False, "error": f"initialize failed: {init_resp or proc.stderr}"}
-    if "result" not in list_resp or "error" in list_resp:
-        return {"mcp_installed": True, "mcp_ok": False, "error": f"tools/list failed: {list_resp or proc.stderr}"}
+
+def run_mcp_stdio_handshake(timeout_sec: float = 15.0) -> Dict[str, Any]:
+    """Run an interactive stdio JSON-RPC initialize + tools/list handshake."""
+    expected_tools = {"chem_draw", "chem_verify", "chem_read", "chem_catalog"}
+    src_root = str(Path(__file__).resolve().parents[1])
+    env = os.environ.copy()
+    cur_pp = env.get("PYTHONPATH", "")
+    if src_root not in cur_pp.split(os.pathsep):
+        env["PYTHONPATH"] = f"{src_root}{os.pathsep}{cur_pp}" if cur_pp else src_root
+
+    init_msg = {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "initialize",
+        "params": {
+            "protocolVersion": "2024-11-05",
+            "capabilities": {},
+            "clientInfo": {"name": "chemsmith-selftest", "version": "1.0"},
+        },
+    }
+    initialized_msg = {"jsonrpc": "2.0", "method": "notifications/initialized"}
+    list_msg = {"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}}
+
+    try:
+        proc = subprocess.Popen(
+            [sys.executable, "-X", "utf8", "-m", "chemsmith", "mcp"],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            encoding="utf-8",
+            bufsize=1,
+            env=env,
+        )
+    except Exception as exc:
+        return {"mcp_installed": True, "mcp_ok": False, "error": f"stdio subprocess failed: {exc}"}
+
+    timer = threading.Timer(timeout_sec, proc.kill)
+    timer.start()
+    init_resp: Optional[Dict[str, Any]] = None
+    list_resp: Optional[Dict[str, Any]] = None
+    parse_err: Optional[str] = None
+    stderr_txt = ""
+    try:
+        assert proc.stdin is not None
+        assert proc.stderr is not None
+
+        proc.stdin.write(json.dumps(init_msg) + "\n")
+        proc.stdin.flush()
+        init_resp, parse_err = _read_jsonrpc_response(proc, 1)
+
+        if parse_err is None and init_resp is not None and "result" in init_resp and "error" not in init_resp:
+            proc.stdin.write(json.dumps(initialized_msg) + "\n")
+            proc.stdin.write(json.dumps(list_msg) + "\n")
+            proc.stdin.flush()
+            list_resp, parse_err = _read_jsonrpc_response(proc, 2)
+
+        try:
+            proc.stdin.close()
+        except OSError:
+            pass
+
+        try:
+            proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait()
+
+        stderr_txt = proc.stderr.read()
+    except Exception as exc:
+        try:
+            proc.kill()
+            proc.wait()
+        except Exception:
+            pass
+        return {"mcp_installed": True, "mcp_ok": False, "error": f"stdio subprocess failed: {exc}"}
+    finally:
+        timer.cancel()
+        for stream in (proc.stdin, proc.stdout, proc.stderr):
+            if stream is not None:
+                try:
+                    stream.close()
+                except OSError:
+                    pass
+
+    if parse_err is not None:
+        return {"mcp_installed": True, "mcp_ok": False, "error": parse_err}
+    if not init_resp or "result" not in init_resp or "error" in init_resp:
+        return {"mcp_installed": True, "mcp_ok": False, "error": f"initialize failed: {init_resp or stderr_txt}"}
+    if not list_resp or "result" not in list_resp or "error" in list_resp:
+        return {"mcp_installed": True, "mcp_ok": False, "error": f"tools/list failed: {list_resp or stderr_txt}"}
+    if proc.returncode != 0:
+        return {
+            "mcp_installed": True,
+            "mcp_ok": False,
+            "error": f"stdio server exited {proc.returncode}: {stderr_txt.strip()}",
+        }
 
     tool_names = [t.get("name") for t in (list_resp["result"].get("tools") or []) if isinstance(t, dict)]
     missing = sorted(expected_tools - set(tool_names))
@@ -426,6 +475,18 @@ def _selftest_mcp_stdio() -> Dict[str, Any]:
             "error": f"Missing expected MCP tools in tools/list: {missing}",
         }
     return {"mcp_installed": True, "mcp_ok": True, "mcp_tools": tool_names}
+
+
+def _selftest_mcp_stdio() -> Dict[str, Any]:
+    """Verify create_server() and live stdio JSON-RPC initialize + tools/list handshake."""
+    try:
+        srv = create_server()
+        if srv is None:
+            return {"mcp_installed": True, "mcp_ok": False, "error": "create_server() returned None"}
+    except Exception as exc:
+        return {"mcp_installed": True, "mcp_ok": False, "error": f"create_server() failed: {exc}"}
+
+    return run_mcp_stdio_handshake()
 
 
 def selftest() -> Dict[str, Any]:

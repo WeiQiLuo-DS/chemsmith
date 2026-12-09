@@ -11,6 +11,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import tomllib
 import unittest
 import xml.etree.ElementTree as ET
@@ -93,40 +94,95 @@ class TestDeveloperBugReportRegressions(unittest.TestCase):
         self.assertTrue(payload.get("ok"), payload)
         self.assertTrue(payload.get("mcp_ok"), payload)
 
-        # Black-box live JSON-RPC stdio initialize + tools/list
-        rpc_msgs = [
-            {
-                "jsonrpc": "2.0",
-                "id": 1,
-                "method": "initialize",
-                "params": {
-                    "protocolVersion": "2024-11-05",
-                    "capabilities": {},
-                    "clientInfo": {"name": "regression-test", "version": "1.0"},
-                },
+        # Black-box live JSON-RPC stdio initialize + tools/list + tools/call
+        init_msg = {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": {
+                "protocolVersion": "2024-11-05",
+                "capabilities": {},
+                "clientInfo": {"name": "regression-test", "version": "1.0"},
             },
-            {"jsonrpc": "2.0", "method": "notifications/initialized"},
-            {"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}},
-        ]
-        rpc_proc = subprocess.run(
+        }
+        initialized_msg = {"jsonrpc": "2.0", "method": "notifications/initialized"}
+        list_msg = {"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}}
+        call_msg = {
+            "jsonrpc": "2.0",
+            "id": 3,
+            "method": "tools/call",
+            "params": {"name": "chem_catalog", "arguments": {"section": "styles"}},
+        }
+
+        def _read_until_id(proc: subprocess.Popen[str], target_id: int) -> dict:
+            assert proc.stdout is not None
+            while True:
+                line = proc.stdout.readline()
+                if line == "":
+                    return {}
+                line_s = line.strip()
+                if not line_s:
+                    continue
+                obj = json.loads(line_s)
+                if isinstance(obj, dict) and obj.get("id") == target_id:
+                    return obj
+
+        rpc_proc = subprocess.Popen(
             [sys.executable, "-X", "utf8", "-m", "chemsmith", "mcp"],
-            input="\n".join(json.dumps(m) for m in rpc_msgs) + "\n",
-            capture_output=True,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
             text=True,
             encoding="utf-8",
+            bufsize=1,
             env=_subprocess_env(),
-            timeout=15,
-            check=False,
         )
-        self.assertEqual(rpc_proc.returncode, 0, rpc_proc.stderr)
-        resps = {
-            obj["id"]: obj
-            for line in rpc_proc.stdout.splitlines()
-            if line.strip() and "id" in (obj := json.loads(line))
-        }
+        timer = threading.Timer(15.0, rpc_proc.kill)
+        timer.start()
+        resps: dict[int, dict] = {}
+        rpc_stderr = ""
+        try:
+            assert rpc_proc.stdin is not None
+            assert rpc_proc.stderr is not None
+
+            rpc_proc.stdin.write(json.dumps(init_msg) + "\n")
+            rpc_proc.stdin.flush()
+            resps[1] = _read_until_id(rpc_proc, 1)
+
+            rpc_proc.stdin.write(json.dumps(initialized_msg) + "\n")
+            rpc_proc.stdin.write(json.dumps(list_msg) + "\n")
+            rpc_proc.stdin.flush()
+            resps[2] = _read_until_id(rpc_proc, 2)
+
+            rpc_proc.stdin.write(json.dumps(call_msg) + "\n")
+            rpc_proc.stdin.flush()
+            resps[3] = _read_until_id(rpc_proc, 3)
+
+            rpc_proc.stdin.close()
+            try:
+                rpc_proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                rpc_proc.kill()
+                rpc_proc.wait()
+            rpc_stderr = rpc_proc.stderr.read()
+        finally:
+            timer.cancel()
+            for stream in (rpc_proc.stdin, rpc_proc.stdout, rpc_proc.stderr):
+                if stream is not None:
+                    try:
+                        stream.close()
+                    except OSError:
+                        pass
+
+        self.assertEqual(rpc_proc.returncode, 0, rpc_stderr)
         self.assertIn("result", resps.get(1, {}), resps)
+        self.assertIn("result", resps.get(2, {}), resps)
         tool_names = {t["name"] for t in resps[2]["result"]["tools"]}
         self.assertEqual(tool_names, {"chem_draw", "chem_verify", "chem_read", "chem_catalog"})
+        self.assertIn("result", resps.get(3, {}), resps)
+        call_payload = json.loads(resps[3]["result"]["content"][0]["text"])
+        self.assertTrue(call_payload.get("ok"), call_payload)
+        self.assertIn("standard_acs", call_payload.get("styles", {}))
 
     # ------------------------------------------------------------------
     # P0-2: Gate 1 bond-order & radical spin tamper detection

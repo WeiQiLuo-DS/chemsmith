@@ -40,6 +40,18 @@ function Invoke-Native {
     }
 }
 
+function Join-Segments {
+    param(
+        [string]$Base,
+        [string[]]$Parts
+    )
+    $cur = $Base
+    foreach ($p in $Parts) {
+        $cur = Join-Path $cur $p
+    }
+    return $cur
+}
+
 function Test-PythonCandidate {
     param(
         [string]$Exe,
@@ -74,24 +86,30 @@ function Test-PythonCandidate {
 }
 
 $InstallRoot = Join-Path $DshHome "chemsmith"
-$SkillDir = Join-Path $DshHome "skills\chemsmith"
+$SkillDir = Join-Segments $DshHome @("skills", "chemsmith")
 $TargetVenv = Join-Path $InstallRoot "venv"
 
 $HelperCandidates = @(
     (Join-Path $InstallRoot "dsh_install_helper.py"),
-    (Join-Path $PSScriptRoot "scripts\dsh_install_helper.py")
+    (Join-Segments $PSScriptRoot @("scripts", "dsh_install_helper.py"))
 )
 $Helper = $HelperCandidates | Where-Object { Test-Path $_ } | Select-Object -First 1
 
 $PyCandidates = @(
-    @{ Exe = (Join-Path $TargetVenv "Scripts\python.exe"); Args = @() },
-    @{ Exe = (Join-Path $DshHome "runtime\python\python.exe"); Args = @() },
-    @{ Exe = (Join-Path $DshHome "dsh-runtimes\dsh-primary-runtime\dependencies\python\python.exe"); Args = @() }
+    @{ Exe = (Join-Segments $TargetVenv @("Scripts", "python.exe")); Args = @() },
+    @{ Exe = (Join-Segments $TargetVenv @("bin", "python")); Args = @() },
+    @{ Exe = (Join-Segments $DshHome @("runtime", "python", "python.exe")); Args = @() },
+    @{ Exe = (Join-Segments $DshHome @("runtime", "python", "bin", "python3")); Args = @() },
+    @{ Exe = (Join-Segments $DshHome @("dsh-runtimes", "dsh-primary-runtime", "dependencies", "python", "python.exe")); Args = @() },
+    @{ Exe = (Join-Segments $DshHome @("dsh-runtimes", "dsh-primary-runtime", "dependencies", "python", "bin", "python3")); Args = @() },
+    @{ Exe = (Join-Segments $DshHome @("dsh-runtimes", "dsh-primary-runtime", "dependencies", "python", "python")); Args = @() }
 )
 $runtimeRoot = Join-Path $DshHome "dsh-runtimes"
 if (Test-Path $runtimeRoot) {
     Get-ChildItem -Path $runtimeRoot -Directory -ErrorAction SilentlyContinue | ForEach-Object {
-        $PyCandidates += @{ Exe = (Join-Path $_.FullName "dependencies\python\python.exe"); Args = @() }
+        $PyCandidates += @{ Exe = (Join-Segments $_.FullName @("dependencies", "python", "python.exe")); Args = @() }
+        $PyCandidates += @{ Exe = (Join-Segments $_.FullName @("dependencies", "python", "bin", "python3")); Args = @() }
+        $PyCandidates += @{ Exe = (Join-Segments $_.FullName @("dependencies", "python", "python")); Args = @() }
     }
 }
 $PyCandidates += @(
@@ -109,7 +127,7 @@ foreach ($c in $PyCandidates) {
 if ($Helper -and $Py) {
     Invoke-Native -Exe $Py -ArgList @("-X", "utf8", $Helper, "unregister", "--dsh-home", $DshHome)
     if ($script:LastNativeExit -ne 0) {
-        Write-Error "[chemsmith] ERROR: Failed to unregister ChemSmith from DSH profiles (exit code $script:LastNativeExit). Aborting uninstall before removing install directories."
+        [Console]::Error.WriteLine("[chemsmith] ERROR: Failed to unregister ChemSmith from DSH profiles (exit code $script:LastNativeExit). Aborting uninstall before removing install directories.")
         exit 1
     }
 } else {
@@ -132,10 +150,11 @@ if ($Helper -and $Py) {
         }
     }
     if ($hasChemsmithPatch) {
-        Write-Error "[chemsmith] ERROR: Python 3 or dsh_install_helper.py was not found, and chemsmith entries exist in cordis.patch.yml under $DshHome. Aborting uninstall to avoid leaving stale DSH configuration."
+        [Console]::Error.WriteLine("[chemsmith] ERROR: Python 3 or dsh_install_helper.py was not found, and chemsmith entries exist in cordis.patch.yml under $DshHome. Aborting uninstall to avoid leaving stale DSH configuration.")
         exit 1
     }
-    Write-Warning "Python or dsh_install_helper.py not found; please remove any '# BEGIN chemsmith' block from $DshHome\profiles\*\cordis.patch.yml if present."
+    $patchGlob = Join-Segments $DshHome @("profiles", "*", "cordis.patch.yml")
+    Write-Warning "Python or dsh_install_helper.py not found; please remove any '# BEGIN chemsmith' block from $patchGlob if present."
 }
 
 if (Test-Path $SkillDir) {
