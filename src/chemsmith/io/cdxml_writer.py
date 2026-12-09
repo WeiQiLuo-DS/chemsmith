@@ -354,7 +354,15 @@ def scene_to_cdxml_text(scene: AssembledScene) -> str:
                 )
                 nh_attr = ""
                 nh_spec = nd.get("num_h")
-                if has_special_bond or (nh_spec is not None and (el in (1, 5, 13, 31) or chg_v or rad_v or iso_v)):
+                if el > 0 and (
+                    has_special_bond
+                    or el in (1, 5, 13, 31)
+                    or (el not in (6, 7, 8, 9, 15, 16, 17, 35, 53))
+                    or len(inc_bds) == 0
+                    or chg_v
+                    or rad_v
+                    or iso_v
+                ):
                     if nh_spec is not None:
                         nh_val = max(0, int(nh_spec))
                     else:
@@ -368,7 +376,11 @@ def scene_to_cdxml_text(scene: AssembledScene) -> str:
                         if el == 1 and chg_v > 0:
                             nh_val = 0
                         elif el == 6:
-                            nh_val = max(0, int(round(4 - abs(chg_v) - rad_v - bo_s))) if (chg_v or rad_v or iso_v or has_special_bond) else 0
+                            nh_val = (
+                                max(0, int(round(4 - abs(chg_v) - rad_v - bo_s)))
+                                if (chg_v or rad_v or iso_v or has_special_bond or len(inc_bds) == 0)
+                                else 0
+                            )
                         elif el in (5, 13, 31) and chg_v < 0:
                             nh_val = max(0, int(round(3 - chg_v - bo_s - rad_v)))
                         elif sh:
@@ -427,14 +439,23 @@ def scene_to_cdxml_text(scene: AssembledScene) -> str:
             bz = normal_bond_z[ksort]
             b_xml = node_xml_ids[bd["b"]]
             e_xml = node_xml_ids[bd["e"]]
+            b_kind = str(bd.get("kind", "") or "").lower()
             ord_v = float(bd.get("order", 1.0))
-            if ord_v == 1.5:
+            disp = bd.get("display") or ""
+            if b_kind == "hbond":
+                ord_attr = ' Order="hydrogen"'
+                if not disp:
+                    disp = "Dash"
+            elif b_kind == "dative":
+                ord_attr = ' Order="dative"'
+            elif b_kind == "ionic":
+                ord_attr = ' Order="ionic"'
+            elif ord_v == 1.5:
                 ord_attr = ' Order="1.5"'
             elif ord_v in (2.0, 3.0):
                 ord_attr = f' Order="{int(ord_v)}"'
             else:
                 ord_attr = ""
-            disp = bd.get("display") or ""
             disp_attr = f' Display="{disp}"' if disp else ""
             dpos = bd.get("double_position") or ""
             dpos_attr = f' DoublePosition="{dpos}"' if dpos in ("Center", "Left", "Right") else ""

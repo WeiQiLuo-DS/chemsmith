@@ -448,6 +448,64 @@ class TestAuditAndMidtermRegressions(unittest.TestCase):
             self.assertEqual(proc.returncode, 0, proc.stderr)
             self.assertIn("EXIT=1", proc.stdout)
 
+    def test_installer_v2_pip_helper_no_proxy_star_and_wall_timeout(self) -> None:
+        import importlib.util
+        import subprocess
+        import urllib.request
+
+        spec = importlib.util.spec_from_file_location("dsh_install_helper", str(HELPER_PATH))
+        mod = importlib.util.module_from_spec(spec)
+        assert spec and spec.loader
+        spec.loader.exec_module(mod)
+
+        # 1. Domestic mirror env sets NO_PROXY="*" / no_proxy="*" and strips proxy env vars
+        with mock.patch.dict(os.environ, {"HTTP_PROXY": "http://127.0.0.1:7897", "HTTPS_PROXY": "http://127.0.0.1:7897", "ALL_PROXY": "socks5://127.0.0.1:7897"}):
+            env_dom = mod._build_mirror_env(bypass_proxy=True)
+            self.assertEqual(env_dom["NO_PROXY"], "*")
+            self.assertEqual(env_dom["no_proxy"], "*")
+            for k in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"):
+                self.assertNotIn(k, env_dom)
+            env_def = mod._build_mirror_env(bypass_proxy=False)
+            self.assertEqual(env_def.get("HTTPS_PROXY"), "http://127.0.0.1:7897")
+
+        # 2. Windows urllib proxy_bypass respects NO_PROXY="*"
+        with mock.patch.dict(os.environ, {"NO_PROXY": "*", "no_proxy": "*"}):
+            self.assertTrue(urllib.request.proxy_bypass("pypi.tuna.tsinghua.edu.cn"))
+
+        # 3. Two-step args include setuptools in Step A, --no-deps & --no-build-isolation in Step B, and omit '--progress-bar off'
+        deps_args, pkg_args = mod._build_pip_step_args(Path("python"), ROOT, mod._MIRRORS[0])
+        self.assertIn("setuptools>=68.0", deps_args)
+        self.assertIn("rdkit>=2023.9", deps_args)
+        self.assertIn("--prefer-binary", deps_args)
+        self.assertNotIn("--progress-bar", deps_args)
+        self.assertIn("--no-deps", pkg_args)
+        self.assertIn("--no-build-isolation", pkg_args)
+
+        # 4. TimeoutExpired on mirror 1 cleanly falls back to mirror 2 and succeeds
+        calls = []
+
+        def fake_run(cmd, **kwargs):
+            calls.append((cmd, kwargs))
+            # Probe command -> non-zero so it tests mirrors
+            if "-c" in cmd:
+                return mock.MagicMock(returncode=1)
+            # First mirror deps step raises TimeoutExpired
+            if len([c for c, _ in calls if "pip" in c and "--prefer-binary" in c]) == 1:
+                raise subprocess.TimeoutExpired(cmd, kwargs.get("timeout", 180))
+            return mock.MagicMock(returncode=0)
+
+        with mock.patch.object(mod, "_rank_mirrors", return_value=list(mod._MIRRORS)):
+            with mock.patch.object(mod.subprocess, "run", side_effect=fake_run):
+                rc = mod.pip_install(Path("python"), ROOT, wall_timeout=45)
+        self.assertEqual(rc, 0)
+        pip_deps_calls = [c for c, _ in calls if "pip" in c and "--prefer-binary" in c]
+        self.assertEqual(len(pip_deps_calls), 2)
+
+        # 5. Version tag present in install.ps1 & install.sh
+        for name in ("install.ps1", "install.sh"):
+            self.assertIn("# chemsmith-installer v2", (ROOT / name).read_text(encoding="utf-8"))
+
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

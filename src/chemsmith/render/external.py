@@ -42,6 +42,13 @@ def _run_hook(env_var: str, src: Path, dst: Path) -> Dict[str, Any]:
             "ok": False,
             "error": f"{env_var} exited with code {proc.returncode}: {proc.stderr.strip() or proc.stdout.strip()}",
         }
+    if not dst.is_file() or dst.stat().st_size <= 0:
+        return {
+            "ok": False,
+            "reason": "external_output_missing",
+            "returncode": 0,
+            "error": f"{env_var} exited with code 0 but output file is missing or empty: {dst}",
+        }
     return {"ok": True, "path": str(dst)}
 
 

@@ -1328,15 +1328,21 @@ def _assemble_multi_scaffolds(
             return role_name, ((loc_deg,), is_vert_fur), ((-site.dir_vec[0], -site.dir_vec[1]),)
         return role_name, ((loc_deg,), False), ((-site.dir_vec[0], -site.dir_vec[1]),)
 
-    def _wing_angle_cands(f_lobes: Tuple[float, ...], is_axial: bool, is_unpinned_c6: bool) -> Tuple[Tuple[float, int], ...]:
+    def _wing_angle_cands(
+        f_lobes: Tuple[float, ...],
+        is_axial: bool,
+        is_unpinned_c6: bool,
+        relief_mode: bool = False,
+    ) -> Tuple[Tuple[float, int], ...]:
         if is_unpinned_c6:
             return tuple((f_lobes[0] + d, 0) for d in (0.0, -14.0, +14.0, -28.0, +28.0, -45.0, +45.0))
         if is_axial:
             return tuple((f_lobes[0] + d, 0) for d in (0.0, -8.0, +8.0, -15.0, +15.0, -18.0, +18.0))
         cands: List[Tuple[float, int]] = []
         seen_a: Set[int] = set()
+        deltas = (0.0, -14.0, +14.0, -26.0, +26.0) if relief_mode else (0.0, -12.0, +12.0, -22.0, +22.0)
         for l_idx, base_a in enumerate(f_lobes):
-            for d in (0.0, -12.0, +12.0, -22.0, +22.0):
+            for d in deltas:
                 ang = base_a + d
                 key = round(ang * 2)
                 if key not in seen_a:
@@ -1347,6 +1353,7 @@ def _assemble_multi_scaffolds(
     def _solve_from_root(
         locked_list: List[LockedSubgraph],
         root_rot_deg: float,
+        relief_mode: bool = False,
     ) -> Tuple[bool, EnergyReport, Dict[str, Tuple[float, float]], Dict[Tuple[str, str], Dict[str, Any]], List[Any], Dict[Tuple[str, str], int], Dict[str, Dict[str, Any]]]:
         local_h_map: Dict[str, Dict[str, Any]] = {}
         local_adj: Dict[str, List[str]] = {k: list(v) for k, v in adj.items()}
@@ -1652,13 +1659,15 @@ def _assemble_multi_scaffolds(
                 fixed_rot_rad = placed_rot[fixed_i]
                 _, (f_lobes, fixed_is_ax), fixed_opp_local = _site_lobes_and_opp(fixed_lk, fixed_site)
                 _, (m_lobes, moving_is_ax), moving_opp_local = _site_lobes_and_opp(moving_lk, moving_site)
-                f_ang_cands = _wing_angle_cands(f_lobes, fixed_is_ax, fixed_site.is_up is None)
-                m_ang_cands = _wing_angle_cands(m_lobes, moving_is_ax, moving_site.is_up is None)
+                f_ang_cands = _wing_angle_cands(f_lobes, fixed_is_ax, fixed_site.is_up is None, relief_mode=relief_mode)
+                m_ang_cands = _wing_angle_cands(m_lobes, moving_is_ax, moving_site.is_up is None, relief_mode=relief_mode)
                 f_lobe_vecs_loc = tuple((math.cos(math.radians(a)), math.sin(math.radians(a))) for a in f_lobes)
                 m_lobe_vecs_loc = tuple((math.cos(math.radians(a)), math.sin(math.radians(a))) for a in m_lobes)
                 fixed_exts = ring_ext_angles(fixed_lk, fixed_c, fixed_rot_rad)
 
-                if horizontal_only:
+                if relief_mode:
+                    rot_candidates = [-30.0, 30.0, -55.0, 55.0, -90.0, 90.0, 150.0, -150.0, 0.0, 180.0]
+                elif horizontal_only:
                     rot_candidates = [0.0, 180.0]
                 else:
                     rot_candidates = [0.0, 180.0, -90.0, +90.0, -45.0, +45.0, -135.0, +135.0]
@@ -1689,10 +1698,18 @@ def _assemble_multi_scaffolds(
                             r_xy = (p_c6[0] + math.cos(math.radians(r_ang)) * bond_len, p_c6[1] + math.sin(math.radians(r_ang)) * bond_len)
                             fixed_c6_states.append((c6_sub, r_xy, 0.10))
 
-                fixed_lens = (1.00, 1.15, 0.85, 1.28, 1.40)
-                moving_lens = (0.85, 1.00, 1.15, 0.75, 1.28) if moving_is_donor else (1.00, 1.15, 0.85, 1.28, 1.40)
-                both_ax = fixed_is_ax and moving_is_ax
-                max_v = 152.0 if both_ax else 168.0
+                if relief_mode:
+                    fixed_lens = (1.00, 1.15, 1.28, 1.45, 1.60)
+                    moving_lens = (1.00, 1.15, 1.28, 1.45, 1.60)
+                    both_ax = fixed_is_ax and moving_is_ax
+                    max_v = 158.0 if both_ax else 168.0
+                    lobe_margin = 0.05
+                else:
+                    fixed_lens = (1.00, 1.15, 0.85, 1.28, 1.40)
+                    moving_lens = (0.85, 1.00, 1.15, 0.75, 1.28) if moving_is_donor else (1.00, 1.15, 0.85, 1.28, 1.40)
+                    both_ax = fixed_is_ax and moving_is_ax
+                    max_v = 152.0 if both_ax else 168.0
+                    lobe_margin = 0.25
 
                 # Precompute rotated moving points & label boxes once per candidate rotation
                 rot_cache: Dict[float, Tuple[float, Dict[str, Tuple[float, float]], List[Tuple[str, str, Tuple[float, float, float, float]]], List[Tuple[str, str]], float, Tuple[float, ...], Tuple[float, float]]] = {}
@@ -1735,9 +1752,9 @@ def _assemble_multi_scaffolds(
                     dot_fs = max(v_f_loc[0] * lv[0] + v_f_loc[1] * lv[1] for lv in f_lobe_vecs_loc)
                     if fixed_opp_local is not None:
                         dot_fo = max(v_f_loc[0] * ov[0] + v_f_loc[1] * ov[1] for ov in fixed_opp_local)
-                        if dot_fs <= dot_fo + 0.25:
+                        if dot_fs <= dot_fo + lobe_margin:
                             return None
-                    elif dot_fs < 0.25:
+                    elif dot_fs < lobe_margin:
                         return None
 
                     m_loc_ang = m_w_ang - rot_rad
@@ -1745,9 +1762,9 @@ def _assemble_multi_scaffolds(
                     dot_ms = max(v_m_loc[0] * lv[0] + v_m_loc[1] * lv[1] for lv in m_lobe_vecs_loc)
                     if moving_opp_local is not None:
                         dot_mo = max(v_m_loc[0] * ov[0] + v_m_loc[1] * ov[1] for ov in moving_opp_local)
-                        if dot_ms <= dot_mo + 0.25:
+                        if dot_ms <= dot_mo + lobe_margin:
                             return None
-                    elif dot_ms < 0.25:
+                    elif dot_ms < lobe_margin:
                         return None
 
                     ux_f, uy_f = math.cos(f_w_ang), math.sin(f_w_ang)
@@ -1884,11 +1901,40 @@ def _assemble_multi_scaffolds(
 
                     for f_ang_loc, f_lidx in f_ang_cands:
                         f_w_ang = math.radians(f_ang_loc) + fixed_rot_rad
-                        for f_len in fixed_lens:
-                            for rot_deg in rot_candidates:
-                                rot_rad = math.radians(rot_deg)
-                                for m_ang_loc, m_lidx in m_ang_cands:
-                                    m_w_ang = math.radians(m_ang_loc) + rot_rad
+                        if is_collinear_with_ring(f_w_ang, fixed_exts, min_sep_deg=16.0):
+                            continue
+                        f_loc_ang = f_w_ang - fixed_rot_rad
+                        v_f_loc = (math.cos(f_loc_ang), math.sin(f_loc_ang))
+                        dot_fs_chk = max(v_f_loc[0] * lv[0] + v_f_loc[1] * lv[1] for lv in f_lobe_vecs_loc)
+                        if fixed_opp_local is not None:
+                            dot_fo_chk = max(v_f_loc[0] * ov[0] + v_f_loc[1] * ov[1] for ov in fixed_opp_local)
+                            if dot_fs_chk <= dot_fo_chk + lobe_margin:
+                                continue
+                        elif dot_fs_chk < lobe_margin:
+                            continue
+                        ux_f_chk, uy_f_chk = math.cos(f_w_ang), math.sin(f_w_ang)
+                        for rot_deg in rot_candidates:
+                            rot_rad = math.radians(rot_deg)
+                            moving_exts_chk = rot_cache[rot_deg][5]
+                            for m_ang_loc, m_lidx in m_ang_cands:
+                                m_w_ang = math.radians(m_ang_loc) + rot_rad
+                                if is_collinear_with_ring(m_w_ang, moving_exts_chk, min_sep_deg=16.0):
+                                    continue
+                                m_loc_ang = m_w_ang - rot_rad
+                                v_m_loc = (math.cos(m_loc_ang), math.sin(m_loc_ang))
+                                dot_ms_chk = max(v_m_loc[0] * lv[0] + v_m_loc[1] * lv[1] for lv in m_lobe_vecs_loc)
+                                if moving_opp_local is not None:
+                                    dot_mo_chk = max(v_m_loc[0] * ov[0] + v_m_loc[1] * ov[1] for ov in moving_opp_local)
+                                    if dot_ms_chk <= dot_mo_chk + lobe_margin:
+                                        continue
+                                elif dot_ms_chk < lobe_margin:
+                                    continue
+                                ux_m_chk, uy_m_chk = math.cos(m_w_ang), math.sin(m_w_ang)
+                                cos_v_chk = max(-1.0, min(1.0, (-ux_f_chk) * (-ux_m_chk) + (-uy_f_chk) * (-uy_m_chk)))
+                                v_deg_chk = math.degrees(math.acos(cos_v_chk))
+                                if not (55.0 <= v_deg_chk <= max_v):
+                                    continue
+                                for f_len in fixed_lens:
                                     for m_len in moving_lens:
                                         scored = _score_pose(
                                             existing_atoms, existing_boxes_full, existing_boxes, placed_bonds,
@@ -1902,7 +1948,16 @@ def _assemble_multi_scaffolds(
                                                 f_w_ang, f_len, f_lidx, m_w_ang, m_len, m_lidx, rot_deg, c6_pen,
                                             )
 
-                assert best_tuple is not None
+                if best_tuple is None:
+                    return (
+                        False,
+                        EnergyReport(total=1e9, terms={}, hotspots=[{"energy": 1e9, "code": "no_pose"}]),
+                        c_coords,
+                        c_bstyles,
+                        c_cross,
+                        c_zov,
+                        local_h_map,
+                    )
                 (
                     best_bridge_xy, best_cand_pts, rot_rad, c6_sub_ov, c6_xy_ov,
                     ex_at, ex_bxf, ex_bx, pl_bd,
@@ -2056,6 +2111,45 @@ def _assemble_multi_scaffolds(
                 break
 
     assert best_overall is not None
+    has_branched_acceptor = any(len(sites) >= 2 for sites in acc_sites_per_scaffold.values())
+    if (not best_overall[0]) and has_branched_acceptor:
+        branched_donors = [
+            don_i
+            for acc_i, _, _, don_i, _ in edges
+            if len(acc_sites_per_scaffold[acc_i]) >= 2
+            and scaffold_hits[don_i][1].plugin_name == "pyranose"
+            and "view" not in intent.orientations.get(scaffold_hits[don_i][1].match_id, {})
+        ]
+        relief_vcfgs: List[Dict[int, str]] = list(view_configs)
+        for di_b in branched_donors[:2]:
+            for base_vc in list(view_configs)[:2]:
+                nvc = {**base_vc, di_b: "x_flip"}
+                if nvc not in relief_vcfgs:
+                    relief_vcfgs.append(nvc)
+        if len(branched_donors) >= 2:
+            for base_vc in list(view_configs)[:2]:
+                nvc = {**base_vc, branched_donors[0]: "x_flip", branched_donors[1]: "x_flip"}
+                if nvc not in relief_vcfgs:
+                    relief_vcfgs.append(nvc)
+        for vcfg in relief_vcfgs:
+            locked_for_cfg = []
+            for idx, (plug, m) in enumerate(scaffold_hits):
+                opts = dict(intent.orientations.get(m.match_id, {}))
+                if idx in vcfg:
+                    opts["view"] = vcfg[idx]
+                locked_for_cfg.append(plug.layout_2d(ir, m, bond_len=bond_len, options=opts))
+            for rr in root_rot_list:
+                cand = _solve_from_root(locked_for_cfg, rr, relief_mode=True)
+                fur_bonus = 0.8 if any(v == "left_anomer" for v in vcfg.values()) else 0.0
+                cand_key = (1 if cand[0] else 0, -(cand[1].total - fur_bonus))
+                if cand_key > best_key:
+                    best_key = cand_key
+                    best_overall = cand
+                if cand[0] and not cand[1].hotspots:
+                    break
+            if best_overall[0] and not best_overall[1].hotspots:
+                break
+
     chosen_ok, final_rep, c_coords, c_bstyles, c_cross, c_zov, win_h_map = best_overall
     coords.update(c_coords)
     bond_styles.update(c_bstyles)

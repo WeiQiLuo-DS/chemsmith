@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8" ?>
 <!DOCTYPE CDXML SYSTEM "http://www.cambridgesoft.com/xml/cdxml.dtd" >
-<CDXML CreationProgram="chemsmith" BondLength="24.00" LabelFont="3" LabelSize="13.0" CaptionFont="3" CaptionSize="13.0" LineWidth="1.40" BoldWidth="3.30" BondSpacing="17" HashSpacing="4.80" MarginWidth="1.90" color="3" bgcolor="2" BoundingBox="40.00 40.00 701.31 680.00">
+<CDXML CreationProgram="chemsmith" BondLength="24.00" LabelFont="3" LabelSize="13.0" CaptionFont="3" CaptionSize="13.0" LineWidth="1.40" BoldWidth="3.30" BondSpacing="17" HashSpacing="4.80" MarginWidth="1.90" color="3" bgcolor="2" BoundingBox="40.00 40.00 708.59 680.00">
 <colortable>
   <color r="1.0000" g="1.0000" b="1.0000"/>
   <color r="0.0000" g="0.0000" b="0.0000"/>
@@ -31,95 +31,123 @@
   <font id="4" charset="iso-8859-1" name="Times New Roman"/>
   <font id="7" charset="x-mac-roman" name="Symbol"/>
 </fonttable>
-<page id="100" BoundingBox="0 0 741.31 720.00" Width="741.31" Height="720.00" HeaderPosition="36" FooterPosition="36" DrawingSpace="poster">
-  <graphic id="101" Z="1" GraphicType="Rectangle" RectangleType="Filled" FillType="Solid" BoundingBox="157.31 271.82 567.23 297.17" color="16" LineWidth="0.00"/>
-  <graphic id="102" Z="2" GraphicType="Line" BoundingBox="141.71 252.25 239.65 252.25" color="15" LineWidth="1.60"/>
-  <graphic id="103" Z="3" GraphicType="Line" BoundingBox="484.89 252.25 582.83 252.25" color="15" LineWidth="1.60"/>
-  <graphic id="104" Z="4" GraphicType="Line" BoundingBox="141.71 252.25 141.71 318.77" color="15" LineWidth="1.60"/>
-  <graphic id="105" Z="5" GraphicType="Line" BoundingBox="582.83 252.25 582.83 318.77" color="15" LineWidth="1.60"/>
-  <graphic id="106" Z="6" GraphicType="Line" BoundingBox="141.71 318.77 582.83 318.77" color="15" LineWidth="1.60"/>
-  <fragment id="138">
-    <n id="139" p="103.38 126.75" Z="7" Element="8"/>
-    <n id="140" p="196.72 123.50" Z="8" Element="8"/>
-    <n id="141" p="213.60 140.56" Z="9"/>
-    <n id="142" p="236.82 134.47" Z="10"/>
-    <n id="143" p="253.70 151.53" Z="11"/>
-    <n id="144" p="247.36 174.68" Z="12"/>
-    <n id="145" p="224.15 180.77" Z="13"/>
-    <n id="146" p="207.27 163.71" Z="14"/>
-    <n id="147" p="150.43 123.51" Z="15"/>
-    <n id="148" p="161.74 144.68" Z="16" Element="8"/>
-    <n id="149" p="127.21 129.59" Z="17"/>
-    <n id="150" p="115.21 107.09" Z="18"/>
-    <n id="151" p="92.00 113.18" Z="19" Element="8"/>
-    <n id="152" p="138.29 113.17" Z="20"/>
-    <n id="153" p="126.99 92.00" Z="21"/>
-    <n id="154" p="102.99 92.00" Z="22" Element="8"/>
-    <n id="155" p="161.51 107.09" Z="23" Element="8"/>
-    <n id="156" p="173.51 129.59" Z="24"/>
-    <b id="107" Z="25" B="139" E="149"/>
-    <b id="108" Z="26" B="150" E="149" Display="WedgeBegin"/>
-    <b id="109" Z="27" B="150" E="151"/>
-    <b id="110" Z="28" B="152" E="150"/>
-    <b id="111" Z="29" B="152" E="153"/>
+<page id="100" BoundingBox="0 0 748.59 720.00" Width="748.59" Height="720.00" HeaderPosition="36" FooterPosition="36" DrawingSpace="poster">
+  <graphic id="101" Z="1" GraphicType="Rectangle" RectangleType="Filled" FillType="Solid" BoundingBox="99.60 347.87 639.48 370.30" color="22" LineWidth="0.00"/>
+  <graphic id="102" Z="2" GraphicType="Rectangle" RectangleType="Filled" FillType="Solid" BoundingBox="99.60 271.82 639.48 297.17" color="16" LineWidth="0.00"/>
+  <graphic id="103" Z="3" GraphicType="Line" BoundingBox="84.00 252.25 246.92 252.25" color="15" LineWidth="1.60"/>
+  <graphic id="104" Z="4" GraphicType="Line" BoundingBox="492.16 252.25 655.08 252.25" color="15" LineWidth="1.60"/>
+  <graphic id="105" Z="5" GraphicType="Line" BoundingBox="84.00 252.25 84.00 416.27" color="15" LineWidth="1.60"/>
+  <graphic id="106" Z="6" GraphicType="Line" BoundingBox="655.08 252.25 655.08 416.27" color="15" LineWidth="1.60"/>
+  <graphic id="107" Z="7" GraphicType="Line" BoundingBox="84.00 416.27 655.08 416.27" color="15" LineWidth="1.60"/>
+  <fragment id="139">
+    <n id="140" p="110.66 126.75" Z="8" Element="8"/>
+    <n id="141" p="204.00 123.50" Z="9" Element="8"/>
+    <n id="142" p="220.88 140.56" Z="10"/>
+    <n id="143" p="244.09 134.47" Z="11"/>
+    <n id="144" p="260.97 151.53" Z="12"/>
+    <n id="145" p="254.64 174.68" Z="13"/>
+    <n id="146" p="231.42 180.77" Z="14"/>
+    <n id="147" p="214.54 163.71" Z="15"/>
+    <n id="148" p="157.71 123.51" Z="16"/>
+    <n id="149" p="169.01 144.68" Z="17" Element="8"/>
+    <n id="150" p="134.49 129.59" Z="18"/>
+    <n id="151" p="122.49 107.09" Z="19"/>
+    <n id="152" p="99.27 113.18" Z="20" Element="8"/>
+    <n id="153" p="145.56 113.17" Z="21"/>
+    <n id="154" p="134.26 92.00" Z="22"/>
+    <n id="155" p="110.26 92.00" Z="23" Element="8"/>
+    <n id="156" p="168.78 107.09" Z="24" Element="8"/>
+    <n id="157" p="180.78 129.59" Z="25"/>
+    <b id="108" Z="26" B="140" E="150"/>
+    <b id="109" Z="27" B="151" E="150" Display="WedgeBegin"/>
+    <b id="110" Z="28" B="151" E="152"/>
+    <b id="111" Z="29" B="153" E="151"/>
     <b id="112" Z="30" B="153" E="154"/>
-    <b id="113" Z="31" B="155" E="152"/>
-    <b id="114" Z="32" B="156" E="155"/>
-    <b id="115" Z="33" B="156" E="140"/>
-    <b id="116" Z="34" B="140" E="141"/>
-    <b id="117" Z="35" B="141" E="142" Order="2"/>
-    <b id="118" Z="36" B="142" E="143"/>
-    <b id="119" Z="37" B="143" E="144" Order="2"/>
-    <b id="120" Z="38" B="144" E="145"/>
-    <b id="121" Z="39" B="145" E="146" Order="2"/>
-    <b id="122" Z="40" B="147" E="156" Display="WedgeEnd"/>
-    <b id="123" Z="41" B="147" E="148"/>
-    <b id="124" Z="43" B="149" E="147" Display="Bold"/>
-    <b id="125" Z="42" B="146" E="141"/>
+    <b id="113" Z="31" B="154" E="155"/>
+    <b id="114" Z="32" B="156" E="153"/>
+    <b id="115" Z="33" B="157" E="156"/>
+    <b id="116" Z="34" B="157" E="141"/>
+    <b id="117" Z="35" B="141" E="142"/>
+    <b id="118" Z="36" B="142" E="143" Order="2"/>
+    <b id="119" Z="37" B="143" E="144"/>
+    <b id="120" Z="38" B="144" E="145" Order="2"/>
+    <b id="121" Z="39" B="145" E="146"/>
+    <b id="122" Z="40" B="146" E="147" Order="2"/>
+    <b id="123" Z="41" B="148" E="157" Display="WedgeEnd"/>
+    <b id="124" Z="42" B="148" E="149"/>
+    <b id="125" Z="44" B="150" E="148" Display="Bold"/>
+    <b id="126" Z="43" B="147" E="142"/>
   </fragment>
-  <fragment id="157">
-    <n id="158" p="542.59 147.64" Z="44"/>
-    <n id="159" p="518.76 144.79" Z="45" Element="8"/>
-    <n id="160" p="565.81 141.55" Z="46"/>
-    <n id="161" p="577.11 162.72" Z="47" Element="8"/>
-    <n id="162" p="612.10 141.54" Z="48" NodeType="Fragment" NeedsClean="yes" color="3" LabelJustification="Left">
-      <fragment id="170">
-        <n id="171" p="588.89 147.64" Z="68" NodeType="ExternalConnectionPoint" ExternalConnectionNum="1"/>
-        <n id="172" p="612.10 141.54" Z="69" Element="8"/>
-        <n id="173" p="618.43 118.39" Z="70" Element="6"/>
-        <b id="174" Z="71" B="171" E="172"/>
+  <fragment id="158">
+    <n id="159" p="549.87 147.64" Z="45"/>
+    <n id="160" p="526.03 144.79" Z="46" Element="8"/>
+    <n id="161" p="573.09 141.55" Z="47"/>
+    <n id="162" p="584.39 162.72" Z="48" Element="8"/>
+    <n id="163" p="619.38 141.54" Z="49" NodeType="Fragment" NeedsClean="yes" color="3" LabelJustification="Left">
+      <fragment id="171">
+        <n id="172" p="596.16 147.64" Z="69" NodeType="ExternalConnectionPoint" ExternalConnectionNum="1"/>
+        <n id="173" p="619.38 141.54" Z="70" Element="8"/>
+        <n id="174" p="625.70 118.39" Z="71" Element="6"/>
         <b id="175" Z="72" B="172" E="173"/>
+        <b id="176" Z="73" B="173" E="174"/>
       </fragment>
-      <t p="607.03 146.61" Justification="Left" LabelJustification="Left"><s font="3" size="13.0" color="3">OMe</s></t>
+      <t p="614.31 146.61" Justification="Left" LabelJustification="Left"><s font="3" size="13.0" color="3">OMe</s></t>
     </n>
-    <n id="163" p="588.89 147.64" Z="49"/>
-    <n id="164" p="576.89 125.13" Z="50" Element="8"/>
-    <n id="165" p="553.67 131.22" Z="51"/>
-    <n id="166" p="542.36 110.05" Z="52"/>
-    <n id="167" p="518.36 110.05" Z="53" Element="8"/>
-    <n id="168" p="530.59 125.13" Z="54"/>
-    <n id="169" p="507.38 131.22" Z="55" Element="8"/>
-    <b id="126" Z="56" B="162" E="163"/>
+    <n id="164" p="596.16 147.64" Z="50"/>
+    <n id="165" p="584.16 125.13" Z="51" Element="8"/>
+    <n id="166" p="560.94 131.22" Z="52"/>
+    <n id="167" p="549.64 110.05" Z="53"/>
+    <n id="168" p="525.64 110.05" Z="54" Element="8"/>
+    <n id="169" p="537.87 125.13" Z="55"/>
+    <n id="170" p="514.65 131.22" Z="56" Element="8"/>
     <b id="127" Z="57" B="163" E="164"/>
     <b id="128" Z="58" B="164" E="165"/>
     <b id="129" Z="59" B="165" E="166"/>
     <b id="130" Z="60" B="166" E="167"/>
-    <b id="131" Z="61" B="165" E="168"/>
-    <b id="132" Z="62" B="168" E="169"/>
-    <b id="133" Z="63" B="168" E="158" Display="WedgeBegin"/>
-    <b id="134" Z="64" B="158" E="159"/>
-    <b id="135" Z="67" B="158" E="160" Display="Bold"/>
-    <b id="136" Z="65" B="160" E="161"/>
-    <b id="137" Z="66" B="160" E="163" Display="WedgeEnd"/>
+    <b id="131" Z="61" B="167" E="168"/>
+    <b id="132" Z="62" B="166" E="169"/>
+    <b id="133" Z="63" B="169" E="170"/>
+    <b id="134" Z="64" B="169" E="159" Display="WedgeBegin"/>
+    <b id="135" Z="65" B="159" E="160"/>
+    <b id="136" Z="68" B="159" E="161" Display="Bold"/>
+    <b id="137" Z="66" B="161" E="162"/>
+    <b id="138" Z="67" B="161" E="164" Display="WedgeEnd"/>
   </fragment>
-  <arrow id="176" Z="73" Tail3D="292.10 136.38 0" Head3D="468.98 136.38 0" ArrowheadHead="Full" ArrowheadType="Solid" HeadSize="1000" LineWidth="1.50" color="3"/>
-  <t id="177" Z="74" p="172.85 204.12" CaptionJustification="Center" Justification="Center" LabelJustification="Center"><s font="3" size="13.0" face="1" color="3">Model Phenyl </s><s font="7" size="13.0" face="1" color="3">b</s><s font="3" size="13.0" face="1" color="3">-Glycoside</s></t>
-  <t id="178" Z="75" p="380.54 127.93" CaptionJustification="Center" Justification="Center" LabelJustification="Center"><s font="3" size="13.0" color="3">Catalyst (5 mol%)</s></t>
-  <t id="179" Z="76" p="380.54 153.93" CaptionJustification="Center" Justification="Center" LabelJustification="Center"><s font="3" size="13.0" color="3">Solvent, T (°C), 12 h</s></t>
-  <t id="180" Z="77" p="569.95 186.07" CaptionJustification="Center" Justification="Center" LabelJustification="Center"><s font="3" size="13.0" face="1" color="3">Methyl Glycoside Product</s></t>
-  <t id="181" Z="78" p="362.27 257.18" CaptionJustification="Center" Justification="Center" LabelJustification="Center"><s font="3" size="14.5" face="1" color="13">Condition Screening Summary</s></t>
-  <t id="182" Z="79" p="186.51 288.79" CaptionJustification="Center" Justification="Center" LabelJustification="Center"><s font="3" size="13.0" face="1" color="3">Entry</s></t>
-  <t id="183" Z="80" p="357.47 288.79" CaptionJustification="Center" Justification="Center" LabelJustification="Center"><s font="3" size="13.0" face="1" color="13">Deviation from standard conditions</s></t>
-  <t id="184" Z="81" p="533.23 288.79" CaptionJustification="Center" Justification="Center" LabelJustification="Center"><s font="3" size="13.0" face="1" color="3">Yield</s><s font="3" size="13.0" face="65" color="3">a</s></t>
+  <arrow id="177" Z="74" Tail3D="299.37 136.38 0" Head3D="476.25 136.38 0" ArrowheadHead="Full" ArrowheadType="Solid" HeadSize="1000" LineWidth="1.50" color="3"/>
+  <t id="178" Z="75" p="180.12 204.12" CaptionJustification="Center" Justification="Center" LabelJustification="Center"><s font="3" size="13.0" face="1" color="3">Model Phenyl </s><s font="7" size="13.0" face="1" color="3">b</s><s font="3" size="13.0" face="1" color="3">-Glycoside</s></t>
+  <t id="179" Z="76" p="387.81 127.93" CaptionJustification="Center" Justification="Center" LabelJustification="Center"><s font="3" size="13.0" color="3">Catalyst (5 mol%)</s></t>
+  <t id="180" Z="77" p="387.81 153.93" CaptionJustification="Center" Justification="Center" LabelJustification="Center"><s font="3" size="13.0" color="3">Solvent, T (°C), 12 h</s></t>
+  <t id="181" Z="78" p="577.23 186.07" CaptionJustification="Center" Justification="Center" LabelJustification="Center"><s font="3" size="13.0" face="1" color="3">Methyl Glycoside Product</s></t>
+  <t id="182" Z="79" p="369.54 257.18" CaptionJustification="Center" Justification="Center" LabelJustification="Center"><s font="3" size="14.5" face="1" color="13">Condition Screening Summary</s></t>
+  <t id="183" Z="80" p="130.80 288.79" CaptionJustification="Center" Justification="Center" LabelJustification="Center"><s font="3" size="13.0" face="1" color="3">Entry</s></t>
+  <t id="184" Z="81" p="245.00 288.79" CaptionJustification="Center" Justification="Center" LabelJustification="Center"><s font="3" size="13.0" face="1" color="3">Catalyst</s></t>
+  <t id="185" Z="82" p="366.48 288.79" CaptionJustification="Center" Justification="Center" LabelJustification="Center"><s font="3" size="13.0" face="1" color="3">Solvent</s></t>
+  <t id="186" Z="83" p="438.96 288.79" CaptionJustification="Center" Justification="Center" LabelJustification="Center"><s font="3" size="13.0" face="1" color="3">Temp</s></t>
+  <t id="187" Z="84" p="518.72 288.79" CaptionJustification="Center" Justification="Center" LabelJustification="Center"><s font="3" size="13.0" face="1" color="3">Yield (%)</s></t>
+  <t id="188" Z="85" p="601.98 288.79" CaptionJustification="Center" Justification="Center" LabelJustification="Center"><s font="7" size="13.0" face="1" color="3">a</s><s font="3" size="13.0" face="1" color="3"> : </s><s font="7" size="13.0" face="1" color="3">b</s></t>
+  <t id="189" Z="86" p="130.80 315.06" CaptionJustification="Center" Justification="Center" LabelJustification="Center"><s font="3" size="12.5" color="3">1</s></t>
+  <t id="190" Z="87" p="245.00 315.06" CaptionJustification="Center" Justification="Center" LabelJustification="Center"><s font="3" size="12.5" color="3">TfOH (10 mol%)</s></t>
+  <t id="191" Z="88" p="366.48 315.06" CaptionJustification="Center" Justification="Center" LabelJustification="Center"><s font="3" size="12.5" color="3">CH</s><s font="3" size="12.5" face="32" color="3">2</s><s font="3" size="12.5" color="3">Cl</s><s font="3" size="12.5" face="32" color="3">2</s></t>
+  <t id="192" Z="89" p="438.96 315.06" CaptionJustification="Center" Justification="Center" LabelJustification="Center"><s font="3" size="12.5" color="3">0 °C</s></t>
+  <t id="193" Z="90" p="518.72 315.06" CaptionJustification="Center" Justification="Center" LabelJustification="Center"><s font="3" size="12.5" color="3">62</s></t>
+  <t id="194" Z="91" p="601.98 315.06" CaptionJustification="Center" Justification="Center" LabelJustification="Center"><s font="3" size="12.5" color="3">1 : 4</s></t>
+  <t id="195" Z="92" p="130.80 339.44" CaptionJustification="Center" Justification="Center" LabelJustification="Center"><s font="3" size="12.5" color="3">2</s></t>
+  <t id="196" Z="93" p="245.00 339.44" CaptionJustification="Center" Justification="Center" LabelJustification="Center"><s font="3" size="12.5" color="3">TMSOTf (5 mol%)</s></t>
+  <t id="197" Z="94" p="366.48 339.44" CaptionJustification="Center" Justification="Center" LabelJustification="Center"><s font="3" size="12.5" color="3">Et</s><s font="3" size="12.5" face="32" color="3">2</s><s font="3" size="12.5" color="3">O</s></t>
+  <t id="198" Z="95" p="438.96 339.44" CaptionJustification="Center" Justification="Center" LabelJustification="Center"><s font="3" size="12.5" color="3">-20 °C</s></t>
+  <t id="199" Z="96" p="518.72 339.44" CaptionJustification="Center" Justification="Center" LabelJustification="Center"><s font="3" size="12.5" color="3">78</s></t>
+  <t id="200" Z="97" p="601.98 339.44" CaptionJustification="Center" Justification="Center" LabelJustification="Center"><s font="3" size="12.5" color="3">5 : 1</s></t>
+  <t id="201" Z="98" p="130.80 363.81" CaptionJustification="Center" Justification="Center" LabelJustification="Center"><s font="3" size="12.5" face="1" color="19">3</s></t>
+  <t id="202" Z="99" p="245.00 363.81" CaptionJustification="Center" Justification="Center" LabelJustification="Center"><s font="3" size="12.5" face="1" color="19">Au(I)/AgOTf (2 mol%)</s></t>
+  <t id="203" Z="100" p="366.48 363.81" CaptionJustification="Center" Justification="Center" LabelJustification="Center"><s font="3" size="12.5" face="1" color="19">PhMe</s></t>
+  <t id="204" Z="101" p="438.96 363.81" CaptionJustification="Center" Justification="Center" LabelJustification="Center"><s font="3" size="12.5" face="1" color="19">rt</s></t>
+  <t id="205" Z="102" p="518.72 363.81" CaptionJustification="Center" Justification="Center" LabelJustification="Center"><s font="3" size="12.5" face="1" color="19">94</s></t>
+  <t id="206" Z="103" p="601.98 363.81" CaptionJustification="Center" Justification="Center" LabelJustification="Center"><s font="3" size="12.5" face="1" color="19">&gt;20 : 1</s></t>
+  <t id="207" Z="104" p="130.80 388.19" CaptionJustification="Center" Justification="Center" LabelJustification="Center"><s font="3" size="12.5" color="3">4</s></t>
+  <t id="208" Z="105" p="245.00 388.19" CaptionJustification="Center" Justification="Center" LabelJustification="Center"><s font="3" size="12.5" color="3">No catalyst</s></t>
+  <t id="209" Z="106" p="366.48 388.19" CaptionJustification="Center" Justification="Center" LabelJustification="Center"><s font="3" size="12.5" color="3">PhMe</s></t>
+  <t id="210" Z="107" p="438.96 388.19" CaptionJustification="Center" Justification="Center" LabelJustification="Center"><s font="3" size="12.5" color="3">rt</s></t>
+  <t id="211" Z="108" p="518.72 388.19" CaptionJustification="Center" Justification="Center" LabelJustification="Center"><s font="3" size="12.5" color="3">0</s></t>
+  <t id="212" Z="109" p="601.98 388.19" CaptionJustification="Center" Justification="Center" LabelJustification="Center"><s font="3" size="12.5" color="3">—</s></t>
 </page>
 </CDXML>

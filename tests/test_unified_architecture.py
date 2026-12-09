@@ -283,8 +283,11 @@ class TestUnifiedArchitecture(unittest.TestCase):
             for pat in hazard_patterns:
                 self.assertIsNone(pat.search(txt), f"security hazard pattern {pat.pattern!r} matched in {rel}")
             if rel in ("install.ps1", "install.sh"):
-                self.assertIn("--timeout", txt, f"missing --timeout guard in {rel}")
+                self.assertIn("pip-install", txt, f"missing pip-install delegation in {rel}")
+                self.assertIn("--wall-timeout", txt, f"missing --wall-timeout guard in {rel}")
                 self.assertIn("dsh-runtimes", txt, f"missing dsh-runtimes Python lookup in {rel}")
+            if rel == "scripts/dsh_install_helper.py":
+                self.assertIn("--timeout", txt, f"missing --timeout guard in {rel}")
                 self.assertIn("NO_PROXY", txt, f"missing NO_PROXY mirror bypass in {rel}")
             if rel.endswith(".sh"):
                 self.assertNotIn(b"\r\n", raw, f"CRLF line ending found in {rel}")

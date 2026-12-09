@@ -11,12 +11,12 @@ from rdkit import Chem
 from rdkit.Chem import rdDepictor, rdMolDescriptors
 from rdkit.Geometry import Point3D
 
-from ..core.ir import ChemIR, ir_from_rdkit, verify_ir
+from ..core.ir import ChemIR, _perm_parity, ir_from_rdkit, verify_ir
 from ..gates.identity_gate import (
     _ORD_TO_RDKIT,
     _chiral_tag_from_star,
     _find_simple_cycles,
-    _parse_order,
+    _parse_order_kind,
     _parse_xy,
 )
 from ..packs import PackBundle, load_packs
@@ -258,16 +258,19 @@ def _extract_single_fragment_graph(
                                     "element": int(sc.attrib.get("Element", "6")),
                                     "charge": int(sc.attrib.get("Charge", "0")),
                                     "isotope": int(sc.attrib["Isotope"]) if "Isotope" in sc.attrib else None,
+                                    "num_h": int(sc.attrib["NumHydrogens"]) if "NumHydrogens" in sc.attrib else None,
                                     "radical": _parse_radical(sc.attrib.get("Radical")),
                                     "custom_text": _node_label(sc) or None,
                                     "frag_idx": frag_idx,
                                 }
                         elif sc.tag == "b":
+                            b_ord, b_kind = _parse_order_kind(sc.attrib.get("Order"), sc.attrib.get("Display"))
                             sub_bonds.append({
                                 "id": f"{nid}__fb_{sc.attrib.get('id', '')}",
                                 "b": f"{nid}__f_{sc.attrib['B']}",
                                 "e": f"{nid}__f_{sc.attrib['E']}",
-                                "order": _parse_order(sc.attrib.get("Order")),
+                                "order": b_ord,
+                                "kind": b_kind,
                                 "display": sc.attrib.get("Display", ""),
                             })
                     int_attach = None
@@ -310,16 +313,19 @@ def _extract_single_fragment_graph(
                 "element": el_num,
                 "charge": int(child.attrib.get("Charge", "0")),
                 "isotope": int(child.attrib["Isotope"]) if "Isotope" in child.attrib else None,
+                "num_h": int(child.attrib["NumHydrogens"]) if "NumHydrogens" in child.attrib else None,
                 "radical": _parse_radical(child.attrib.get("Radical")),
                 "custom_text": lbl or None,
                 "frag_idx": frag_idx,
             }
         elif child.tag == "b":
+            b_ord, b_kind = _parse_order_kind(child.attrib.get("Order"), child.attrib.get("Display"))
             bonds.append({
                 "id": child.attrib.get("id", ""),
                 "b": child.attrib["B"],
                 "e": child.attrib["E"],
-                "order": _parse_order(child.attrib.get("Order")),
+                "order": b_ord,
+                "kind": b_kind,
                 "display": child.attrib.get("Display", ""),
             })
 
@@ -335,9 +341,98 @@ def _extract_single_fragment_graph(
     return nodes, clean_bonds, warnings
 
 
+def _resolve_ball_legend_stitches(
+    page: ET.Element,
+    nodes: Dict[str, Dict[str, Any]],
+    bonds: List[Dict[str, Any]],
+) -> List[Tuple[str, str, str]]:
+    """Detect ball-legend stub nodes in a fragment and stitch them to sphere attachment atoms on the page."""
+    stub_ids = [nid for nid, nd in nodes.items() if nd.get("custom_text") == "R" or nd.get("element") == 0]
+    if not stub_ids:
+        return []
+
+    spheres_on_page: List[Tuple[float, float, float]] = []
+    legend_boxes: List[Tuple[float, float, float, float]] = []
+    line_graphics: List[Tuple[float, float, float, float]] = []
+    for g in page.findall("graphic"):
+        gtype = g.attrib.get("GraphicType", "")
+        if gtype == "Oval":
+            ot = (g.attrib.get("OvalType") or "").lower()
+            ft = (g.attrib.get("FillType") or "").lower()
+            if "shaded" in ot or "shaded" in ft:
+                cx, cy = _parse_xy(g.attrib.get("Center3D"))
+                mx, my = _parse_xy(g.attrib.get("MajorAxisEnd3D"))
+                r_sp = math.hypot(mx - cx, my - cy)
+                if r_sp > 0.1:
+                    spheres_on_page.append((cx, cy, r_sp))
+        elif gtype == "Rectangle" and "roundedge" in (g.attrib.get("RectangleType") or "").lower():
+            bb = (g.attrib.get("BoundingBox") or "").split()
+            if len(bb) >= 4:
+                x0, y0, x1, y1 = map(float, bb[:4])
+                legend_boxes.append((min(x0, x1), min(y0, y1), max(x0, x1), max(y0, y1)))
+        elif gtype == "Line":
+            bb = (g.attrib.get("BoundingBox") or "").split()
+            if len(bb) >= 4:
+                x1, y1, x2, y2 = map(float, bb[:4])
+                line_graphics.append((x1, y1, x2, y2))
+
+    attach_pts: List[Tuple[float, float]] = []
+    for x1, y1, x2, y2 in line_graphics:
+        p1_on_sp = any(abs(math.hypot(x1 - scx, y1 - scy) - sr) < 2.5 for scx, scy, sr in spheres_on_page)
+        p2_on_sp = any(abs(math.hypot(x2 - scx, y2 - scy) - sr) < 2.5 for scx, scy, sr in spheres_on_page)
+        if p1_on_sp and not p2_on_sp:
+            attach_pts.append((x2, y2))
+        elif p2_on_sp and not p1_on_sp:
+            attach_pts.append((x1, y1))
+    if not attach_pts and legend_boxes:
+        for x1, y1, x2, y2 in line_graphics:
+            attach_pts.extend([(x1, y1), (x2, y2)])
+    if not attach_pts:
+        return []
+
+    adj: Dict[str, List[str]] = {nid: [] for nid in nodes}
+    for b in bonds:
+        if b["b"] in adj and b["e"] in adj:
+            adj[b["b"]].append(b["e"])
+            adj[b["e"]].append(b["b"])
+
+    def _component(start: str) -> Set[str]:
+        comp: Set[str] = set()
+        q = [start]
+        while q:
+            c = q.pop()
+            if c in comp:
+                continue
+            comp.add(c)
+            for nb in adj.get(c, []):
+                if nb not in comp:
+                    q.append(nb)
+        return comp
+
+    pending_stitches: List[Tuple[str, str, str]] = []
+    for st_id in stub_ids:
+        st_comp = _component(st_id)
+        st_bonds = [b for b in bonds if b["b"] == st_id or b["e"] == st_id]
+        if len(st_bonds) != 1:
+            continue
+        sb = st_bonds[0]
+        legend_root = sb["e"] if sb["b"] == st_id else sb["b"]
+        main_candidates = [
+            nid
+            for nid, nd in nodes.items()
+            if nid not in st_comp and any(math.hypot(nd["x"] - lx, nd["y"] - ly) < 1.5 for lx, ly in attach_pts)
+        ]
+        if main_candidates:
+            main_attach = sorted(main_candidates)[0]
+            nodes[st_id]["element"] = 17
+            pending_stitches.append((st_id, legend_root, main_attach))
+    return pending_stitches
+
+
 def _nodes_bonds_to_mol(
     nodes: Dict[str, Dict[str, Any]],
     bonds: List[Dict[str, Any]],
+    pending_stitches: Optional[List[Tuple[str, str, str]]] = None,
 ) -> Tuple[Optional[Chem.Mol], Optional[str]]:
     """Convert expanded CDXML graph to sanitized RDKit Mol with 3D sugar & 2D wedge stereo restored."""
     for nid, nd in nodes.items():
@@ -369,10 +464,16 @@ def _nodes_bonds_to_mol(
             a.SetIsotope(int(nd["isotope"]))
         if nd.get("radical"):
             a.SetNumRadicalElectrons(int(nd["radical"]))
+        if nd.get("num_h") is not None:
+            a.SetNoImplicit(True)
+            a.SetNumExplicitHs(int(nd["num_h"]))
         nid_to_idx[nid] = rw.AddAtom(a)
 
     for b in bonds:
-        bt = _ORD_TO_RDKIT.get(float(b["order"]), Chem.BondType.SINGLE)
+        b_kind = str(b.get("kind", "covalent") or "covalent").lower()
+        if b_kind in ("hbond", "ionic"):
+            continue
+        bt = Chem.BondType.DATIVE if b_kind == "dative" else _ORD_TO_RDKIT.get(float(b["order"]), Chem.BondType.SINGLE)
         u_i = nid_to_idx[b["b"]]
         v_i = nid_to_idx[b["e"]]
         if rw.GetBondBetweenAtoms(u_i, v_i) is not None:
@@ -418,6 +519,8 @@ def _nodes_bonds_to_mol(
         cur_nbr_ids = [idx_to_nid[b.GetOtherAtom(atom).GetIdx()] for b in atom.GetBonds()]
         tag, needs_h = _chiral_tag_from_star(star, cur_nbr_ids)
         if needs_h:
+            if atom.GetNoImplicit() and atom.GetNumExplicitHs() > 0:
+                atom.SetNumExplicitHs(atom.GetNumExplicitHs() - 1)
             h_idx = rw2.AddAtom(Chem.Atom(1))
             rw2.AddBond(c_idx, h_idx, Chem.BondType.SINGLE)
             added_h.append(c_idx)
@@ -426,6 +529,31 @@ def _nodes_bonds_to_mol(
             atom.SetChiralTag(tag)
     for c_idx, tag in added_tags:
         rw2.GetAtomWithIdx(c_idx).SetChiralTag(tag)
+
+    stub_indices_to_remove: List[int] = []
+    for st_id, legend_root, main_attach in (pending_stitches or ()):
+        st_idx = nid_to_idx[st_id]
+        lr_idx = nid_to_idx[legend_root]
+        ma_idx = nid_to_idx[main_attach]
+        lr_atom = rw2.GetAtomWithIdx(lr_idx)
+        before_nbrs = [b.GetOtherAtom(lr_atom).GetIdx() for b in lr_atom.GetBonds()]
+        before_tag = lr_atom.GetChiralTag()
+        rw2.RemoveBond(lr_idx, st_idx)
+        rw2.AddBond(lr_idx, ma_idx, Chem.BondType.SINGLE)
+        after_nbrs = [b.GetOtherAtom(lr_atom).GetIdx() for b in lr_atom.GetBonds()]
+        expected_nbrs = [ma_idx if x == st_idx else x for x in before_nbrs]
+        if before_tag in (Chem.ChiralType.CHI_TETRAHEDRAL_CW, Chem.ChiralType.CHI_TETRAHEDRAL_CCW):
+            if _perm_parity(expected_nbrs, after_nbrs) % 2 == 1:
+                before_tag = (
+                    Chem.ChiralType.CHI_TETRAHEDRAL_CCW
+                    if before_tag == Chem.ChiralType.CHI_TETRAHEDRAL_CW
+                    else Chem.ChiralType.CHI_TETRAHEDRAL_CW
+                )
+            lr_atom.SetChiralTag(before_tag)
+        stub_indices_to_remove.append(st_idx)
+
+    for st_idx in sorted(stub_indices_to_remove, reverse=True):
+        rw2.RemoveAtom(st_idx)
 
     mol_final = rw2.GetMol()
     for b in mol_final.GetBonds():
@@ -462,50 +590,45 @@ def read_cdxml_molecules(
         bundle = load_packs(include_user_packs=include_user_packs)
     label_map = _build_label_smiles_map(AbbreviationRegistry(bundle))
 
-    page = root.find("page")
-    if page is None:
-        return {
-            "source": str(src),
-            "kind": kind,
-            "molecules": [],
-            "skipped_fragments": [],
-            "ok": False,
-            "error": "No <page> element found",
-        }
-
-    frags = _collect_molecule_fragments(page)
+    pages = root.findall("page") or [root]
     molecules: List[Dict[str, Any]] = []
     skipped: List[Dict[str, Any]] = []
 
-    for fidx, frag in enumerate(frags):
-        fid = frag.attrib.get("id", f"frag_{fidx}")
-        bb = frag.attrib.get("BoundingBox", "")
-        nodes, bonds, warnings = _extract_single_fragment_graph(frag, fidx, label_map)
-        if not nodes:
-            skipped.append({"fragment_id": fid, "status": "empty"})
-            continue
-        try:
-            mol, err = _nodes_bonds_to_mol(nodes, bonds)
-        except Exception as exc:
-            skipped.append({"fragment_id": fid, "status": "parse_error", "reason": str(exc)})
-            continue
-        if mol is None:
-            skipped.append({"fragment_id": fid, "status": "generic_markush", "reason": err})
-            continue
+    fidx_global = 0
+    for page in pages:
+        frags = _collect_molecule_fragments(page)
+        for frag in frags:
+            fidx = fidx_global
+            fidx_global += 1
+            fid = frag.attrib.get("id", f"frag_{fidx}")
+            bb = frag.attrib.get("BoundingBox", "")
+            nodes, bonds, warnings = _extract_single_fragment_graph(frag, fidx, label_map)
+            if not nodes:
+                skipped.append({"fragment_id": fid, "status": "empty"})
+                continue
+            pending_stitches = _resolve_ball_legend_stitches(page, nodes, bonds)
+            try:
+                mol, err = _nodes_bonds_to_mol(nodes, bonds, pending_stitches=pending_stitches)
+            except Exception as exc:
+                skipped.append({"fragment_id": fid, "status": "parse_error", "reason": str(exc)})
+                continue
+            if mol is None:
+                skipped.append({"fragment_id": fid, "status": "generic_markush", "reason": err})
+                continue
 
-        ir = ir_from_rdkit(mol, prefix=f"f{fidx}_")
-        vrep = verify_ir(ir)
-        molecules.append({
-            "fragment_id": fid,
-            "ir": ir,
-            "smiles": Chem.MolToSmiles(mol, isomericSmiles=True),
-            "inchikey": Chem.MolToInchiKey(mol),
-            "formula": rdMolDescriptors.CalcMolFormula(mol),
-            "verified": bool(vrep.get("ok")),
-            "verify_report": vrep,
-            "bbox": bb,
-            "warnings": warnings,
-        })
+            ir = ir_from_rdkit(mol, prefix=f"f{fidx}_")
+            vrep = verify_ir(ir)
+            molecules.append({
+                "fragment_id": fid,
+                "ir": ir,
+                "smiles": Chem.MolToSmiles(mol, isomericSmiles=True),
+                "inchikey": Chem.MolToInchiKey(mol),
+                "formula": rdMolDescriptors.CalcMolFormula(mol),
+                "verified": bool(vrep.get("ok")),
+                "verify_report": vrep,
+                "bbox": bb,
+                "warnings": warnings,
+            })
 
     return {
         "source": str(src),

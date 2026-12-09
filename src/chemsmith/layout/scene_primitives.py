@@ -968,42 +968,92 @@ def build_optimization_table(
 ) -> Dict[str, List[Dict[str, Any]]]:
     """Construct native CDXML Condition Optimization table primitives (frame, header bar, divider, cells)."""
     title = str(table_spec.get("title", "Condition Optimization"))
-    headers = list(table_spec.get("headers", ["Entry", "Deviation from standard conditions", "Yield^{a}"]))
-    while len(headers) < 3:
+    headers = [
+        str(h)
+        for h in table_spec.get(
+            "headers",
+            table_spec.get("columns", ["Entry", "Deviation from standard conditions", "Yield^{a}"]),
+        )
+    ]
+    raw_entries = list(table_spec.get("entries", table_spec.get("rows", [])))
+    hl_row_set = {int(i) for i in table_spec.get("highlight_rows", [])}
+
+    norm_rows: List[Tuple[List[str], bool, Any]] = []
+    for r_idx, row in enumerate(raw_entries):
+        if isinstance(row, dict):
+            if len(headers) <= 3 and any(k in row for k in ("entry", "change", "yield")):
+                cells = [str(row.get("entry", "")), str(row.get("change", "")), str(row.get("yield", ""))]
+            else:
+                cells = [str(row.get(h, "")) for h in headers]
+            is_hl = bool(row.get("highlight", False)) or (r_idx in hl_row_set)
+            hl_mode = row.get("highlight", "row" if r_idx in hl_row_set else False)
+        elif isinstance(row, (list, tuple)):
+            cells = [str(c) for c in row]
+            is_hl = r_idx in hl_row_set
+            hl_mode = "row" if is_hl else False
+        else:
+            cells = [str(row)]
+            is_hl = r_idx in hl_row_set
+            hl_mode = "row" if is_hl else False
+        norm_rows.append((cells, is_hl, hl_mode))
+
+    n_cols = max(len(headers), max((len(c) for c, _, _ in norm_rows), default=0), 1)
+    while len(headers) < n_cols:
         headers.append("")
-    entries = list(table_spec.get("entries", []))
-    columns_split = 2 if int(table_spec.get("columns_split", 2)) >= 2 and len(entries) >= 2 else 1
+    for cells, _, _ in norm_rows:
+        while len(cells) < n_cols:
+            cells.append("")
+
+    default_split = 2 if n_cols <= 3 else 1
+    columns_split = 2 if int(table_spec.get("columns_split", default_split)) >= 2 and len(norm_rows) >= 2 else 1
     footnote = table_spec.get("footnote", "")
 
     border_col = _resolve_col(table_spec.get("border_color", "table_border"), style, default=15)
     title_col = _resolve_col(table_spec.get("title_color", "section_navy"), style, default=13)
     hdr_bg_col = _resolve_col(table_spec.get("header_bg_color", "table_header_bg"), style, default=16)
-    opt_col = _resolve_col(table_spec.get("highlight_color", "optimal_red"), style, default=19)
+    if table_spec.get("best_color"):
+        opt_col = _resolve_col(table_spec["best_color"], style, default=19)
+        row_bg_col: Optional[int] = _resolve_col(table_spec.get("highlight_color", "soft_red_bg"), style, default=22)
+    else:
+        opt_col = _resolve_col(table_spec.get("highlight_color", "optimal_red"), style, default=19)
+        row_bg_col = None
     change_hdr_col = _resolve_col(table_spec.get("change_header_color", "section_navy"), style, default=13)
 
     cell_size = float(table_spec.get("cell_size", max(12.0, label_size - 0.5)))
     hdr_size = float(table_spec.get("header_size", cell_size + 0.5))
     title_size = float(table_spec.get("title_size", label_size + 1.5))
 
-    half = math.ceil(len(entries) / 2) if columns_split == 2 else len(entries)
-    groups = [entries[:half], entries[half:]] if columns_split == 2 else [entries]
+    half = math.ceil(len(norm_rows) / 2) if columns_split == 2 else len(norm_rows)
+    groups = [norm_rows[:half], norm_rows[half:]] if columns_split == 2 else [norm_rows]
     max_rows = max((len(g) for g in groups), default=1)
 
     def _text_w(txt: Any, sz: float, fc: int = 0) -> float:
         sp = parse_rich_text(txt, default_size=sz, default_face=fc, style=style)
         return estimate_spans_width_height(sp, default_size=sz)[0]
 
-    w_entry = max(_text_w(headers[0], hdr_size, 1), *(_text_w(e.get("entry", ""), cell_size) for e in entries), 28.0) + 22.0
-    w_change = max(_text_w(headers[1], hdr_size, 1), *(_text_w(e.get("change", ""), cell_size) for e in entries), 80.0) + 36.0
-    w_yield = max(_text_w(headers[2], hdr_size, 1), *(_text_w(e.get("yield", ""), cell_size) for e in entries), 42.0) + 26.0
-    group_w = w_entry + w_change + w_yield
+    col_widths: List[float] = []
+    for c_i in range(n_cols):
+        if n_cols == 3:
+            min_cw = (28.0, 80.0, 42.0)[c_i]
+            pad_cw = (22.0, 36.0, 26.0)[c_i]
+        else:
+            min_cw = 30.0
+            pad_cw = 26.0
+        max_cell_w = max(
+            (_text_w(cells[c_i], cell_size, 1 if is_hl else 0) for cells, is_hl, _ in norm_rows),
+            default=0.0,
+        )
+        col_widths.append(max(_text_w(headers[c_i], hdr_size, 1), max_cell_w, min_cw) + pad_cw)
+
+    group_w = sum(col_widths)
     mid_gap = 0.85 * bond_len if columns_split == 2 else 0.0
     pad_x = 0.65 * bond_len
     total_w = columns_split * group_w + mid_gap + 2.0 * pad_x
     min_title_w = _text_w(title, title_size, 1) + 90.0
     if total_w < min_title_w:
         extra = (min_title_w - total_w) / float(columns_split)
-        w_change += extra
+        grow_idx = 1 if n_cols > 1 else 0
+        col_widths[grow_idx] += extra
         group_w += extra
         total_w = min_title_w
 
@@ -1057,6 +1107,11 @@ def build_optimization_table(
             "line_type": "Dashed",
         })
 
+    if n_cols == 3:
+        hdr_cols = [3, change_hdr_col, 3]
+    else:
+        hdr_cols = [change_hdr_col if ("change_header_color" in table_spec and c == 1) else 3 for c in range(n_cols)]
+
     for g_idx, grp in enumerate(groups):
         gx0 = x0 + pad_x + g_idx * (group_w + mid_gap)
         gx1 = gx0 + group_w
@@ -1071,13 +1126,12 @@ def build_optimization_table(
             "fill_solid": True,
             "rect_type": "Filled",
         })
-        col_xs = [
-            gx0 + 0.5 * w_entry,
-            gx0 + w_entry + 0.5 * w_change,
-            gx0 + w_entry + w_change + 0.5 * w_yield,
-        ]
-        hdr_cols = [3, change_hdr_col, 3]
-        for cx_col, htxt, hcol in zip(col_xs, headers[:3], hdr_cols):
+        col_xs: List[float] = []
+        acc_x = gx0
+        for cw in col_widths:
+            col_xs.append(acc_x + 0.5 * cw)
+            acc_x += cw
+        for cx_col, htxt, hcol in zip(col_xs, headers, hdr_cols):
             if htxt:
                 captions.append({
                     "text": htxt,
@@ -1088,17 +1142,30 @@ def build_optimization_table(
                     "face": 1,
                     "size": hdr_size,
                 })
-        for r_idx, row in enumerate(grp):
+        for r_idx, (cells, is_hl, hl_mode) in enumerate(grp):
+            row_y0 = hdr_y1 + r_idx * row_h + 0.08 * row_h
+            row_y1 = row_y0 + 0.92 * row_h
+            if is_hl and row_bg_col is not None:
+                frames.append({
+                    "kind": "rect",
+                    "x0": gx0,
+                    "y0": row_y0,
+                    "x1": gx1,
+                    "y1": row_y1,
+                    "color_idx": row_bg_col,
+                    "line_width": 0.0,
+                    "fill_solid": True,
+                    "z_layer": -5,
+                    "rect_type": "Filled",
+                })
             ry = hdr_y1 + (r_idx + 0.58) * row_h + 0.30 * cell_size
-            is_hl = bool(row.get("highlight", False))
-            row_col = opt_col if is_hl else 3
             row_face = 1 if is_hl else 0
-            vals = [row.get("entry", ""), row.get("change", ""), row.get("yield", "")]
-            for c_idx_col, (cx_col, vtxt) in enumerate(zip(col_xs, vals)):
+            for c_idx_col, (cx_col, vtxt) in enumerate(zip(col_xs, cells)):
                 if not vtxt:
                     continue
-                use_col = opt_col if (is_hl and c_idx_col == 2) else (row_col if is_hl and row.get("highlight") == "row" else 3)
-                use_fc = 1 if (is_hl and (c_idx_col == 2 or row.get("highlight") == "row")) else row_face
+                is_best_cell = is_hl and (c_idx_col == n_cols - 1 or hl_mode == "row" or bool(table_spec.get("best_color")))
+                use_col = opt_col if is_best_cell else 3
+                use_fc = 1 if is_best_cell else row_face
                 captions.append({
                     "text": str(vtxt),
                     "x": cx_col,

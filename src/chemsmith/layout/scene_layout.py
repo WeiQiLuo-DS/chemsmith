@@ -5,7 +5,7 @@ from __future__ import annotations
 import math
 from typing import Any, Dict, List, Optional, Tuple
 
-from ..core.ir import ChemIR, DisplayIntent
+from ..core.ir import ChemIR, DisplayIntent, normalize_and_validate_scene
 from ..core.rich_text import estimate_spans_width_height, parse_rich_text
 from ..packs import PackBundle, load_packs
 from .models import AssembledMolecule, AssembledScene, _resolve_color_idx
@@ -100,7 +100,7 @@ def assemble_scene(
     bond_len = float(style["bond_length"])
     label_size = float(style["label_size"])
 
-    scene_spec = intent.scene or {"kind": "single"}
+    scene_spec = normalize_and_validate_scene(intent.scene)
     kind = str(scene_spec.get("kind", "single")).lower()
     per_mol_intents = list(scene_spec.get("per_molecule_intents", []))
 
@@ -289,6 +289,22 @@ def assemble_scene(
 
     if kind in ("composite", "row", "col", "grid"):
         blocks = list(scene_spec.get("blocks", scene_spec.get("children", [])))
+        if not blocks:
+            if len(irs) == 0:
+                raise ValueError(f"Scene kind '{kind}' requires non-empty 'items' or 'children'/'blocks'.")
+            titles = list(scene_spec.get("titles", []))
+            subtitles = list(scene_spec.get("subtitles", []))
+            blocks = [
+                {
+                    "mol_indices": [i],
+                    "scene": {
+                        "kind": "single",
+                        "titles": [titles[i]] if i < len(titles) and titles[i] else [],
+                        "subtitles": [subtitles[i]] if i < len(subtitles) and subtitles[i] else [],
+                    },
+                }
+                for i in range(len(irs))
+            ]
         if kind in ("row", "col", "grid"):
             comp_layout = kind
             direction = kind

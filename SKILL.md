@@ -45,26 +45,56 @@ Most ChemSmith users are synthetic or carbohydrate chemists with zero coding bac
 1. `chem_catalog(section="all")`:
    Discover available style presets (`standard_acs`, `rsc`, `angew`), `RingTemplate` projections (`chair_4C1`, `chair_1C4`, `half_chair_4H5`, `oxo_half_chair_4H3`, `furanose_haworth`, ...), superatom abbreviations (`OBn`, `OBz`, `OAc`, `OTf`, `Bpin`, `UDP`, ...), and scene layouts.
 2. `chem_draw(...)`:
-   Pass either a declarative `recipe` (path, YAML/JSON string, or dict) OR `smiles` / `sugar_spec` / `items` + `intent` + `out_cdxml`.
-   Runs **Gate 1** (independent disk re-read verifying formula, connectivity, and R/S + E/Z CIP stereo parity) and **Gate 2** (bond lengths, non-bonded clearances, label collisions, crossing-bond Z-order, zero raw Unicode Greek, zero non-DTD `GenericName`), then exports `.cdxml`, `.svg`, and `.png`.
+   Pass either a declarative `recipe` (path, YAML/JSON string, or dict), OR `smiles` / `sugar_spec` / `items` + `out_cdxml`, OR choice+fill-in-the-blank flat parameters (`title`, `subtitle`, `kind`, `style_pack`, `reactants`, `products`, `reagent`, `condition`, `yield`).
+   - Unknown parameters are rejected with close-match typo hints and the allowed parameter list (`chem_draw` and `chem_verify`).
+   - Top-level `kind` (`row`, `col`, `grid`, etc.) and `style_pack` (`standard_acs`, `rsc`, `angew`, `acs_1996`, `angewandte_compact`, `ppt_16_9`) work without wrapping into nested `intent.scene`; `row` / `col` / `grid` automatically arrange `items` even when `children` / `blocks` are omitted.
+   - Runs **Gate 1** (independent disk re-read verifying formula, connectivity, and R/S + E/Z CIP stereo parity) and **Gate 2** (bond lengths, non-bonded clearances, label collisions, crossing-bond Z-order, zero raw Unicode Greek, zero non-DTD `GenericName`), then exports `.cdxml`, `.svg`, and `.png`.
 3. `chem_verify(...)`:
    Validate SMILES / `sugar_spec` before drawing, or verify an existing `.cdxml` file with Gate 2 + optional Gate 1.
 4. `chem_read(cdxml_path)`:
    Re-read an existing `.cdxml` file back into verified structures, SMILES, formulas, InChIKeys, and superatom/fragment annotations.
 
-## 2. Declarative YAML Recipe Format
+## 2. Declarative YAML Recipe Format (3 Minimal Copy-Paste Recipes)
 
+### Recipe 1: Single Molecule + Chinese Title (Aspirin)
 ```yaml
-output: my_scheme.cdxml
+output: aspirin.cdxml
 style_pack: standard_acs   # standard_acs | rsc | angew
 items:
-  - sugar_spec:
-      sugar: alpha-D-Glcp
-      subs: { C1: OMe, C2: OBn, C3: OBn, C4: OBn, C6: OBn }
-  - smiles: "CO[C@@H]1O[C@H](CO)[C@@H](O)[C@H](O)[C@H]1O"
+  - smiles: "CC(=O)Oc1ccccc1C(=O)O"
 scene:
-  kind: reaction            # single | reaction | divergent | composite | row | col | grid | three_line_scope | condition_optimization | catalytic_cycle | panel_grid | text_card
-  titles: ["Donor", "Product"]
+  kind: single
+  titles: ["阿司匹林 (Aspirin)"]
+```
+
+### Recipe 2: Reaction + Reagent/Condition Arrow + Yield in `scene.subtitles`
+```yaml
+output: esterification.cdxml
+style_pack: standard_acs
+items:
+  - smiles: "OC(=O)c1ccccc1"
+  - smiles: "COC(=O)c1ccccc1"
+scene:
+  kind: reaction
+  arrows:
+    - reagent: "MeOH, H2SO4 (cat.)"
+      condition: "reflux, 4 h"
+  titles: ["Benzoic acid", "Methyl benzoate"]
+  subtitles: ["", "92% yield"]
+```
+
+### Recipe 3: Multi-Molecule `row` Comparison (Easy Title & Style Iteration)
+```yaml
+output: anomers_row.cdxml
+style_pack: angew          # switch between standard_acs | rsc | angew
+items:
+  - sugar_spec: { sugar: alpha-D-Glcp, subs: { C1: OMe } }
+  - sugar_spec: { sugar: beta-D-Glcp, subs: { C1: OMe } }
+scene:
+  kind: row                # row | col | grid | scope_grid | divergent | composite | three_line_scope | condition_optimization | catalytic_cycle | panel_grid | text_card
+  gap_bl: 2.2
+  titles: ["α-D-Glcp-OMe", "β-D-Glcp-OMe"]
+  subtitles: ["axial C1-OMe", "equatorial C1-OMe"]
 ```
 
 ### Carbohydrate `sugar_spec` Quick Reference

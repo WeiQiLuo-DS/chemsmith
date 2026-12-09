@@ -244,11 +244,24 @@ def run_geometry_gate(cdxml_path: str | Path) -> Dict[str, Any]:
                     })
                     break
 
-    page = root.find("page")
-    if page is None:
-        errors.append({"code": "missing_page", "detail": "No <page> element"})
-        return {"ok": False, "errors": errors, "warnings": warnings}
+    pages = root.findall("page") or [root]
+    for page in pages:
+        _validate_geometry_page(page, bl, default_size, errors, warnings)
 
+    return {
+        "ok": len(errors) == 0,
+        "errors": errors,
+        "warnings": warnings,
+    }
+
+
+def _validate_geometry_page(
+    page: ET.Element,
+    bl: float,
+    default_size: float,
+    errors: List[Dict[str, Any]],
+    warnings: List[Dict[str, Any]],
+) -> None:
     all_label_rects: List[Tuple[str, Tuple[float, float, float, float], str]] = []  # (owner_id, rect, text)
 
     for frag_idx, frag in enumerate(_collect_fragments(page)):
@@ -647,9 +660,3 @@ def run_geometry_gate(cdxml_path: str | Path) -> Dict[str, Any]:
                     "items": [{"id": id1, "text": t1}, {"id": id2, "text": t2}],
                     "clearance_pt": round(clr_pt, 2),
                 })
-
-    return {
-        "ok": len(errors) == 0,
-        "errors": errors,
-        "warnings": warnings,
-    }

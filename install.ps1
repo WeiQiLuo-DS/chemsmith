@@ -1,3 +1,4 @@
+# chemsmith-installer v2
 param(
     [string]$DshHome = "",
     [string]$PythonExe = "",
@@ -134,43 +135,16 @@ if (-not $SkipPip) {
 
     Push-Location $RepoRoot
     try {
-        Invoke-Native -Exe $RuntimePy -ArgList @("-X", "utf8", "-c", "import rdkit, PIL, yaml, mcp") -Quiet
-        if ($script:LastNativeExit -eq 0) {
-            Write-Output "[chemsmith] Required packages already present; installing chemsmith offline..."
-            Invoke-Native -Exe $RuntimePy -ArgList @("-X", "utf8", "-m", "pip", "install", "--no-deps", "--no-build-isolation", "--no-warn-script-location", ".") -FailMessage "offline pip install failed"
-        } else {
-            Write-Output "[chemsmith] Installing chemsmith[all] (RDKit, Pillow, PyYAML, MCP)..."
-            Invoke-Native -Exe $RuntimePy -ArgList @("-X", "utf8", "-m", "pip", "install", "--upgrade", "--no-warn-script-location", "--progress-bar", "off", "--timeout", "25", "--retries", "1", ".[all]")
-            if ($script:LastNativeExit -ne 0) {
-                $proxyKeys = @("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy", "NO_PROXY", "no_proxy")
-                $savedProxy = @{}
-                foreach ($pk in $proxyKeys) {
-                    $item = Get-Item "Env:$pk" -ErrorAction SilentlyContinue
-                    $savedProxy[$pk] = if ($item) { $item.Value } else { $null }
-                }
-                try {
-                    foreach ($pk in @("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy")) {
-                        Remove-Item "Env:$pk" -ErrorAction SilentlyContinue
-                    }
-                    Set-Item "Env:NO_PROXY" "pypi.tuna.tsinghua.edu.cn,mirrors.aliyun.com"
-                    Set-Item "Env:no_proxy" "pypi.tuna.tsinghua.edu.cn,mirrors.aliyun.com"
-
-                    Write-Output "[chemsmith] Default PyPI failed or timed out; retrying Tsinghua mirror without proxy..."
-                    Invoke-Native -Exe $RuntimePy -ArgList @("-X", "utf8", "-m", "pip", "install", "--upgrade", "--no-warn-script-location", "--progress-bar", "off", "--timeout", "25", "--retries", "1", "-i", "https://pypi.tuna.tsinghua.edu.cn/simple", "--trusted-host", "pypi.tuna.tsinghua.edu.cn", ".[all]")
-                    if ($script:LastNativeExit -ne 0) {
-                        Write-Output "[chemsmith] Tsinghua mirror failed; retrying Aliyun mirror without proxy..."
-                        Invoke-Native -Exe $RuntimePy -ArgList @("-X", "utf8", "-m", "pip", "install", "--upgrade", "--no-warn-script-location", "--progress-bar", "off", "--timeout", "25", "--retries", "1", "-i", "https://mirrors.aliyun.com/pypi/simple/", "--trusted-host", "mirrors.aliyun.com", ".[all]") -FailMessage "pip install failed across PyPI, Tsinghua, and Aliyun mirrors"
-                    }
-                } finally {
-                    foreach ($pk in $proxyKeys) {
-                        if ($null -eq $savedProxy[$pk]) {
-                            Remove-Item "Env:$pk" -ErrorAction SilentlyContinue
-                        } else {
-                            Set-Item "Env:$pk" $savedProxy[$pk]
-                        }
-                    }
-                }
-            }
+        Invoke-Native -Exe $RuntimePy -ArgList @("-X", "utf8", $HelperSrc, "pip-install", "--python", $RuntimePy, "--repo-root", $RepoRoot, "--wall-timeout", "180")
+        if ($script:LastNativeExit -ne 0) {
+            Write-Error (
+                "[chemsmith] pip installation failed across all mirrors (exit code $script:LastNativeExit).`n" +
+                "Troubleshooting:`n" +
+                "  1. Check internet/DNS connectivity or disable global TUN VPN mode.`n" +
+                "  2. Re-run install.ps1 after fixing network access (the venv at $TargetVenv is reused idempotently).`n" +
+                "  3. Optionally set PIP_INDEX_URL to a custom PyPI mirror before re-running."
+            )
+            exit 1
         }
     } finally {
         Pop-Location

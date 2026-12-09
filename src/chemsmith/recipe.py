@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Union
 
-from .core.ir import ChemIR, DisplayIntent, ir_from_smiles
+from .core.ir import ChemIR, DisplayIntent, ir_from_smiles, reject_unknown_keys
 from .core.sugar_truth import compile_sugar_spec
 from .pipeline import draw_from_ir, ir_from_dict
 
@@ -19,8 +19,36 @@ _INTENT_KEYS = (
     "layout_policy",
     "highlights",
     "annotations",
+    "face_toward",
     "scene",
 )
+
+_RECIPE_ALLOWED_KEYS = frozenset({
+    "output",
+    "out_cdxml",
+    "items",
+    "smiles",
+    "sugar_spec",
+    "ir",
+    "intent",
+    "emit_svg",
+    "emit_png",
+    "emit_cdx",
+    "width_px",
+    "title",
+    "subtitle",
+    "_base_dir",
+    *_INTENT_KEYS,
+})
+
+_ITEM_ALLOWED_KEYS = frozenset({
+    "smiles",
+    "sugar_spec",
+    "ir",
+    "title",
+    "subtitle",
+    "yield",
+})
 
 
 def resolve_item_ir(spec: Union[Dict[str, Any], ChemIR]) -> ChemIR:
@@ -78,6 +106,74 @@ def _extract_intent_dict(data: Dict[str, Any]) -> Dict[str, Any]:
     return base
 
 
+def normalize_item_captions(
+    raw_items: List[Any],
+    scene_dict: Dict[str, Any],
+    *,
+    top_title: Optional[str] = None,
+    top_subtitle: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Validate items[] keys and fold item/top-level title/subtitle/yield into scene.titles/subtitles."""
+    sc = dict(scene_dict or {})
+    item_titles: List[str] = []
+    item_subtitles: List[str] = []
+    has_it = False
+    has_is = False
+    for idx, it in enumerate(raw_items):
+        if isinstance(it, dict):
+            reject_unknown_keys(it, _ITEM_ALLOWED_KEYS, f"items[{idx}]")
+            t = it.get("title")
+            sub = it.get("subtitle")
+            yld = it.get("yield")
+            if t is not None and str(t):
+                has_it = True
+            if sub is not None and str(sub) and yld is not None and str(yld):
+                s_val = f"{sub} ({yld})"
+            elif sub is not None and str(sub):
+                s_val = str(sub)
+            elif yld is not None and str(yld):
+                s_val = str(yld)
+            else:
+                s_val = ""
+            if s_val:
+                has_is = True
+            item_titles.append(str(t) if t is not None else "")
+            item_subtitles.append(s_val)
+        else:
+            item_titles.append("")
+            item_subtitles.append("")
+
+    if has_it:
+        existing = list(sc.get("titles") or [])
+        if not existing:
+            sc["titles"] = item_titles
+        else:
+            merged_t = [existing[i] if i < len(existing) and existing[i] else item_titles[i] for i in range(len(item_titles))]
+            if len(existing) > len(merged_t):
+                merged_t.extend(existing[len(merged_t):])
+            sc["titles"] = merged_t
+
+    if has_is:
+        existing_s = list(sc.get("subtitles") or [])
+        if not existing_s:
+            sc["subtitles"] = item_subtitles
+        else:
+            merged_s = [existing_s[i] if i < len(existing_s) and existing_s[i] else item_subtitles[i] for i in range(len(item_subtitles))]
+            if len(existing_s) > len(merged_s):
+                merged_s.extend(existing_s[len(merged_s):])
+            sc["subtitles"] = merged_s
+
+    if top_title is not None and str(top_title):
+        if str(sc.get("kind", "single")).lower() == "text_card":
+            sc.setdefault("title", str(top_title))
+        elif not sc.get("titles"):
+            sc["titles"] = [str(top_title)]
+    if top_subtitle is not None and str(top_subtitle):
+        if not sc.get("subtitles"):
+            sc["subtitles"] = [str(top_subtitle)]
+    return sc
+
+
 def _resolve_output_path(
     data: Dict[str, Any],
     out_cdxml: Optional[Union[str, Path]],
@@ -109,15 +205,40 @@ def render_recipe(
     """Compile and render a declarative YAML/JSON recipe into CDXML, SVG, and PNG."""
     source_p = Path(recipe) if isinstance(recipe, (str, Path)) and "\n" not in str(recipe) and Path(recipe).is_file() else None
     data = load_recipe(recipe)
+    reject_unknown_keys(data, _RECIPE_ALLOWED_KEYS, "recipe")
     target_out = _resolve_output_path(data, out_cdxml, source_path=source_p)
 
+    intent_dict = _extract_intent_dict(data)
     raw_items = data.get("items")
     if isinstance(raw_items, list) and raw_items:
+        scene_norm = normalize_item_captions(
+            raw_items,
+            dict(intent_dict.get("scene") or {"kind": "single"}),
+            top_title=data.get("title"),
+            top_subtitle=data.get("subtitle"),
+        )
+        intent_dict["scene"] = scene_norm
         irs: List[ChemIR] = [resolve_item_ir(it) for it in raw_items]
     else:
-        irs = [resolve_item_ir(data)]
+        if raw_items is not None and not isinstance(raw_items, list):
+            raise ValueError("Field 'recipe.items' must be a list.")
+        scene_norm = normalize_item_captions(
+            [],
+            dict(intent_dict.get("scene") or {"kind": "single"}),
+            top_title=data.get("title"),
+            top_subtitle=data.get("subtitle"),
+        )
+        if scene_norm:
+            intent_dict["scene"] = scene_norm
+        intent_obj_check = DisplayIntent.from_dict(intent_dict)
+        if str(intent_obj_check.scene.get("kind", "single")).lower() == "text_card" and not any(
+            k in data and data[k] is not None for k in ("smiles", "sugar_spec", "ir")
+        ):
+            irs = []
+        else:
+            irs = [resolve_item_ir(data)]
 
-    intent = DisplayIntent.from_dict(_extract_intent_dict(data))
+    intent = DisplayIntent.from_dict(intent_dict)
     svg_flag = bool(data.get("emit_svg", True)) if emit_svg is None else bool(emit_svg)
     png_flag = bool(data.get("emit_png", True)) if emit_png is None else bool(emit_png)
     cdx_flag = bool(data.get("emit_cdx", False)) if emit_cdx is None else bool(emit_cdx)

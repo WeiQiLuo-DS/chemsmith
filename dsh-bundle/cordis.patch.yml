@@ -9,5 +9,5 @@
         serverName: chemsmith
         transport: stdio
         command: !!js process.env.CHEMSMITH_MCP_COMMAND ?? 'chemsmith-mcp'
-        args: !!js (process.env.CHEMSMITH_MCP_ARGS ?? '').split(' ').filter(Boolean)
+        args: !!js ((process.env.CHEMSMITH_MCP_ARGS ?? '').match(/(?:[^\s"']+|"[^"]*"|'[^']*')+/g) || []).map(s => s.replace(/^["']|["']$/g, ''))
         cwd: !!js process.cwd()

@@ -8,7 +8,7 @@
 > 4. **如果你现在正用手机看这一页**：长按复制下面的仓库网址 → 发到微信**「文件传输助手」** → 回电脑打开 **DSH** → 把这串网址发给 AI 并说一句 **「帮我装」**，AI 就会自动接管完成安装并手把手带你画第一张图：
 >    `https://github.com/WeiQiLuo-DS/chemsmith`
 
-[English (README_EN.md)](README_EN.md) · [安装说明 (AI_SETUP.md)](AI_SETUP.md) · [纯小白避坑详细指南 (docs/BEGINNER_GUIDE_ZH.md)](docs/BEGINNER_GUIDE_ZH.md) · [Agent 绘图规范 (SKILL.md)](SKILL.md)
+[English (README_EN.md)](README_EN.md) · [安装说明 (AI_SETUP.md)](AI_SETUP.md) · [纯小白避坑详细指南 (docs/BEGINNER_GUIDE_ZH.md)](docs/BEGINNER_GUIDE_ZH.md) · [Agent 绘图规范 (SKILL.md)](SKILL.md) · [更新日志 (CHANGELOG.md)](CHANGELOG.md)
 
 > 💡 使用桌面端 AI 助手（DSH / Cursor / Claude Code / Antigravity）协助安装时，请参考 [安装说明 (AI_SETUP.md)](AI_SETUP.md) 与 [绘图规范 (SKILL.md)](SKILL.md)。
 
@@ -130,8 +130,8 @@
 #### 方式 A：在 DSH 插件市场直接点「安装」（最简单，一步到位）
 1. 打开电脑上的 **DSH** → 进入设置里的 **「DSH 插件市场」** → 点右上角 **「刷新」**；
 2. 搜索 **`chemsmith`** → 点 **「安装」**；
-3. 弹窗提示将运行安装脚本（`install.ps1` / `install.sh`）时，点 **确认执行**：
-   - 脚本只做 4 件纯本地的事：在 `~/.dsh/chemsmith/venv` 新建独立 Python 环境（找不到系统 Python 时会自动复用 DSH 自带 Python 3.12）、安装 `chemsmith[all]`（超时自动切清华镜像源）、复制 `SKILL.md` 与示例配方到 `~/.dsh/`、并把 `chemsmith` 注册进 DSH 配置（不改系统 PATH、不上传任何数据）；
+3. 弹窗提示将运行安装脚本（`install.ps1` / `install.sh` v2）时，点 **确认执行**：
+   - 脚本只做 4 件纯本地的事：在 `~/.dsh/chemsmith/venv` 新建独立 Python 环境（找不到系统 Python 时会自动复用 DSH 自带 Python 3.12）、安装 `chemsmith[all]`（含 `mcp>=1.0.0,<2.0.0` 兼容锁定，先 1.5 秒测速并在国内镜像自动设 `NO_PROXY="*"` 直连，180 秒总超时自动切源）、复制 `SKILL.md` 与示例配方到 `~/.dsh/`、并把 `chemsmith` 注册进 DSH 配置（不改系统 PATH、不上传任何数据）；
    - 如需卸载：Windows 运行 `powershell -NoProfile -ExecutionPolicy Bypass -File ~/.dsh/chemsmith/uninstall.ps1`，macOS/Linux 运行 `bash ~/.dsh/chemsmith/uninstall.sh` 即可清理干净。
 4. **装完彻底关掉并重新打开一次 DSH**，直接就能用中文让 AI 画图！
 
@@ -151,7 +151,7 @@
 
 > **安装时遇到下面情况完全正常，不用慌：**
 > - 电脑弹出「允许运行命令 / 修改文件」确认框：这是 AI 在替你装化学工具包，**点允许/同意**即可；
-> - 第一次安装需要下载 `RDKit` 化学库（约 **1～5 分钟**），脚本自带 25 秒超时与自动切换国内镜像；
+> - 第一次安装需要下载 `RDKit` 化学库（约 **1～5 分钟**），新版脚本自带 1.5 秒镜像测速、`NO_PROXY="*"` 直连国内镜像与 180 秒总超时自动切源；
 > - 如果校园网/公司网访问 GitHub 太慢，点本页面右上角绿色 **`<> Code`** → **`Download ZIP`** 下载压缩包并解压，把解压后的文件夹拖进 DSH 对话框说：**「这是我下载好的 ChemSmith，直接运行里面的 `install.ps1`（Mac/Linux 用 `install.sh`）帮我装好。」**
 > - **最关键一步**：AI 说「自检全部通过」后，**务必彻底关闭并重新打开一次 DSH**，工具才能挂载生效！
 
@@ -223,7 +223,7 @@
 - **Q：AI 说安装好了，但我让它画图，它只在聊天框里用文字或字符拼了个丑丑的框？**
   -> **90% 是装完忘记重启 DSH**，或插件用虚拟环境安装后未配置路径。先彻底关闭 DSH 桌面端再重开一次；如果还不行，对 AI 说 **「请按 `AI_SETUP.md` 检查 `mcp --selftest` 和 `CHEMSMITH_MCP_COMMAND` 配置，实在不行直接用 CLI 帮我出图」**。
 - **Q：开着 VPN 安装时卡在清华/阿里云镜像站，或电脑下载太慢怎么办？**
-  -> 最新版一键脚本 `install.ps1` / `install.sh` 已经加了 **25 秒快速超时**：开着 VPN 时先直接走官方源，如果超时才自动临时绕过代理（`NO_PROXY`）切清华源/阿里云源；Windows 请用 `powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1` 执行（已兼容 PowerShell 5.1 / 7+ 原生命令 stderr）；如果你电脑里已有装好 `rdkit` 的 Python 环境，还可以追加 `-PythonExe <路径>` 离线秒装。如果 GitHub 克隆慢，用右上角 `Download ZIP` 解压后让 AI 运行脚本即可。
+  -> 最新版一键脚本 `install.ps1` / `install.sh`（v2）会在安装前先做 **1.5 秒镜像测速**，并在访问清华源/阿里云源时自动设置 **`NO_PROXY="*"`** 彻底绕开 Windows 系统注册表代理（否则 `pip` 仍会偷偷走代理节点绕圈下载 60 MB 的 `rdkit`），同时保留实时进度条与 **180 秒总时长超时自动切源**；Windows 请用 `powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1` 执行；如果你电脑里已有装好 `rdkit` 的 Python 环境，还可以追加 `-PythonExe <路径>` 离线秒装。如果 GitHub 克隆慢，用右上角 `Download ZIP` 解压后让 AI 运行脚本即可。
 - **Q：我电脑上没买/没装 ChemDraw 也能用吗？**
   -> **完全可以！** ChemSmith 不依赖 ChemDraw 就能独立画出高清 `.png` 和 `.svg` 放进 PPT；同门或以后需要微调时，把同时生成的 `.cdxml` 发给装有 ChemDraw 的电脑就能打开编辑。
 - **Q：能直接出老版 `.cdx` 二进制文件吗？**
@@ -284,10 +284,11 @@ python -X utf8 -m unittest discover -s tests -p "test_*.py" -v
 ### 3. 四大核心 MCP 工具 / CLI / Python API
 
 - **MCP Tools**：
-  - `chem_draw`：将结构化 YAML/JSON 配方、SMILES 或糖化学规格渲染为 `.cdxml` + `.svg` + `.png`（可选 `.cdx`）并执行双闸门质检。
+  - `chem_draw`：将结构化 YAML/JSON 配方、SMILES、糖化学规格或扁平化填空参数（`title`、`kind`、`style_pack`、`reactants`、`products`、`reagent`、`condition`、`yield`）渲染为 `.cdxml` + `.svg` + `.png`（可选 `.cdx`）并执行双闸门质检；支持严格未知参数纠偏提示与 `row` / `col` / `grid` 自动子图排布。
   - `chem_verify`：校验已有 `.cdxml` 文件的 DTD 标签结构与立体几何合法性（Gate 1 + Gate 2），可选同步生成预览图。
   - `chem_read`：解析并读取已有 `.cdxml` 文件中的分子与文本对象，便于续画或风格改造。
   - `chem_catalog`：列出已安装样式包（`standard_acs`、`rsc`、`angew` 等）、糖环模板、12 类场景布局与全部 68 个内置缩写。
+  - `mcp --selftest` 自检同时包含 4 大工具全链路测试与真实 stdio JSON-RPC（`initialize` + `tools/list`）握手验证。
 - **CLI**（`render` 默认同时导出 `.cdxml`、`.svg` 与 `.png`，无需传 `--png`；如只需部分格式可加 `--no-svg` / `--no-png`）：
   ```bash
   python -X utf8 -m chemsmith packs

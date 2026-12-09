@@ -1067,6 +1067,8 @@ def scene_to_vector_doc(scene: AssembledScene, pad: float = 18.0) -> VectorDoc:
             p2 = (sx(ne_pt["x"]), sy(ne_pt["y"]))
             ord_v = float(bd.get("order", 1.0) or 1.0)
             disp = str(bd.get("display") or "")
+            if not disp and str(bd.get("kind", "") or "").lower() == "hbond":
+                disp = "Dash"
             bcol = _resolve_color_hex(int(bd.get("color_idx", 3)), ctable)
             ksort = tuple(sorted((b_id, e_id)))
             z_b = 20.0 + float(bd.get("z_boost", 0)) * 2.5 + rank_b * 0.01
@@ -1394,10 +1396,47 @@ def cdxml_to_vector_doc(cdxml_path: Union[str, Path], pad: float = 18.0) -> Vect
             fname = f_el.attrib.get("name", "Arial")
             fonts[fid] = (fname, fname.lower() == "symbol")
 
-    page = root.find("page")
-    if page is None:
-        return VectorDoc(width=400.0, height=300.0, bg=bg_hex)
+    pages = root.findall("page") or [root]
+    items: List[VItem] = []
+    doc_w = 80.0
+    y_cursor = 0.0
+    for page_idx, page in enumerate(pages):
+        pw, ph = _render_cdxml_page_into(
+            page=page,
+            items=items,
+            y_offset=y_cursor,
+            pad=pad,
+            bond_len=bond_len,
+            label_size=label_size,
+            line_width=line_width,
+            bold_width=bold_width,
+            bond_spacing=bond_spacing,
+            hash_spacing=hash_spacing,
+            ctable=ctable,
+            bg_hex=bg_hex,
+            fonts=fonts,
+        )
+        doc_w = max(doc_w, pw)
+        y_cursor += ph + (36.0 if page_idx + 1 < len(pages) else 0.0)
+    doc_h = max(60.0, y_cursor)
+    return VectorDoc(width=doc_w, height=doc_h, bg=bg_hex, items=tuple(items))
 
+
+def _render_cdxml_page_into(
+    page: ET.Element,
+    items: List[VItem],
+    y_offset: float,
+    pad: float,
+    bond_len: float,
+    label_size: float,
+    line_width: float,
+    bold_width: float,
+    bond_spacing: float,
+    hash_spacing: float,
+    ctable: Dict[int, str],
+    bg_hex: str,
+    fonts: Dict[int, Tuple[str, bool]],
+) -> Tuple[float, float]:
     # First collect coordinates to normalize bounding box
     raw_xs: List[float] = []
     raw_ys: List[float] = []
@@ -1423,7 +1462,7 @@ def cdxml_to_vector_doc(cdxml_path: Union[str, Path], pad: float = 18.0) -> Vect
         bb = _parse_bbox_str(page.attrib.get("BoundingBox", "0 0 540 720"))
         min_x, min_y, max_x, max_y = bb
 
-    ox, oy = min_x, min_y
+    ox, oy = min_x, min_y - y_offset
     doc_w = max(80.0, max_x - min_x)
     doc_h = max(60.0, max_y - min_y)
 
@@ -1474,7 +1513,6 @@ def cdxml_to_vector_doc(cdxml_path: Union[str, Path], pad: float = 18.0) -> Vect
                 if bid:
                     global_cdxml_bond_z[bid] = float(b_el.attrib.get("Z", "1"))
 
-    items: List[VItem] = []
     explicit_electron_pts: List[Tuple[float, float]] = []
     # Collect fragments for label-bond-halo support (including grouped elements!)
     for child in page_children:
@@ -1632,14 +1670,18 @@ def cdxml_to_vector_doc(cdxml_path: Union[str, Path], pad: float = 18.0) -> Vect
                     bid = fc.attrib.get("id", "")
                     b_id = fc.attrib["B"]
                     e_id = fc.attrib["E"]
+                    raw_ord_str = str(fc.attrib.get("Order", "")).strip().lower()
                     b_ord, b_nc = _parse_order_val(fc.attrib.get("Order"))
+                    disp_str = fc.attrib.get("Display", "")
+                    if raw_ord_str == "hydrogen" and not disp_str:
+                        disp_str = "Dash"
                     bd_d = {
                         "id": bid,
                         "b": b_id,
                         "e": e_id,
                         "order": b_ord,
                         "non_covalent": b_nc,
-                        "display": fc.attrib.get("Display", ""),
+                        "display": disp_str,
                         "double_position": fc.attrib.get("DoublePosition", ""),
                         "color_idx": int(fc.attrib.get("color", "3")),
                         "z": float(fc.attrib.get("Z", "1")),
@@ -1770,4 +1812,4 @@ def cdxml_to_vector_doc(cdxml_path: Union[str, Path], pad: float = 18.0) -> Vect
                         else:
                             items.append(VDot(cx=rx_f, cy=ry_f, r=2.0, fill=rcol_f, z=42.0))
 
-    return VectorDoc(width=doc_w, height=doc_h, bg=bg_hex, items=tuple(items))
+    return doc_w, doc_h

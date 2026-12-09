@@ -16,13 +16,19 @@ from ..scaffolds.furanose_haworth import FuranoseHaworthPlugin
 from ..scaffolds.pyranose_chair import PyranoseChairPlugin
 
 
-def _parse_radical(raw: Optional[str]) -> int:
+def _parse_radical_state(raw: Optional[str]) -> Tuple[int, str]:
     s = str(raw or "").strip().lower()
     if s == "doublet":
-        return 1
-    if s in ("triplet", "singlet", "diradical"):
-        return 2
-    return 0
+        return 1, "doublet"
+    if s in ("triplet", "diradical"):
+        return 2, "triplet"
+    if s == "singlet":
+        return 2, "singlet"
+    return 0, "none"
+
+
+def _parse_radical(raw: Optional[str]) -> int:
+    return _parse_radical_state(raw)[0]
 
 
 def _collect_fragments(container: ET.Element) -> List[ET.Element]:
@@ -42,15 +48,27 @@ def _parse_xy(p_str: Optional[str]) -> Tuple[float, float]:
     return (float(parts[0]), float(parts[1]))
 
 
-def _parse_order(o_str: Optional[str]) -> float:
-    if not o_str:
-        return 1.0
-    if o_str == "1.5":
-        return 1.5
+def _parse_order_kind(o_str: Optional[str], disp_str: Optional[str] = None) -> Tuple[float, str]:
+    s = str(o_str or "").strip().lower()
+    d = str(disp_str or "").strip().lower()
+    if s == "hydrogen":
+        return 0.0, "hbond"
+    if s == "ionic":
+        return 0.0, "ionic"
+    if s == "dative" or d == "dative":
+        return 1.0, "dative"
+    if not s:
+        return 1.0, "covalent"
+    if s == "1.5":
+        return 1.5, "covalent"
     try:
-        return float(o_str)
+        return float(s), "covalent"
     except ValueError:
-        return 1.0
+        return 1.0, "covalent"
+
+
+def _parse_order(o_str: Optional[str]) -> float:
+    return _parse_order_kind(o_str)[0]
 
 
 _ORD_TO_RDKIT = {
@@ -91,6 +109,7 @@ def _extract_expanded_graph(
                                 if snt == "ExternalConnectionPoint":
                                     ext_ids.add(sid)
                                 else:
+                                    r_cnt, r_tag = _parse_radical_state(sc.attrib.get("Radical"))
                                     sub_nodes[sid] = {
                                         "id": sid,
                                         "x": sx,
@@ -98,16 +117,20 @@ def _extract_expanded_graph(
                                         "element": int(sc.attrib.get("Element", "6")),
                                         "charge": int(sc.attrib.get("Charge", "0")),
                                         "isotope": int(sc.attrib["Isotope"]) if "Isotope" in sc.attrib else None,
-                                        "radical": _parse_radical(sc.attrib.get("Radical")),
+                                        "num_h": int(sc.attrib["NumHydrogens"]) if "NumHydrogens" in sc.attrib else None,
+                                        "radical": r_cnt,
+                                        "radical_tag": r_tag,
                                         "custom_text": None,
                                         "frag_idx": frag_idx,
                                     }
                             elif sc.tag == "b":
+                                b_ord, b_kind = _parse_order_kind(sc.attrib.get("Order"), sc.attrib.get("Display"))
                                 sub_bonds.append({
                                     "id": sc.attrib.get("id", ""),
                                     "b": sc.attrib["B"],
                                     "e": sc.attrib["E"],
-                                    "order": _parse_order(sc.attrib.get("Order")),
+                                    "order": b_ord,
+                                    "kind": b_kind,
                                     "display": sc.attrib.get("Display", ""),
                                 })
                         # Locate internal atom connected to ExternalConnectionPoint
@@ -130,6 +153,7 @@ def _extract_expanded_graph(
                     t_child = child.find("t")
                     if t_child is not None and nt in ("GenericNickname", "Nickname"):
                         custom_txt = "".join(s.text or "" for s in t_child.findall(".//s")).strip()
+                r_cnt, r_tag = _parse_radical_state(child.attrib.get("Radical"))
                 nodes[nid] = {
                     "id": nid,
                     "x": x,
@@ -137,25 +161,32 @@ def _extract_expanded_graph(
                     "element": 0 if nt == "GenericNickname" or custom_txt else int(child.attrib.get("Element", "6")),
                     "charge": int(child.attrib.get("Charge", "0")),
                     "isotope": int(child.attrib["Isotope"]) if "Isotope" in child.attrib else None,
-                    "radical": _parse_radical(child.attrib.get("Radical")),
+                    "num_h": int(child.attrib["NumHydrogens"]) if "NumHydrogens" in child.attrib else None,
+                    "radical": r_cnt,
+                    "radical_tag": r_tag,
                     "custom_text": custom_txt,
                     "frag_idx": frag_idx,
                 }
             elif child.tag == "b":
+                b_ord, b_kind = _parse_order_kind(child.attrib.get("Order"), child.attrib.get("Display"))
                 bonds.append({
                     "id": child.attrib.get("id", ""),
                     "b": child.attrib["B"],
                     "e": child.attrib["E"],
-                    "order": _parse_order(child.attrib.get("Order")),
+                    "order": b_ord,
+                    "kind": b_kind,
                     "display": child.attrib.get("Display", ""),
                 })
 
-    page = root.find("page")
-    if page is None:
-        return nodes, bonds, []
-    top_frags = _collect_fragments(page)
-    for fidx, frag in enumerate(top_frags):
-        walk_fragment(frag, fidx)
+    pages = root.findall("page") or [root]
+    fidx = 0
+    all_lines: List[ET.Element] = []
+    for page in pages:
+        top_frags = _collect_fragments(page)
+        for frag in top_frags:
+            walk_fragment(frag, fidx)
+            fidx += 1
+        all_lines.extend(g for g in page.findall("graphic") if g.attrib.get("GraphicType") == "Line")
 
     # Rewire main bonds pointing to expanded superatoms
     for b in bonds:
@@ -185,7 +216,7 @@ def _extract_expanded_graph(
                         q.append(nb)
             return comp
 
-        lines = [g for g in page.findall("graphic") if g.attrib.get("GraphicType") == "Line"]
+        lines = all_lines
         line_pts: List[Tuple[float, float]] = []
         for ln in lines:
             bb = ln.attrib.get("BoundingBox", "").split()
@@ -318,24 +349,56 @@ def _verify_subgraph(
         exp_rad = sum(min(2, int(a.radical)) for a in expected_ir.atoms)
         act_rad = sum(min(2, int(nd.get("radical", 0) or 0)) for nd in eff_nodes.values())
 
-        exp_adj: Dict[str, List[str]] = {a.id: [] for a in expected_ir.atoms}
+        def _norm_exp_bond(eb) -> Tuple[str, float]:
+            k = str(getattr(eb, "kind", "covalent") or "covalent").lower()
+            if k == "hbond":
+                return ("hbond", 0.0)
+            if k == "ionic":
+                return ("ionic", 0.0)
+            if k == "dative":
+                return ("dative", 1.0)
+            return ("covalent", round(float(eb.order), 1))
+
+        def _norm_act_bond(ab: Dict[str, Any]) -> Tuple[str, float]:
+            k = str(ab.get("kind", "covalent") or "covalent").lower()
+            if k == "hbond":
+                return ("hbond", 0.0)
+            if k == "ionic":
+                return ("ionic", 0.0)
+            if k == "dative":
+                return ("dative", 1.0)
+            return ("covalent", round(float(ab.get("order", 1.0)), 1))
+
+        exp_adj: Dict[str, List[Tuple[str, str, float]]] = {a.id: [] for a in expected_ir.atoms}
         for eb in expected_ir.bonds:
             if eb.a in exp_adj and eb.b in exp_adj:
-                exp_adj[eb.a].append(exp_sym_by_id[eb.b])
-                exp_adj[eb.b].append(exp_sym_by_id[eb.a])
+                ek, eo = _norm_exp_bond(eb)
+                exp_adj[eb.a].append((exp_sym_by_id[eb.b], ek, eo))
+                exp_adj[eb.b].append((exp_sym_by_id[eb.a], ek, eo))
 
-        act_adj: Dict[str, List[str]] = {nid: [] for nid in eff_nodes}
+        act_adj: Dict[str, List[Tuple[str, str, float]]] = {nid: [] for nid in eff_nodes}
         for ab in eff_bonds:
             if ab["b"] in act_adj and ab["e"] in act_adj:
-                act_adj[ab["b"]].append(act_sym_by_id[ab["e"]])
-                act_adj[ab["e"]].append(act_sym_by_id[ab["b"]])
+                ak, ao = _norm_act_bond(ab)
+                act_adj[ab["b"]].append((act_sym_by_id[ab["e"]], ak, ao))
+                act_adj[ab["e"]].append((act_sym_by_id[ab["b"]], ak, ao))
+
+        def _exp_rad_pair(a) -> Tuple[int, str]:
+            r = min(2, int(a.radical))
+            tag = "none" if r == 0 else ("doublet" if r == 1 else "triplet")
+            return r, tag
+
+        def _act_rad_pair(nd: Dict[str, Any]) -> Tuple[int, str]:
+            r = min(2, int(nd.get("radical", 0) or 0))
+            tag = nd.get("radical_tag") or ("none" if r == 0 else ("doublet" if r == 1 else "triplet"))
+            return r, str(tag)
 
         exp_sigs = Counter(
-            (exp_sym_by_id[a.id], int(a.charge), min(2, int(a.radical)), tuple(sorted(exp_adj[a.id])))
+            (exp_sym_by_id[a.id], int(a.charge), *_exp_rad_pair(a), tuple(sorted(exp_adj[a.id])))
             for a in expected_ir.atoms
         )
         act_sigs = Counter(
-            (act_sym_by_id[nid], int(nd.get("charge", 0) or 0), min(2, int(nd.get("radical", 0) or 0)), tuple(sorted(act_adj[nid])))
+            (act_sym_by_id[nid], int(nd.get("charge", 0) or 0), *_act_rad_pair(nd), tuple(sorted(act_adj[nid])))
             for nid, nd in eff_nodes.items()
         )
 
@@ -401,10 +464,16 @@ def _verify_subgraph(
             a.SetIsotope(int(nd["isotope"]))
         if nd.get("radical"):
             a.SetNumRadicalElectrons(int(nd["radical"]))
+        if nd.get("num_h") is not None:
+            a.SetNoImplicit(True)
+            a.SetNumExplicitHs(int(nd["num_h"]))
         nid_to_idx[nid] = rw.AddAtom(a)
 
     for b in bonds:
-        bt = _ORD_TO_RDKIT.get(float(b["order"]), Chem.BondType.SINGLE)
+        b_kind = str(b.get("kind", "covalent") or "covalent").lower()
+        if b_kind in ("hbond", "ionic"):
+            continue
+        bt = Chem.BondType.DATIVE if b_kind == "dative" else _ORD_TO_RDKIT.get(float(b["order"]), Chem.BondType.SINGLE)
         u_i = nid_to_idx[b["b"]]
         v_i = nid_to_idx[b["e"]]
         disp = (b.get("display") or "").lower()
@@ -453,6 +522,8 @@ def _verify_subgraph(
         cur_nbr_ids = [idx_to_nid[b.GetOtherAtom(atom).GetIdx()] for b in atom.GetBonds()]
         tag, needs_h = _chiral_tag_from_star(star, cur_nbr_ids)
         if needs_h:
+            if atom.GetNoImplicit() and atom.GetNumExplicitHs() > 0:
+                atom.SetNumExplicitHs(atom.GetNumExplicitHs() - 1)
             h_idx = rw2.AddAtom(Chem.Atom(1))
             rw2.AddBond(c_idx, h_idx, Chem.BondType.SINGLE)
             added_h_centers.append((cid, c_idx, tag))

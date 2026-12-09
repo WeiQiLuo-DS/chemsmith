@@ -1,6 +1,6 @@
 # ChemSmith — Clean-Room Conversational Chemistry Drawing Engine
 
-[中文零基础主说明 (README.md)](README.md) · [AI Auto-Setup Instructions (AI_SETUP.md)](AI_SETUP.md) · [Beginner Guide ZH (docs/BEGINNER_GUIDE_ZH.md)](docs/BEGINNER_GUIDE_ZH.md) · [Agent Skill (SKILL.md)](SKILL.md)
+[中文零基础主说明 (README.md)](README.md) · [AI Auto-Setup Instructions (AI_SETUP.md)](AI_SETUP.md) · [Beginner Guide ZH (docs/BEGINNER_GUIDE_ZH.md)](docs/BEGINNER_GUIDE_ZH.md) · [Agent Skill (SKILL.md)](SKILL.md) · [Changelog (CHANGELOG.md)](CHANGELOG.md)
 
 > [!IMPORTANT]
 > **Desktop AI Plugin (Not a Mobile/Web Chat App):** ChemSmith runs locally on your computer inside desktop AI workbenches (**DeepSeek Harness / DSH**, **Claude Code**, **Cursor**, **Windsurf**, **Codex**, or **Antigravity**). Mobile chat apps and browser web chats cannot install plugins or write editable `.cdxml` files to disk. Open [https://github.com/WeiQiLuo-DS/chemsmith](https://github.com/WeiQiLuo-DS/chemsmith) inside your desktop AI client and paste the link to let your AI install and walk you through everything.
@@ -11,7 +11,7 @@
 - **Native editable `.cdxml` files** that open cleanly in ChemDraw;
 - **Crisp `.svg` vector graphics and 2x-supersampled `.png` previews** rendered from one unified `VectorDoc` intermediate representation using Python stdlib SVG + Pillow.
 
-Supports carbohydrate chair/Haworth scaffolds, SNFG monosaccharide symbols, orbital/curved electron-pushing arrows, dual-color mechanism cards, multi-line scope layouts, catalytic cycles, condition optimization tables, Markush brackets, **halogen migration (`[C···Br···C]‡`)**, **amino migration / Smiles rearrangement (`[C···N···C]‡`)** partial-bond cyclic transition states, **60 built-in protecting-group/reagent abbreviations**, and `standard_acs` / `rsc` / `angew` journal presets.
+Supports carbohydrate chair/Haworth scaffolds, SNFG monosaccharide symbols, orbital/curved electron-pushing arrows, dual-color mechanism cards, multi-line scope layouts, catalytic cycles, condition optimization tables, Markush brackets, **halogen migration (`[C···Br···C]‡`)**, **amino migration / Smiles rearrangement (`[C···N···C]‡`)** partial-bond cyclic transition states, **68 built-in protecting-group/reagent abbreviations**, and `standard_acs` / `rsc` / `angew` journal presets.
 
 ---
 
@@ -76,11 +76,11 @@ Supports carbohydrate chair/Haworth scaffolds, SNFG monosaccharide symbols, orbi
 
 ### 1. One-Click Install via DSH Plugin Marketplace (Recommended)
 
-In **DeepSeek Harness (DSH) → Settings → Plugin Marketplace**, search **`chemsmith`** and click **Install**. Confirm the one-time setup script ([`install.ps1`](install.ps1) on Windows, [`install.sh`](install.sh) on macOS/Linux), which:
+In **DeepSeek Harness (DSH) → Settings → Plugin Marketplace**, search **`chemsmith`** and click **Install**. Confirm the one-time setup script ([`install.ps1`](install.ps1) on Windows, [`install.sh`](install.sh) on macOS/Linux — installer v2), which:
 1. Finds Python 3.10+ (reusing DSH Desktop's bundled Python runtime automatically if no system Python is installed) and creates an isolated venv at `~/.dsh/chemsmith/venv`.
-2. Installs `chemsmith[all]` (`rdkit`, `PyYAML`, `Pillow`, `mcp`) with automatic PyPI mirror fallback if default PyPI times out.
+2. Installs `chemsmith[all]` (`rdkit`, `PyYAML`, `Pillow`, `mcp>=1.0.0,<2.0.0`) using a 1.5 s mirror latency probe, `NO_PROXY="*"` direct bypass for domestic mirrors (tuna/aliyun), and a 180 s wall-clock timeout fallback across mirrors.
 3. Copies [`SKILL.md`](SKILL.md) to `~/.dsh/skills/chemsmith/` and example recipes to `~/.dsh/chemsmith/examples/`.
-4. Registers the `chemsmith` MCP server cleanly inside your DSH profile `cordis.patch.yml` and runs `packs` + `mcp --selftest`.
+4. Registers the `chemsmith` MCP server cleanly inside your DSH profile `cordis.patch.yml` and runs `packs` + `mcp --selftest` (including a live stdio JSON-RPC `initialize` + `tools/list` handshake).
 
 Restart DSH Desktop once after installation. To uninstall cleanly anytime, run `~/.dsh/chemsmith/uninstall.ps1` (Windows) or `bash ~/.dsh/chemsmith/uninstall.sh` (macOS/Linux).
 
@@ -147,17 +147,17 @@ assert result["ok"]
 
 ### 4. MCP Tools
 
-- `chem_draw`: Render a recipe (YAML/JSON dict), SMILES, or sugar spec into `.cdxml`, `.svg`, `.png` (and optional `.cdx` when `CHEMSMITH_CDX_CMD` is configured) with dual-gate verification.
-- `chem_verify`: Validate an existing `.cdxml` file against Gate 1 (DTD schema/attributes) and Gate 2 (geometry/collision/bond-length checks), with optional preview emission.
+- `chem_draw`: Render a recipe (YAML/JSON dict), SMILES, sugar spec, or flat choice+fill-in-the-blank parameters (`title`, `subtitle`, `kind`, `style_pack`, `reactants`, `products`, `reagent`, `condition`, `yield`) into `.cdxml`, `.svg`, `.png` (and optional `.cdx` when `CHEMSMITH_CDX_CMD` is configured) with dual-gate verification, strict unknown-parameter typo hints, and automatic `row` / `col` / `grid` layout for `items`.
+- `chem_verify`: Validate an existing `.cdxml` file against Gate 1 (DTD schema/attributes) and Gate 2 (geometry/collision/bond-length checks), with optional preview emission and strict parameter validation.
 - `chem_read`: Parse an existing `.cdxml` file into structured molecules and text elements for inspection or restyling.
-- `chem_catalog`: List installed style presets, ring templates, 12 scene kinds, and all 60 built-in abbreviations.
+- `chem_catalog`: List installed style presets, ring templates, 12 scene kinds, and all 68 built-in abbreviations.
 
 ---
 
 ## Architecture & Clean-Room Boundaries
 
-1. **Core (`chemsmith.core`)**: Style presets (`standard_acs`, `rsc`, `angew`), layout geometry constants, and dual validation gates.
-2. **Scaffolds & Scene Layout (`chemsmith.scaffolds`, `chemsmith.layout`)**: RDKit/CoordGen conformer generation, 60-abbreviation expansion, `partial`/`hbond` cyclic transition-state dashed bonds, collision-free `SceneGraph`, SNFG symbol placement, and electron-pushing curved arrows.
+1. **Core (`chemsmith.core`)**: Style presets (`standard_acs`, `rsc`, `angew`), layout geometry constants, sugar branch attachment/conformer builder, and dual validation gates.
+2. **Scaffolds & Scene Layout (`chemsmith.scaffolds`, `chemsmith.layout`)**: RDKit/CoordGen conformer generation, 68-abbreviation expansion, `partial`/`hbond` cyclic transition-state dashed bonds, collision-free `SceneGraph` (with `row` / `col` / `grid` auto-layout), SNFG symbol placement, and electron-pushing curved arrows.
 3. **Unified Canvas (`chemsmith.canvas`)**: Single `VectorDoc` intermediate representation emitting both stdlib `.svg` and Pillow 2x-supersampled `.png` (directional bond trimming eliminates white halo artifacts over colored cards).
 4. **Strict CDXML I/O (`chemsmith.io`)**: Strict DTD-compliant `.cdxml` writer/reader with zero proprietary binaries or reverse-engineered dependencies. Optional `.cdx` export uses user-configured external command `CHEMSMITH_CDX_CMD`.
 

@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional, Tuple
+import difflib
+from typing import Any, Dict, Iterable, List, Optional, Tuple
 import re
 
 from rdkit import Chem
@@ -137,6 +138,291 @@ class ChemIR:
         return False
 
 
+_STYLE_PACK_ALIASES: Dict[str, str] = {
+    "acs_1996": "standard_acs",
+    "angewandte_compact": "angew",
+}
+
+_INTENT_ALLOWED_KEYS = frozenset({
+    "style_pack",
+    "abbreviate",
+    "balls",
+    "orientations",
+    "layout_policy",
+    "highlights",
+    "annotations",
+    "face_toward",
+    "scene",
+})
+
+_ABBREVIATE_ALLOWED_KEYS = frozenset({
+    "auto_fold",
+    "expand",
+    "force_abbreviate",
+})
+
+_ARROW_ALLOWED_KEYS = frozenset({
+    "reagent",
+    "condition",
+    "style",
+    "arrow_style",
+    "color",
+    "length_bl",
+    "line_width",
+    "type",
+    "dashed",
+    "shaft_spacing",
+    "equilibrium_gap_pt",
+})
+
+_CONNECTOR_ALLOWED_KEYS = _ARROW_ALLOWED_KEYS | frozenset({"kind"})
+
+_OPT_TABLE_ALLOWED_KEYS = frozenset({
+    "title",
+    "headers",
+    "columns",
+    "entries",
+    "rows",
+    "columns_split",
+    "footnote",
+    "border_color",
+    "title_color",
+    "header_bg_color",
+    "highlight_color",
+    "best_color",
+    "highlight_rows",
+    "change_header_color",
+    "cell_size",
+    "header_size",
+    "title_size",
+})
+
+_SCENE_ALLOWED_KEYS = frozenset({
+    "kind", "titles", "subtitles", "per_row", "gap_bl", "col_gap_bl", "row_gap_bl", "align",
+    "per_molecule_intents", "card", "slide_header", "slide_frame",
+    "arrows", "connectors", "items", "top_continuum", "optimization_table",
+    "stem", "stem_mols", "branches", "branch_gap_bl", "branch_style", "arrow_span_bl",
+    "blocks", "children", "layout", "direction", "cols", "rows", "equal_size", "block_arrows", "top_banner",
+    "banner_title", "banner_color", "frame_color",
+    "groups", "rule_color", "min_width_bl", "footnote", "footnote_align",
+    "cycle_nodes", "cycle_mols", "angles_deg", "radius_bl", "steps", "clockwise",
+    "tangential_io", "center_label", "center_color", "center_size", "side_branches",
+    "title", "subtitle", "title_color", "size", "sections", "lines", "bullets",
+    "line_spacing", "bg_color", "border_style", "border_color", "color",
+}) | _OPT_TABLE_ALLOWED_KEYS
+
+_SUBBLOCK_ALLOWED_KEYS = frozenset({
+    "mol_indices", "scene", "card", "balls", "highlights", "annotations", "face_toward", "children",
+})
+
+_BRANCH_ALLOWED_KEYS = _SUBBLOCK_ALLOWED_KEYS | _ARROW_ALLOWED_KEYS | frozenset({"arrow"})
+
+
+def reject_unknown_keys(
+    data: Dict[str, Any],
+    allowed: Iterable[str],
+    path: str,
+    *,
+    special_hints: Optional[Dict[str, str]] = None,
+) -> None:
+    """Raise ValueError on any unrecognized key with 'did you mean' and allowed-field hints."""
+    allowed_set = frozenset(allowed)
+    allowed_sorted = sorted(allowed_set)
+    for k in data:
+        if k in allowed_set:
+            continue
+        if special_hints and k in special_hints:
+            raise ValueError(special_hints[k])
+        close = difflib.get_close_matches(str(k), allowed_sorted, n=1, cutoff=0.55)
+        hint = f" Did you mean '{close[0]}'?" if close else ""
+        raise ValueError(
+            f"Unknown field '{path}.{k}'.{hint} Allowed fields: {', '.join(allowed_sorted)}"
+        )
+
+
+def normalize_style_pack_value(raw: Optional[str], scene: Optional[Dict[str, Any]] = None) -> str:
+    """Resolve style_pack aliases (including ppt_16_9 -> standard_acs + slide_frame)."""
+    sp = str(raw or "standard_acs")
+    if sp == "ppt_16_9":
+        if scene is not None and "slide_frame" not in scene:
+            scene["slide_frame"] = "ppt_16_9"
+        return "standard_acs"
+    return _STYLE_PACK_ALIASES.get(sp, sp)
+
+
+def _validate_arrow_list(items: Any, path: str, *, allow_kind: bool = False) -> None:
+    if items is None:
+        return
+    if not isinstance(items, list):
+        raise ValueError(f"Field '{path}' must be a list of dicts.")
+    allowed = _CONNECTOR_ALLOWED_KEYS if allow_kind else _ARROW_ALLOWED_KEYS
+    for idx, entry in enumerate(items):
+        if not isinstance(entry, dict):
+            raise ValueError(f"Entry '{path}[{idx}]' must be a dict.")
+        reject_unknown_keys(
+            entry,
+            allowed,
+            f"{path}[{idx}]",
+            special_hints={
+                "label": (
+                    f"Unknown field '{path}[{idx}].label': use 'reagent' (above arrow) and "
+                    f"'condition' (below arrow); put reaction yield in 'scene.subtitles'."
+                ),
+                "yield": (
+                    f"Unknown field '{path}[{idx}].yield': use 'reagent' (above arrow) and "
+                    f"'condition' (below arrow); put reaction yield in 'scene.subtitles'."
+                ),
+            },
+        )
+
+
+def normalize_and_validate_scene(scene_spec: Optional[Dict[str, Any]], *, path: str = "scene") -> Dict[str, Any]:
+    """Normalize unambiguous scene.title/subtitle aliases and strictly validate all scene keys."""
+    if scene_spec is None:
+        return {"kind": "single", "per_row": 4, "arrows": []}
+    if not isinstance(scene_spec, dict):
+        raise ValueError(f"Field '{path}' must be a dict.")
+    sc = dict(scene_spec)
+    kind = str(sc.get("kind", "single")).lower()
+
+    if kind not in ("text_card", "condition_optimization") and "title" in sc:
+        raw_t = sc.pop("title")
+        if raw_t is not None and str(raw_t) and not sc.get("titles"):
+            sc["titles"] = [str(raw_t)]
+    if "subtitle" in sc:
+        raw_s = sc.pop("subtitle")
+        if raw_s is not None and str(raw_s) and not sc.get("subtitles"):
+            sc["subtitles"] = [str(raw_s)]
+
+    reject_unknown_keys(sc, _SCENE_ALLOWED_KEYS, path)
+
+    if "arrows" in sc:
+        _validate_arrow_list(sc["arrows"], f"{path}.arrows", allow_kind=False)
+    if "connectors" in sc:
+        _validate_arrow_list(sc["connectors"], f"{path}.connectors", allow_kind=True)
+
+    opt_tbl = sc.get("optimization_table")
+    if opt_tbl is not None:
+        if not isinstance(opt_tbl, dict):
+            raise ValueError(f"Field '{path}.optimization_table' must be a dict.")
+        reject_unknown_keys(opt_tbl, _OPT_TABLE_ALLOWED_KEYS, f"{path}.optimization_table")
+
+    for list_key in ("blocks", "children"):
+        if list_key in sc and sc[list_key] is not None:
+            if not isinstance(sc[list_key], list):
+                raise ValueError(f"Field '{path}.{list_key}' must be a list.")
+            norm_list: List[Any] = []
+            for idx, blk in enumerate(sc[list_key]):
+                if not isinstance(blk, dict):
+                    raise ValueError(f"Entry '{path}.{list_key}[{idx}]' must be a dict.")
+                b_path = f"{path}.{list_key}[{idx}]"
+                if "children" in blk and "scene" not in blk:
+                    reject_unknown_keys(blk, _SCENE_ALLOWED_KEYS | _SUBBLOCK_ALLOWED_KEYS, b_path)
+                    blk_n = normalize_and_validate_scene(
+                        {k: v for k, v in blk.items() if k in _SCENE_ALLOWED_KEYS},
+                        path=b_path,
+                    )
+                    for k_extra in ("mol_indices", "card", "balls", "highlights", "annotations", "face_toward"):
+                        if k_extra in blk:
+                            blk_n[k_extra] = blk[k_extra]
+                    norm_list.append(blk_n)
+                else:
+                    reject_unknown_keys(blk, _SUBBLOCK_ALLOWED_KEYS, b_path)
+                    blk_c = dict(blk)
+                    if "scene" in blk_c and blk_c["scene"] is not None:
+                        blk_c["scene"] = normalize_and_validate_scene(blk_c["scene"], path=f"{b_path}.scene")
+                    norm_list.append(blk_c)
+            sc[list_key] = norm_list
+
+    if sc.get("stem") is not None:
+        stem = sc["stem"]
+        if not isinstance(stem, dict):
+            raise ValueError(f"Field '{path}.stem' must be a dict.")
+        reject_unknown_keys(stem, _SUBBLOCK_ALLOWED_KEYS, f"{path}.stem")
+        if stem.get("scene") is not None:
+            stem = dict(stem)
+            stem["scene"] = normalize_and_validate_scene(stem["scene"], path=f"{path}.stem.scene")
+            sc["stem"] = stem
+
+    if sc.get("branches") is not None:
+        if not isinstance(sc["branches"], list):
+            raise ValueError(f"Field '{path}.branches' must be a list.")
+        norm_branches: List[Any] = []
+        for idx, br in enumerate(sc["branches"]):
+            if not isinstance(br, dict):
+                raise ValueError(f"Entry '{path}.branches[{idx}]' must be a dict.")
+            br_path = f"{path}.branches[{idx}]"
+            reject_unknown_keys(br, _BRANCH_ALLOWED_KEYS, br_path)
+            br_c = dict(br)
+            if isinstance(br_c.get("arrow"), dict):
+                reject_unknown_keys(
+                    br_c["arrow"],
+                    _ARROW_ALLOWED_KEYS,
+                    f"{br_path}.arrow",
+                    special_hints={
+                        "label": (
+                            f"Unknown field '{br_path}.arrow.label': use 'reagent' (above arrow) and "
+                            f"'condition' (below arrow); put reaction yield in 'scene.subtitles'."
+                        ),
+                        "yield": (
+                            f"Unknown field '{br_path}.arrow.yield': use 'reagent' (above arrow) and "
+                            f"'condition' (below arrow); put reaction yield in 'scene.subtitles'."
+                        ),
+                    },
+                )
+            if br_c.get("scene") is not None:
+                br_c["scene"] = normalize_and_validate_scene(br_c["scene"], path=f"{br_path}.scene")
+            norm_branches.append(br_c)
+        sc["branches"] = norm_branches
+
+    if sc.get("per_molecule_intents") is not None:
+        if not isinstance(sc["per_molecule_intents"], list):
+            raise ValueError(f"Field '{path}.per_molecule_intents' must be a list.")
+        norm_pmis: List[Any] = []
+        for idx, pmi in enumerate(sc["per_molecule_intents"]):
+            if pmi is None:
+                norm_pmis.append({})
+                continue
+            if not isinstance(pmi, dict):
+                raise ValueError(f"Entry '{path}.per_molecule_intents[{idx}]' must be a dict.")
+            norm_pmis.append(normalize_and_validate_intent(pmi, path=f"{path}.per_molecule_intents[{idx}]"))
+        sc["per_molecule_intents"] = norm_pmis
+
+    return sc
+
+
+def normalize_and_validate_intent(data: Optional[Dict[str, Any]], *, path: str = "intent") -> Dict[str, Any]:
+    """Normalize aliases and strictly validate a DisplayIntent dict."""
+    if not data:
+        return {}
+    if not isinstance(data, dict):
+        raise ValueError(f"Field '{path}' must be a dict.")
+    reject_unknown_keys(
+        data,
+        _INTENT_ALLOWED_KEYS,
+        path,
+        special_hints={
+            "title": f"Unknown field '{path}.title': put titles in 'scene.titles' (or top-level 'title').",
+            "subtitle": f"Unknown field '{path}.subtitle': put subtitles in 'scene.subtitles' (or top-level 'subtitle').",
+        },
+    )
+    out = dict(data)
+    if "abbreviate" in out and out["abbreviate"] is not None:
+        if not isinstance(out["abbreviate"], dict):
+            raise ValueError(f"Field '{path}.abbreviate' must be a dict.")
+        reject_unknown_keys(out["abbreviate"], _ABBREVIATE_ALLOWED_KEYS, f"{path}.abbreviate")
+    if "scene" in out and out["scene"] is not None:
+        out["scene"] = normalize_and_validate_scene(out["scene"], path=f"{path}.scene")
+    if "style_pack" in out and out["style_pack"] is not None:
+        scene_ref = out.get("scene")
+        if not isinstance(scene_ref, dict):
+            scene_ref = {"kind": "single", "per_row": 4, "arrows": []}
+        out["style_pack"] = normalize_style_pack_value(str(out["style_pack"]), scene=scene_ref)
+        if "slide_frame" in scene_ref and "scene" not in out:
+            out["scene"] = scene_ref
+    return out
+
+
 @dataclass
 class DisplayIntent:
     """Zero-coordinate Agent control surface over visual presentation."""
@@ -157,16 +443,17 @@ class DisplayIntent:
     def from_dict(cls, data: Optional[Dict[str, Any]]) -> "DisplayIntent":
         if not data:
             return cls()
+        clean = normalize_and_validate_intent(data)
         return cls(
-            style_pack=str(data.get("style_pack", "standard_acs")),
-            abbreviate=dict(data.get("abbreviate", {"auto_fold": True, "expand": [], "force_abbreviate": {}})),
-            balls=list(data.get("balls", [])),
-            orientations=dict(data.get("orientations", {})),
-            layout_policy=data.get("layout_policy"),
-            highlights=list(data.get("highlights", [])),
-            annotations=list(data.get("annotations", [])),
-            face_toward=list(data.get("face_toward", [])),
-            scene=dict(data.get("scene", {"kind": "single", "per_row": 4, "arrows": []})),
+            style_pack=str(clean.get("style_pack", "standard_acs")),
+            abbreviate=dict(clean.get("abbreviate", {"auto_fold": True, "expand": [], "force_abbreviate": {}})),
+            balls=list(clean.get("balls", [])),
+            orientations=dict(clean.get("orientations", {})),
+            layout_policy=clean.get("layout_policy"),
+            highlights=list(clean.get("highlights", [])),
+            annotations=list(clean.get("annotations", [])),
+            face_toward=list(clean.get("face_toward", [])),
+            scene=dict(clean.get("scene", {"kind": "single", "per_row": 4, "arrows": []})),
         )
 
 
@@ -340,7 +627,7 @@ def ir_from_rdkit(mol: Chem.Mol, prefix: str = "a") -> ChemIR:
         idx = atom.GetIdx()
         aid = f"{prefix}{idx + 1}"
         idx_to_id[idx] = aid
-        exp_h = atom.GetNumExplicitHs() if atom.GetNoImplicit() else None
+        exp_h = atom.GetTotalNumHs() if atom.GetNoImplicit() else None
         atoms.append(
             AtomIR(
                 id=aid,

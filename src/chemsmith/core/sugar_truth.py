@@ -11,7 +11,7 @@ from rdkit import Chem
 from rdkit.Chem import AllChem
 from rdkit.Geometry import Point3D
 
-from .ir import AtomIR, BondIR, ChemIR, MotifTagIR, StereoIR, ir_from_rdkit, verify_ir
+from .ir import AtomIR, BondIR, ChemIR, MotifTagIR, StereoIR, _perm_parity, ir_from_rdkit, verify_ir
 
 
 @dataclass(frozen=True)
@@ -313,6 +313,10 @@ def anomeric_is_up(entry: SugarTruthEntry, anomer: str) -> Optional[bool]:
 def _sub_smiles_for_name(sub_name: str, registry_map: Dict[str, str]) -> str:
     if sub_name in registry_map:
         return registry_map[sub_name]
+    if f"O{sub_name}" in registry_map:
+        return registry_map[f"O{sub_name}"]
+    if sub_name.startswith("O") and len(sub_name) > 1 and sub_name[1:] in registry_map and registry_map[sub_name[1:]].startswith("[*]O"):
+        return registry_map[sub_name[1:]]
     if sub_name == "OH":
         return "[*]O"
     if sub_name == "H":
@@ -371,6 +375,7 @@ def _attach_smiles_branch_3d(
     smiles_with_star: str,
     tag_map: Dict[int, str],
     prefix: str,
+    recorded_stereo: Optional[Dict[str, List[Any]]] = None,
 ) -> int:
     """Attach a SMILES branch containing one [*] atom onto anchor_idx at direction. Returns root atom idx."""
     if smiles_with_star == "[*][H]":
@@ -385,7 +390,13 @@ def _attach_smiles_branch_3d(
     if frag is None:
         raise ValueError(f"Invalid substituent SMILES: {smiles_with_star!r}")
     frag = Chem.Mol(frag)
-    Chem.Kekulize(frag, clearAromaticFlags=True)
+    try:
+        frag_k = Chem.Mol(frag)
+        Chem.Kekulize(frag_k, clearAromaticFlags=True)
+        frag = frag_k
+    except Exception:
+        pass
+    Chem.AssignStereochemistry(frag, cleanIt=True, force=True)
 
     star_idx = None
     for a in frag.GetAtoms():
@@ -413,6 +424,7 @@ def _attach_smiles_branch_3d(
 
     if has_frag_stereo:
         frag_h = Chem.AddHs(frag)
+        Chem.AssignStereochemistry(frag_h, cleanIt=True, force=True)
         params = AllChem.ETKDGv3()
         params.randomSeed = 42
         rc = AllChem.EmbedMolecule(frag_h, params)
@@ -440,7 +452,7 @@ def _attach_smiles_branch_3d(
             if cn < 1e-8:
                 if dot > 0.0:
                     return vec
-                # 180-degree rotation around an orthogonal axis
+                # 180-degree proper rotation (det(R) = +1) around an orthogonal axis
                 ax = (1.0, 0.0, 0.0) if abs(u[0]) < 0.9 else (0.0, 1.0, 0.0)
                 ox_a = (
                     ax[1] * u[2] - ax[2] * u[1],
@@ -472,6 +484,7 @@ def _attach_smiles_branch_3d(
             na = Chem.Atom(a.GetAtomicNum())
             na.SetFormalCharge(a.GetFormalCharge())
             na.SetNumRadicalElectrons(a.GetNumRadicalElectrons())
+            na.SetIsAromatic(a.GetIsAromatic())
             if a.GetIsotope():
                 na.SetIsotope(a.GetIsotope())
             if a.GetNoImplicit():
@@ -489,11 +502,38 @@ def _attach_smiles_branch_3d(
             u_idx, v_idx = b.GetBeginAtomIdx(), b.GetEndAtomIdx()
             if u_idx == star_idx or v_idx == star_idx:
                 continue
-            rw.AddBond(local_to_rw[u_idx], local_to_rw[v_idx], b.GetBondType())
+            u_rw, v_rw = local_to_rw[u_idx], local_to_rw[v_idx]
+            rw.AddBond(u_rw, v_rw, b.GetBondType())
+            nb = rw.GetBondBetweenAtoms(u_rw, v_rw)
+            if nb is not None:
+                nb.SetIsAromatic(b.GetIsAromatic())
 
         root_rw = local_to_rw[root_local]
         rw.AddBond(anchor_idx, root_rw, Chem.BondType.SINGLE)
-        pos[root_rw] = root_pos
+
+        if recorded_stereo is not None:
+            for a in frag_h.GetAtoms():
+                if a.GetIdx() == star_idx:
+                    continue
+                tag = a.GetChiralTag()
+                if tag in (Chem.ChiralType.CHI_TETRAHEDRAL_CW, Chem.ChiralType.CHI_TETRAHEDRAL_CCW):
+                    ridx = local_to_rw[a.GetIdx()]
+                    mapped_nbrs = [
+                        anchor_idx if b.GetOtherAtom(a).GetIdx() == star_idx else local_to_rw[b.GetOtherAtom(a).GetIdx()]
+                        for b in a.GetBonds()
+                    ]
+                    cip = a.GetProp("_CIPCode") if a.HasProp("_CIPCode") else None
+                    recorded_stereo["tetrahedral"].append((ridx, mapped_nbrs, tag, cip))
+            for b in frag.GetBonds():
+                bs = b.GetStereo()
+                if bs in (Chem.BondStereo.STEREOE, Chem.BondStereo.STEREOZ):
+                    sat = list(b.GetStereoAtoms())
+                    if len(sat) == 2:
+                        d1_rw = local_to_rw[b.GetBeginAtomIdx()]
+                        d2_rw = local_to_rw[b.GetEndAtomIdx()]
+                        sa0_rw = anchor_idx if sat[0] == star_idx else local_to_rw[sat[0]]
+                        sa1_rw = anchor_idx if sat[1] == star_idx else local_to_rw[sat[1]]
+                        recorded_stereo["double_bonds"].append((d1_rw, d2_rw, sa0_rw, sa1_rw, bs))
         return root_rw
 
     # Simple local 3D placement using BFS distance from root (preserving explicit H & valence)
@@ -504,6 +544,7 @@ def _attach_smiles_branch_3d(
         na = Chem.Atom(a.GetAtomicNum())
         na.SetFormalCharge(a.GetFormalCharge())
         na.SetNumRadicalElectrons(a.GetNumRadicalElectrons())
+        na.SetIsAromatic(a.GetIsAromatic())
         if a.GetIsotope():
             na.SetIsotope(a.GetIsotope())
         if a.GetNoImplicit():
@@ -518,7 +559,11 @@ def _attach_smiles_branch_3d(
         u, v = b.GetBeginAtomIdx(), b.GetEndAtomIdx()
         if u == star_idx or v == star_idx:
             continue
-        rw.AddBond(local_to_rw[u], local_to_rw[v], b.GetBondType())
+        u_rw, v_rw = local_to_rw[u], local_to_rw[v]
+        rw.AddBond(u_rw, v_rw, b.GetBondType())
+        nb = rw.GetBondBetweenAtoms(u_rw, v_rw)
+        if nb is not None:
+            nb.SetIsAromatic(b.GetIsAromatic())
 
     root_rw = local_to_rw[root_local]
     rw.AddBond(anchor_idx, root_rw, Chem.BondType.SINGLE)
@@ -591,6 +636,12 @@ def compile_sugar_spec(spec: Dict[str, Any]) -> ChemIR:
     motif_specs: List[Tuple[str, SugarTruthEntry, str, Dict[str, int], Dict[str, str], List[Any], str]] = []
     # map residue.position -> (carbon_rw_idx, exocyclic_O_or_N_or_None, dir_vec)
     site_attach_points: Dict[Tuple[str, str], Tuple[int, Optional[int], Tuple[float, float, float]]] = {}
+    recorded_stereo: Dict[str, List[Any]] = {"tetrahedral": [], "double_bonds": []}
+
+    def _attach(anchor_idx: int, direction: Tuple[float, float, float], smi_star: str, pref: str) -> int:
+        return _attach_smiles_branch_3d(
+            rw, pos, anchor_idx, direction, smi_star, tag_map, pref, recorded_stereo=recorded_stereo
+        )
 
     # Build a set of linked sites so we replace the OH/anomeric site cleanly instead of creating then deleting atoms
     linked_targets: Dict[Tuple[str, str], Dict[str, Any]] = {}
@@ -664,12 +715,12 @@ def compile_sugar_spec(spec: Dict[str, Any]) -> ChemIR:
                 v_co = vd if c2_up else vu
                 # COOH
                 co_sub = subs.get("C1", "CO2H")
-                _attach_smiles_branch_3d(rw, pos, atom_map_idx[anom_cname], tuple(v_co), _sub_smiles_for_name(co_sub, abbr_map), tag_map, f"{res_id}.C1")
+                _attach(atom_map_idx[anom_cname], tuple(v_co), _sub_smiles_for_name(co_sub, abbr_map), f"{res_id}.C1")
                 if (res_id, anom_cname) in linked_donors:
                     site_attach_points[(res_id, anom_cname)] = (atom_map_idx[anom_cname], None, tuple(v_or))
                 else:
                     anom_sub = subs.get("C2", "OH")
-                    _attach_smiles_branch_3d(rw, pos, atom_map_idx[anom_cname], tuple(v_or), _sub_smiles_for_name(anom_sub, abbr_map), tag_map, f"{res_id}.C2sub")
+                    _attach(atom_map_idx[anom_cname], tuple(v_or), _sub_smiles_for_name(anom_sub, abbr_map), f"{res_id}.C2sub")
             elif anomeric_quat:
                 # Dual substitution on C1 (quaternary center!)
                 a_up = anomeric_is_up(entry, "alpha")
@@ -677,18 +728,18 @@ def compile_sugar_spec(spec: Dict[str, Any]) -> ChemIR:
                 v_alpha = vu if a_up else vd
                 v_beta = vu if b_up else vd
                 if "alpha" in anomeric_quat:
-                    _attach_smiles_branch_3d(rw, pos, atom_map_idx["C1"], tuple(v_alpha), _sub_smiles_for_name(anomeric_quat["alpha"], abbr_map), tag_map, f"{res_id}.C1a")
+                    _attach(atom_map_idx["C1"], tuple(v_alpha), _sub_smiles_for_name(anomeric_quat["alpha"], abbr_map), f"{res_id}.C1a")
                 elif (res_id, "C1") in linked_donors:
                     site_attach_points[(res_id, "C1")] = (atom_map_idx["C1"], None, tuple(v_alpha))
                 else:
-                    _attach_smiles_branch_3d(rw, pos, atom_map_idx["C1"], tuple(v_alpha), _sub_smiles_for_name(subs.get("C1", "OH"), abbr_map), tag_map, f"{res_id}.C1a")
+                    _attach(atom_map_idx["C1"], tuple(v_alpha), _sub_smiles_for_name(subs.get("C1", "OH"), abbr_map), f"{res_id}.C1a")
 
                 if "beta" in anomeric_quat:
-                    _attach_smiles_branch_3d(rw, pos, atom_map_idx["C1"], tuple(v_beta), _sub_smiles_for_name(anomeric_quat["beta"], abbr_map), tag_map, f"{res_id}.C1b")
+                    _attach(atom_map_idx["C1"], tuple(v_beta), _sub_smiles_for_name(anomeric_quat["beta"], abbr_map), f"{res_id}.C1b")
                 elif (res_id, "C1") in linked_donors and "alpha" in anomeric_quat:
                     site_attach_points[(res_id, "C1")] = (atom_map_idx["C1"], None, tuple(v_beta))
                 elif "alpha" in anomeric_quat:
-                    _attach_smiles_branch_3d(rw, pos, atom_map_idx["C1"], tuple(v_beta), _sub_smiles_for_name(subs.get("C1", "OH"), abbr_map), tag_map, f"{res_id}.C1b")
+                    _attach(atom_map_idx["C1"], tuple(v_beta), _sub_smiles_for_name(subs.get("C1", "OH"), abbr_map), f"{res_id}.C1b")
             else:
                 if (res_id, "C1") in linked_donors:
                     lk_anom = linked_donors[(res_id, "C1")].get("anomer", anomer)
@@ -708,7 +759,7 @@ def compile_sugar_spec(spec: Dict[str, Any]) -> ChemIR:
                     site_attach_points[(res_id, "C1")] = (atom_map_idx["C1"], None, tuple(v_sub))
                 else:
                     c1_sub = subs.get("C1", "OH")
-                    _attach_smiles_branch_3d(rw, pos, atom_map_idx["C1"], tuple(v_sub), _sub_smiles_for_name(c1_sub, abbr_map), tag_map, f"{res_id}.C1sub")
+                    _attach(atom_map_idx["C1"], tuple(v_sub), _sub_smiles_for_name(c1_sub, abbr_map), f"{res_id}.C1sub")
 
             # Ring carbons C2, C3, C4 (or C3, C4, C5 for Neu5Ac)
             mid_positions = ["C3", "C4", "C5"] if entry.ring_type == "ulopyranosonic" else ["C2", "C3", "C4"]
@@ -729,13 +780,13 @@ def compile_sugar_spec(spec: Dict[str, Any]) -> ChemIR:
                 if (res_id, cname) in linked_targets:
                     site_attach_points[(res_id, cname)] = (atom_map_idx[cname], None, tuple(v_sub))
                 elif cname in subs:
-                    _attach_smiles_branch_3d(rw, pos, atom_map_idx[cname], tuple(v_sub), _sub_smiles_for_name(subs[cname], abbr_map), tag_map, f"{res_id}.{cname}sub")
+                    _attach(atom_map_idx[cname], tuple(v_sub), _sub_smiles_for_name(subs[cname], abbr_map), f"{res_id}.{cname}sub")
                 elif (entry.ring_type == "pyranose" and cname == "C2" and entry.c2_group == "NHAc") or (
                     entry.ring_type == "ulopyranosonic" and cname == "C5"
                 ):
-                    _attach_smiles_branch_3d(rw, pos, atom_map_idx[cname], tuple(v_sub), _sub_smiles_for_name("NHAc", abbr_map), tag_map, f"{res_id}.{cname}nhac")
+                    _attach(atom_map_idx[cname], tuple(v_sub), _sub_smiles_for_name("NHAc", abbr_map), f"{res_id}.{cname}nhac")
                 elif cname not in acetal_sites:
-                    _attach_smiles_branch_3d(rw, pos, atom_map_idx[cname], tuple(v_sub), "[*]O", tag_map, f"{res_id}.O_{cname}")
+                    _attach(atom_map_idx[cname], tuple(v_sub), "[*]O", f"{res_id}.O_{cname}")
 
             # Tail carbon (C5 for pyranose, C6 for Neu5Ac)
             vu, vd = _tet_dirs_at_ring_vertex(ring_coords, ring_labels, 4)
@@ -753,14 +804,14 @@ def compile_sugar_spec(spec: Dict[str, Any]) -> ChemIR:
                 tag_map[h_idx] = f"{res_id}.H_{c_tail_name}"
 
                 if entry.c6_kind == "CH3":
-                    _attach_smiles_branch_3d(rw, pos, atom_map_idx[c_tail_name], tuple(v_sub), "[*]C", tag_map, f"{res_id}.C6")
+                    _attach(atom_map_idx[c_tail_name], tuple(v_sub), "[*]C", f"{res_id}.C6")
                 elif entry.c6_kind == "COOH":
                     c6_sub = subs.get("C6", "CO2H")
                     if c6_sub == "OH":
                         c6_sub = "CO2H"
                     elif c6_sub == "OMe":
                         c6_sub = "CO2Me"
-                    _attach_smiles_branch_3d(rw, pos, atom_map_idx[c_tail_name], tuple(v_sub), _sub_smiles_for_name(c6_sub, abbr_map), tag_map, f"{res_id}.C6")
+                    _attach(atom_map_idx[c_tail_name], tuple(v_sub), _sub_smiles_for_name(c6_sub, abbr_map), f"{res_id}.C6")
                 elif entry.c6_kind == "CH2OH":
                     # Add C6 methylene carbon first, then attach subs["C6"] (default OH) onto C6!
                     c6_idx = rw.AddAtom(Chem.Atom(6))
@@ -776,7 +827,7 @@ def compile_sugar_spec(spec: Dict[str, Any]) -> ChemIR:
                         if c6_sub in ("CO2Me", "CO2H", "CO2Et"):
                             # Uronic ester substitute replaces C6 directly if explicitly passed
                             raise ValueError("Use uronic sugar name (e.g. D-GlcA) for C6 carboxyl derivatives")
-                        _attach_smiles_branch_3d(rw, pos, c6_idx, tuple(v_sub), _sub_smiles_for_name(c6_sub, abbr_map), tag_map, f"{res_id}.C6sub")
+                        _attach(c6_idx, tuple(v_sub), _sub_smiles_for_name(c6_sub, abbr_map), f"{res_id}.C6sub")
                     else:
                         site_attach_points[(res_id, "C6")] = (c6_idx, None, tuple(v_sub))
                 elif entry.c6_kind == "glycerol":
@@ -861,11 +912,11 @@ def compile_sugar_spec(spec: Dict[str, Any]) -> ChemIR:
                 a_up = anomeric_is_up(entry, "alpha")
                 b_up = anomeric_is_up(entry, "beta")
                 if "alpha" in anomeric_quat:
-                    _attach_smiles_branch_3d(rw, pos, atom_map_idx["C1"], fur_dir("C1", bool(a_up)), _sub_smiles_for_name(anomeric_quat["alpha"], abbr_map), tag_map, f"{res_id}.C1a")
+                    _attach(atom_map_idx["C1"], fur_dir("C1", bool(a_up)), _sub_smiles_for_name(anomeric_quat["alpha"], abbr_map), f"{res_id}.C1a")
                 elif (res_id, "C1") in linked_donors:
                     site_attach_points[(res_id, "C1")] = (atom_map_idx["C1"], None, fur_dir("C1", bool(a_up)))
                 if "beta" in anomeric_quat:
-                    _attach_smiles_branch_3d(rw, pos, atom_map_idx["C1"], fur_dir("C1", bool(b_up)), _sub_smiles_for_name(anomeric_quat["beta"], abbr_map), tag_map, f"{res_id}.C1b")
+                    _attach(atom_map_idx["C1"], fur_dir("C1", bool(b_up)), _sub_smiles_for_name(anomeric_quat["beta"], abbr_map), f"{res_id}.C1b")
                 elif (res_id, "C1") in linked_donors and "alpha" in anomeric_quat:
                     site_attach_points[(res_id, "C1")] = (atom_map_idx["C1"], None, fur_dir("C1", bool(b_up)))
             else:
@@ -885,7 +936,7 @@ def compile_sugar_spec(spec: Dict[str, Any]) -> ChemIR:
                 if (res_id, "C1") in linked_donors:
                     site_attach_points[(res_id, "C1")] = (atom_map_idx["C1"], None, d_c1)
                 else:
-                    _attach_smiles_branch_3d(rw, pos, atom_map_idx["C1"], d_c1, _sub_smiles_for_name(subs.get("C1", "OH"), abbr_map), tag_map, f"{res_id}.C1sub")
+                    _attach(atom_map_idx["C1"], d_c1, _sub_smiles_for_name(subs.get("C1", "OH"), abbr_map), f"{res_id}.C1sub")
 
             # C2, C3
             for cname in ("C2", "C3"):
@@ -900,9 +951,9 @@ def compile_sugar_spec(spec: Dict[str, Any]) -> ChemIR:
                 if (res_id, cname) in linked_targets:
                     site_attach_points[(res_id, cname)] = (atom_map_idx[cname], None, v_sub)
                 elif cname in subs:
-                    _attach_smiles_branch_3d(rw, pos, atom_map_idx[cname], v_sub, _sub_smiles_for_name(subs[cname], abbr_map), tag_map, f"{res_id}.{cname}sub")
+                    _attach(atom_map_idx[cname], v_sub, _sub_smiles_for_name(subs[cname], abbr_map), f"{res_id}.{cname}sub")
                 elif cname not in acetal_sites:
-                    _attach_smiles_branch_3d(rw, pos, atom_map_idx[cname], v_sub, "[*]O", tag_map, f"{res_id}.O_{cname}")
+                    _attach(atom_map_idx[cname], v_sub, "[*]O", f"{res_id}.O_{cname}")
 
             # C4 + C5 (+ C6 for hexofuranoses)
             is_up_c4 = entry.ring_stereo_up["C4"]
@@ -925,7 +976,7 @@ def compile_sugar_spec(spec: Dict[str, Any]) -> ChemIR:
                 if (res_id, "C5") in linked_targets:
                     site_attach_points[(res_id, "C5")] = (c5_idx, None, v_c4)
                 elif "C5" not in acetal_sites:
-                    _attach_smiles_branch_3d(rw, pos, c5_idx, v_c4, _sub_smiles_for_name(subs.get("C5", "OH"), abbr_map), tag_map, f"{res_id}.C5sub")
+                    _attach(c5_idx, v_c4, _sub_smiles_for_name(subs.get("C5", "OH"), abbr_map), f"{res_id}.C5sub")
                 else:
                     site_attach_points[(res_id, "C5")] = (c5_idx, None, v_c4)
             elif entry.c6_kind == "CH(OH)CH2OH":
@@ -955,13 +1006,17 @@ def compile_sugar_spec(spec: Dict[str, Any]) -> ChemIR:
                 v_o5, v_c6, v_h5 = dirs[order[0]], dirs[order[1]], dirs[order[2]]
                 pos[c6_idx] = tuple(p5[i] + 1.54 * v_c6[i] for i in range(3))
                 pos[h5_idx] = tuple(p5[i] + 1.09 * v_h5[i] for i in range(3))
-                if "C5" not in acetal_sites:
-                    _attach_smiles_branch_3d(rw, pos, c5_idx, tuple(v_o5), _sub_smiles_for_name(subs.get("C5", "OH"), abbr_map), tag_map, f"{res_id}.O5sub")
+                if (res_id, "C5") in linked_targets:
+                    site_attach_points[(res_id, "C5")] = (c5_idx, None, tuple(v_o5))
+                elif "C5" not in acetal_sites:
+                    _attach(c5_idx, tuple(v_o5), _sub_smiles_for_name(subs.get("C5", "OH"), abbr_map), f"{res_id}.O5sub")
                 else:
                     # Wait: acetal will attach O5 at C5; store direction!
                     site_attach_points[(res_id, "C5")] = (c5_idx, None, tuple(v_o5))
-                if "C6" not in acetal_sites:
-                    _attach_smiles_branch_3d(rw, pos, c6_idx, tuple(v_c6), _sub_smiles_for_name(subs.get("C6", "OH"), abbr_map), tag_map, f"{res_id}.C6sub")
+                if (res_id, "C6") in linked_targets:
+                    site_attach_points[(res_id, "C6")] = (c6_idx, None, tuple(v_c6))
+                elif "C6" not in acetal_sites:
+                    _attach(c6_idx, tuple(v_c6), _sub_smiles_for_name(subs.get("C6", "OH"), abbr_map), f"{res_id}.C6sub")
                 else:
                     site_attach_points[(res_id, "C6")] = (c6_idx, None, tuple(v_c6))
 
@@ -1051,6 +1106,58 @@ def compile_sugar_spec(spec: Dict[str, Any]) -> ChemIR:
     mol.AddConformer(conf, assignId=True)
     Chem.SanitizeMol(mol)
     Chem.AssignStereochemistryFrom3D(mol)
+
+    # Verify and enforce all recorded substituent tetrahedral & double-bond stereocenters
+    if recorded_stereo["tetrahedral"] or recorded_stereo["double_bonds"]:
+        for ridx, mapped_nbrs, orig_tag, _ in recorded_stereo["tetrahedral"]:
+            atom = mol.GetAtomWithIdx(ridx)
+            actual_nbrs = [b.GetOtherAtom(atom).GetIdx() for b in atom.GetBonds()]
+            if set(mapped_nbrs) == set(actual_nbrs) and len(mapped_nbrs) == len(actual_nbrs):
+                parity = _perm_parity(mapped_nbrs, actual_nbrs) % 2
+                want_tag = (
+                    orig_tag
+                    if parity == 0
+                    else (
+                        Chem.ChiralType.CHI_TETRAHEDRAL_CCW
+                        if orig_tag == Chem.ChiralType.CHI_TETRAHEDRAL_CW
+                        else Chem.ChiralType.CHI_TETRAHEDRAL_CW
+                    )
+                )
+                if atom.GetChiralTag() != want_tag:
+                    atom.SetChiralTag(want_tag)
+        for d1_rw, d2_rw, sa0_rw, sa1_rw, bs in recorded_stereo["double_bonds"]:
+            db = mol.GetBondBetweenAtoms(d1_rw, d2_rw)
+            if db is None:
+                continue
+            db.SetStereoAtoms(sa0_rw, sa1_rw)
+            b1 = mol.GetBondBetweenAtoms(sa0_rw, d1_rw)
+            b2 = mol.GetBondBetweenAtoms(d2_rw, sa1_rw)
+            if b1 is not None and b2 is not None:
+                b1.SetBondDir(
+                    Chem.BondDir.ENDUPRIGHT if b1.GetBeginAtomIdx() == sa0_rw else Chem.BondDir.ENDDOWNRIGHT
+                )
+                want_trans = bs == Chem.BondStereo.STEREOE
+                b2.SetBondDir(
+                    (Chem.BondDir.ENDUPRIGHT if b2.GetBeginAtomIdx() == d2_rw else Chem.BondDir.ENDDOWNRIGHT)
+                    if want_trans
+                    else (Chem.BondDir.ENDDOWNRIGHT if b2.GetBeginAtomIdx() == d2_rw else Chem.BondDir.ENDUPRIGHT)
+                )
+        Chem.AssignStereochemistry(mol, cleanIt=True, force=True)
+        for d1_rw, d2_rw, _, sa1_rw, bs in recorded_stereo["double_bonds"]:
+            db = mol.GetBondBetweenAtoms(d1_rw, d2_rw)
+            if (
+                db is not None
+                and db.GetStereo() in (Chem.BondStereo.STEREOE, Chem.BondStereo.STEREOZ)
+                and db.GetStereo() != bs
+            ):
+                b2 = mol.GetBondBetweenAtoms(d2_rw, sa1_rw)
+                if b2 is not None:
+                    b2.SetBondDir(
+                        Chem.BondDir.ENDDOWNRIGHT
+                        if b2.GetBondDir() == Chem.BondDir.ENDUPRIGHT
+                        else Chem.BondDir.ENDUPRIGHT
+                    )
+                    Chem.AssignStereochemistry(mol, cleanIt=True, force=True)
 
     # Fix Neu5Ac C7/C8 CIP to exact (R, R) if needed
     # (3D glycerol coords above give C7=R, C8=R — verify and enforce)

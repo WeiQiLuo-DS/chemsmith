@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# chemsmith-installer v2
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -43,7 +44,7 @@ check_python() {
     return 1
   fi
   if "$cand" -c "import sys, venv, ensurepip; raise SystemExit(0 if sys.version_info >= (3, 10) else 1)" >/dev/null 2>&1; then
-    "$cand" -c "import sys; print(sys.executable)"
+    "$cand" -c "import sys; print(sys.executable)" | tr -d '\r'
     return 0
   fi
   return 1
@@ -75,7 +76,7 @@ HELPER_SRC="$REPO_ROOT/scripts/dsh_install_helper.py"
 PROFILE_DIRS=()
 while IFS= read -r line; do
   [ -n "$line" ] && PROFILE_DIRS+=("$line")
-done < <("$BASE_PY" -X utf8 "$HELPER_SRC" resolve-profiles --dsh-home "$DSH_HOME_VAL")
+done < <("$BASE_PY" -X utf8 "$HELPER_SRC" resolve-profiles --dsh-home "$DSH_HOME_VAL" | tr -d '\r')
 
 if [ "${#PROFILE_DIRS[@]}" -eq 0 ]; then
   echo "[chemsmith] ERROR: No DSH profile directories found under $DSH_HOME_VAL" >&2
@@ -95,19 +96,7 @@ if [ "$SKIP_PIP" -eq 0 ]; then
   fi
   RUNTIME_PY="$(cd "$(dirname "$TARGET_VENV/bin/python")" && pwd)/python"
 
-  if "$RUNTIME_PY" -X utf8 -c "import rdkit, PIL, yaml, mcp" >/dev/null 2>&1; then
-    echo "[chemsmith] Required packages already present; installing chemsmith offline..."
-    (cd "$REPO_ROOT" && "$RUNTIME_PY" -X utf8 -m pip install --no-deps --no-build-isolation --no-warn-script-location ".")
-  else
-    echo "[chemsmith] Installing chemsmith[all] (RDKit, Pillow, PyYAML, MCP)..."
-    if ! (cd "$REPO_ROOT" && "$RUNTIME_PY" -X utf8 -m pip install --upgrade --no-warn-script-location --progress-bar off --timeout 25 --retries 1 ".[all]"); then
-      echo "[chemsmith] Default PyPI failed or timed out; retrying domestic mirrors without proxy..."
-      if ! (cd "$REPO_ROOT" && env -u HTTP_PROXY -u HTTPS_PROXY -u ALL_PROXY -u http_proxy -u https_proxy -u all_proxy NO_PROXY="pypi.tuna.tsinghua.edu.cn,mirrors.aliyun.com" no_proxy="pypi.tuna.tsinghua.edu.cn,mirrors.aliyun.com" "$RUNTIME_PY" -X utf8 -m pip install --upgrade --no-warn-script-location --progress-bar off --timeout 25 --retries 1 -i https://pypi.tuna.tsinghua.edu.cn/simple --trusted-host pypi.tuna.tsinghua.edu.cn ".[all]"); then
-        echo "[chemsmith] Tsinghua mirror failed; retrying Aliyun mirror without proxy..."
-        (cd "$REPO_ROOT" && env -u HTTP_PROXY -u HTTPS_PROXY -u ALL_PROXY -u http_proxy -u https_proxy -u all_proxy NO_PROXY="pypi.tuna.tsinghua.edu.cn,mirrors.aliyun.com" no_proxy="pypi.tuna.tsinghua.edu.cn,mirrors.aliyun.com" "$RUNTIME_PY" -X utf8 -m pip install --upgrade --no-warn-script-location --progress-bar off --timeout 25 --retries 1 -i https://mirrors.aliyun.com/pypi/simple/ --trusted-host mirrors.aliyun.com ".[all]")
-      fi
-    fi
-  fi
+  "$RUNTIME_PY" -X utf8 "$HELPER_SRC" pip-install --python "$RUNTIME_PY" --repo-root "$REPO_ROOT" --wall-timeout 180
 fi
 
 SKILL_DIR="$DSH_HOME_VAL/skills/chemsmith"

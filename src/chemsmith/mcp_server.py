@@ -3,19 +3,90 @@
 from __future__ import annotations
 
 import asyncio
+import difflib
+import importlib.util
 import json
+import os
+import subprocess
+import sys
 import tempfile
 from dataclasses import asdict
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from .core.ir import ChemIR, DisplayIntent, ir_from_smiles, verify_ir
+from .core.ir import (
+    ChemIR,
+    DisplayIntent,
+    ir_from_smiles,
+    normalize_style_pack_value,
+    verify_ir,
+)
 from .core.sugar_truth import compile_sugar_spec
 from .io import read_cdxml
 from .packs import load_packs
 from .pipeline import draw_from_ir, preview_file, verify_file
-from .recipe import render_recipe, resolve_item_ir
+from .recipe import normalize_item_captions, render_recipe, resolve_item_ir
 from .scaffolds import RING_TEMPLATES
+
+
+_CHEM_DRAW_KEYS = frozenset({
+    "recipe",
+    "out_cdxml",
+    "smiles",
+    "sugar_spec",
+    "ir",
+    "items",
+    "intent",
+    "emit_svg",
+    "emit_png",
+    "emit_cdx",
+    "width_px",
+    "title",
+    "subtitle",
+    "reactants",
+    "products",
+    "reagent",
+    "condition",
+    "yield",
+    "kind",
+    "style_pack",
+})
+
+_CHEM_VERIFY_KEYS = frozenset({
+    "cdxml_path",
+    "expected_smiles",
+    "expected_sugar_spec",
+    "expected_ir",
+    "expected_inchikey",
+    "smiles",
+    "sugar_spec",
+    "ir",
+    "emit_preview",
+})
+
+_SCENE_KIND_ENUM = [
+    "single",
+    "reaction",
+    "divergent",
+    "scope_grid",
+    "three_line_scope",
+    "condition_optimization",
+    "catalytic_cycle",
+    "panel_grid",
+    "row",
+    "col",
+    "grid",
+    "composite",
+]
+
+_STYLE_PACK_ENUM = [
+    "standard_acs",
+    "rsc",
+    "angew",
+    "acs_1996",
+    "angewandte_compact",
+    "ppt_16_9",
+]
 
 
 _SCENE_CATALOG = [
@@ -44,11 +115,58 @@ def _json_safe(obj: Any) -> Any:
     return obj
 
 
+def _check_unknown_mcp_params(
+    args: Dict[str, Any],
+    allowed: frozenset[str],
+    tool_name: str,
+) -> Optional[Dict[str, Any]]:
+    allowed_sorted = sorted(allowed)
+    for k in args:
+        if k not in allowed:
+            close = difflib.get_close_matches(str(k), allowed_sorted, n=1, cutoff=0.55)
+            hint = f" Did you mean '{close[0]}'?" if close else ""
+            return {
+                "ok": False,
+                "error": (
+                    f"Unknown parameter '{k}' for {tool_name}.{hint} "
+                    f"Allowed parameters: {', '.join(allowed_sorted)}"
+                ),
+            }
+    return None
+
+
+def _coerce_reaction_items(raw: Any) -> List[Any]:
+    if raw is None:
+        return []
+    seq = [raw] if isinstance(raw, (str, dict)) else list(raw)
+    out: List[Any] = []
+    for entry in seq:
+        if isinstance(entry, str):
+            out.append({"smiles": entry})
+        elif isinstance(entry, dict):
+            out.append(entry)
+        else:
+            raise ValueError(f"Reaction item must be a SMILES string or item dict, got {type(entry).__name__}.")
+    return out
+
+
 def dispatch_tool(name: str, arguments: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     """Execute one ChemSmith MCP tool synchronously and return a JSON-serializable dict."""
     args = dict(arguments or {})
 
     if name == "chem_draw":
+        if not args:
+            return {
+                "ok": False,
+                "error": (
+                    "chem_draw requires parameters: provide 'recipe', OR 'smiles' / 'sugar_spec' / 'ir' / "
+                    "'items' / ('reactants' + 'products') together with 'out_cdxml'."
+                ),
+            }
+        err = _check_unknown_mcp_params(args, _CHEM_DRAW_KEYS, "chem_draw")
+        if err is not None:
+            return err
+
         if args.get("recipe") is not None:
             return render_recipe(
                 args["recipe"],
@@ -60,12 +178,87 @@ def dispatch_tool(name: str, arguments: Optional[Dict[str, Any]] = None) -> Dict
             )
         out_cdxml = args.get("out_cdxml")
         if not out_cdxml:
-            raise ValueError("chem_draw requires 'out_cdxml' (or 'recipe' with an 'output' field).")
-        if args.get("items"):
-            irs = [resolve_item_ir(it) for it in args["items"]]
+            return {
+                "ok": False,
+                "error": "chem_draw requires 'out_cdxml' (or 'recipe' with an 'output' field).",
+            }
+
+        intent_dict = dict(args.get("intent") or {})
+        scene = dict(intent_dict.get("scene") or {})
+        if args.get("kind") is not None:
+            scene["kind"] = str(args["kind"])
+        if args.get("style_pack") is not None:
+            intent_dict["style_pack"] = normalize_style_pack_value(str(args["style_pack"]), scene=scene)
+
+        raw_items: Optional[List[Any]] = None
+        if args.get("reactants") is not None or args.get("products") is not None:
+            r_items = _coerce_reaction_items(args.get("reactants"))
+            p_items = _coerce_reaction_items(args.get("products"))
+            raw_items = r_items + p_items
+            if not raw_items:
+                return {
+                    "ok": False,
+                    "error": "chem_draw received empty 'reactants'/'products': provide at least one structure.",
+                }
+            scene.setdefault("kind", "reaction")
+            reag = args.get("reagent")
+            cond = args.get("condition")
+            if len(r_items) == 1 and len(p_items) == 1:
+                if "arrows" not in scene and "connectors" not in scene:
+                    arr_d: Dict[str, Any] = {}
+                    if reag is not None:
+                        arr_d["reagent"] = str(reag)
+                    if cond is not None:
+                        arr_d["condition"] = str(cond)
+                    scene["arrows"] = [arr_d]
+            elif r_items and p_items and "connectors" not in scene:
+                conns: List[Dict[str, Any]] = [{"kind": "plus"} for _ in range(len(r_items) - 1)]
+                arr_c: Dict[str, Any] = {"kind": "arrow"}
+                if reag is not None:
+                    arr_c["reagent"] = str(reag)
+                if cond is not None:
+                    arr_c["condition"] = str(cond)
+                conns.append(arr_c)
+                conns.extend({"kind": "plus"} for _ in range(len(p_items) - 1))
+                scene["connectors"] = conns
+
+            if args.get("yield") is not None and str(args["yield"]):
+                subs = list(scene.get("subtitles") or [""] * len(raw_items))
+                while len(subs) < len(raw_items):
+                    subs.append("")
+                prod_idx = len(r_items) if p_items else len(raw_items) - 1
+                if not subs[prod_idx]:
+                    subs[prod_idx] = str(args["yield"])
+                scene["subtitles"] = subs
+        elif args.get("items") is not None:
+            raw_items = list(args["items"])
+
+        if raw_items is not None:
+            scene = normalize_item_captions(
+                raw_items,
+                scene,
+                top_title=args.get("title"),
+                top_subtitle=args.get("subtitle"),
+            )
+            irs: Any = [resolve_item_ir(it) for it in raw_items]
         else:
-            irs = resolve_item_ir(args)
-        intent = DisplayIntent.from_dict(args.get("intent"))
+            single_sub = args.get("subtitle") or args.get("yield")
+            scene = normalize_item_captions(
+                [],
+                scene,
+                top_title=args.get("title"),
+                top_subtitle=single_sub,
+            )
+            if str(scene.get("kind", "single")).lower() == "text_card" and not any(
+                args.get(k) is not None for k in ("smiles", "sugar_spec", "ir")
+            ):
+                irs = []
+            else:
+                irs = resolve_item_ir(args)
+
+        if scene:
+            intent_dict["scene"] = scene
+        intent = DisplayIntent.from_dict(intent_dict)
         return draw_from_ir(
             irs=irs,
             out_cdxml=out_cdxml,
@@ -77,6 +270,18 @@ def dispatch_tool(name: str, arguments: Optional[Dict[str, Any]] = None) -> Dict
         )
 
     if name == "chem_verify":
+        if not args:
+            return {
+                "ok": False,
+                "error": (
+                    "chem_verify requires parameters: provide 'cdxml_path' (with optional 'expected_smiles', "
+                    "'expected_sugar_spec', 'expected_ir', 'expected_inchikey') OR 'smiles' / 'sugar_spec' / 'ir'."
+                ),
+            }
+        err = _check_unknown_mcp_params(args, _CHEM_VERIFY_KEYS, "chem_verify")
+        if err is not None:
+            return err
+
         if args.get("cdxml_path"):
             res = verify_file(
                 args["cdxml_path"],
@@ -141,8 +346,90 @@ def dispatch_tool(name: str, arguments: Optional[Dict[str, Any]] = None) -> Dict
     raise ValueError(f"Unknown ChemSmith MCP tool: {name!r}")
 
 
+def _selftest_mcp_stdio() -> Dict[str, Any]:
+    """Verify create_server() and live stdio JSON-RPC initialize + tools/list handshake."""
+    expected_tools = {"chem_draw", "chem_verify", "chem_read", "chem_catalog"}
+    try:
+        srv = create_server()
+        if srv is None:
+            return {"mcp_installed": True, "mcp_ok": False, "error": "create_server() returned None"}
+    except Exception as exc:
+        return {"mcp_installed": True, "mcp_ok": False, "error": f"create_server() failed: {exc}"}
+
+    src_root = str(Path(__file__).resolve().parents[1])
+    env = os.environ.copy()
+    cur_pp = env.get("PYTHONPATH", "")
+    if src_root not in cur_pp.split(os.pathsep):
+        env["PYTHONPATH"] = f"{src_root}{os.pathsep}{cur_pp}" if cur_pp else src_root
+
+    msgs = [
+        {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": {
+                "protocolVersion": "2024-11-05",
+                "capabilities": {},
+                "clientInfo": {"name": "chemsmith-selftest", "version": "1.0"},
+            },
+        },
+        {"jsonrpc": "2.0", "method": "notifications/initialized"},
+        {"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}},
+    ]
+    payload = "\n".join(json.dumps(m) for m in msgs) + "\n"
+    try:
+        proc = subprocess.run(
+            [sys.executable, "-m", "chemsmith", "mcp"],
+            input=payload,
+            text=True,
+            capture_output=True,
+            timeout=10,
+            env=env,
+            encoding="utf-8",
+        )
+    except Exception as exc:
+        return {"mcp_installed": True, "mcp_ok": False, "error": f"stdio subprocess failed: {exc}"}
+
+    if proc.returncode != 0:
+        return {
+            "mcp_installed": True,
+            "mcp_ok": False,
+            "error": f"stdio server exited {proc.returncode}: {proc.stderr.strip()}",
+        }
+
+    responses: Dict[Any, Dict[str, Any]] = {}
+    for line in proc.stdout.splitlines():
+        line_s = line.strip()
+        if not line_s:
+            continue
+        try:
+            obj = json.loads(line_s)
+        except json.JSONDecodeError as exc:
+            return {"mcp_installed": True, "mcp_ok": False, "error": f"Invalid JSON-RPC line {line_s!r}: {exc}"}
+        if "id" in obj:
+            responses[obj["id"]] = obj
+
+    init_resp = responses.get(1, {})
+    list_resp = responses.get(2, {})
+    if "result" not in init_resp or "error" in init_resp:
+        return {"mcp_installed": True, "mcp_ok": False, "error": f"initialize failed: {init_resp or proc.stderr}"}
+    if "result" not in list_resp or "error" in list_resp:
+        return {"mcp_installed": True, "mcp_ok": False, "error": f"tools/list failed: {list_resp or proc.stderr}"}
+
+    tool_names = [t.get("name") for t in (list_resp["result"].get("tools") or []) if isinstance(t, dict)]
+    missing = sorted(expected_tools - set(tool_names))
+    if missing:
+        return {
+            "mcp_installed": True,
+            "mcp_ok": False,
+            "mcp_tools": tool_names,
+            "error": f"Missing expected MCP tools in tools/list: {missing}",
+        }
+    return {"mcp_installed": True, "mcp_ok": True, "mcp_tools": tool_names}
+
+
 def selftest() -> Dict[str, Any]:
-    """Verify all 4 converged MCP tools end-to-end inside a temporary directory."""
+    """Verify all 4 converged MCP tools and live stdio MCP handshake end-to-end."""
     with tempfile.TemporaryDirectory(prefix="chemsmith_mcp_test_") as tmp:
         cdxml_p = Path(tmp) / "selftest_glc.cdxml"
         cat_res = dispatch_tool("chem_catalog", {"section": "all"})
@@ -169,13 +456,24 @@ def selftest() -> Dict[str, Any]:
             },
         )
         read_res = dispatch_tool("chem_read", {"cdxml_path": str(cdxml_p)})
-        return {
-            "ok": bool(cat_res.get("ok") and draw_res.get("ok") and ver_res.get("ok") and read_res.get("ok")),
+
+        tools_ok = bool(cat_res.get("ok") and draw_res.get("ok") and ver_res.get("ok") and read_res.get("ok"))
+        out: Dict[str, Any] = {
+            "ok": tools_ok,
             "catalog_styles": sorted((cat_res.get("styles") or {}).keys()),
             "draw_ok": draw_res.get("ok"),
             "verify_ok": ver_res.get("ok"),
             "read_mol_count": len(read_res.get("molecules", [])),
         }
+
+        if importlib.util.find_spec("mcp") is not None:
+            mcp_res = _selftest_mcp_stdio()
+            out.update(mcp_res)
+            if not mcp_res.get("mcp_ok"):
+                out["ok"] = False
+        else:
+            out["mcp_installed"] = False
+        return out
 
 
 def create_server():
@@ -186,40 +484,82 @@ def create_server():
         Tool(
             name="chem_draw",
             description=(
-                "Draw SMILES, sugar_spec, ChemIR(s), or a declarative YAML/JSON recipe into strict CDXML, SVG, and PNG, "
-                "running chemical identity (Gate 1) and geometry/hygiene (Gate 2) checks."
+                "Draw SMILES, sugar_spec, ChemIR(s), reactants/products, or a declarative YAML/JSON recipe into strict "
+                "CDXML, SVG, and PNG, running chemical identity (Gate 1) and geometry/hygiene (Gate 2) checks."
             ),
             inputSchema={
                 "type": "object",
                 "properties": {
                     "recipe": {"type": ["object", "string"], "description": "Recipe dict, YAML/JSON string, or file path"},
                     "out_cdxml": {"type": "string", "description": "Output .cdxml path"},
-                    "smiles": {"type": "string"},
-                    "sugar_spec": {"type": "object"},
-                    "ir": {"type": "object"},
-                    "items": {"type": "array", "items": {"type": "object"}},
-                    "intent": {"type": "object"},
+                    "smiles": {"type": "string", "description": "Input SMILES string for single molecule"},
+                    "sugar_spec": {"type": "object", "description": "Carbohydrate SugarSpec dict"},
+                    "ir": {"type": "object", "description": "Pre-built ChemIR dict"},
+                    "items": {"type": "array", "items": {"type": "object"}, "description": "List of molecule items"},
+                    "reactants": {
+                        "type": "array",
+                        "items": {"type": ["object", "string"]},
+                        "description": "Reactant SMILES strings or item dicts (for reaction shorthand)",
+                    },
+                    "products": {
+                        "type": "array",
+                        "items": {"type": ["object", "string"]},
+                        "description": "Product SMILES strings or item dicts (for reaction shorthand)",
+                    },
+                    "reagent": {"type": "string", "description": "Reagent(s) shown above reaction arrow"},
+                    "condition": {"type": "string", "description": "Condition(s) shown below reaction arrow"},
+                    "yield": {"type": "string", "description": "Reaction yield label (placed in product subtitle)"},
+                    "title": {"type": "string", "description": "Title shown below the structure"},
+                    "subtitle": {"type": "string", "description": "Subtitle shown below the title"},
+                    "kind": {
+                        "type": "string",
+                        "enum": _SCENE_KIND_ENUM,
+                        "description": "Scene layout kind",
+                    },
+                    "style_pack": {
+                        "type": "string",
+                        "enum": _STYLE_PACK_ENUM,
+                        "description": "Visual style preset",
+                    },
+                    "intent": {"type": "object", "description": "Advanced DisplayIntent dict (scene, orientations, highlights, annotations, balls)"},
                     "emit_svg": {"type": "boolean", "default": True},
                     "emit_png": {"type": "boolean", "default": True},
                     "emit_cdx": {"type": "boolean", "default": False},
                     "width_px": {"type": "integer"},
                 },
+                "anyOf": [
+                    {"required": ["recipe"]},
+                    {"required": ["out_cdxml", "smiles"]},
+                    {"required": ["out_cdxml", "sugar_spec"]},
+                    {"required": ["out_cdxml", "ir"]},
+                    {"required": ["out_cdxml", "items"]},
+                    {"required": ["out_cdxml", "reactants", "products"]},
+                    {"required": ["out_cdxml", "intent"]},
+                ],
             },
         ),
         Tool(
             name="chem_verify",
-            description="Verify a CDXML file (Gate 2 + optional Gate 1) or verify a SMILES / sugar_spec before drawing.",
+            description="Verify a CDXML file (Gate 2 + optional Gate 1) or verify a SMILES / sugar_spec / ChemIR before drawing.",
             inputSchema={
                 "type": "object",
                 "properties": {
                     "cdxml_path": {"type": "string"},
                     "expected_smiles": {"type": "string"},
                     "expected_sugar_spec": {"type": "object"},
+                    "expected_ir": {"type": "object"},
                     "expected_inchikey": {"type": "string"},
                     "smiles": {"type": "string"},
                     "sugar_spec": {"type": "object"},
+                    "ir": {"type": "object"},
                     "emit_preview": {"type": "boolean", "default": False},
                 },
+                "anyOf": [
+                    {"required": ["cdxml_path"]},
+                    {"required": ["smiles"]},
+                    {"required": ["sugar_spec"]},
+                    {"required": ["ir"]},
+                ],
             },
         ),
         Tool(
@@ -258,7 +598,10 @@ def create_server():
 
     @server.call_tool()
     async def call_tool(name: str, arguments: Dict[str, Any]) -> List[TextContent]:
-        res = dispatch_tool(name, arguments)
+        try:
+            res = dispatch_tool(name, arguments)
+        except (ValueError, TypeError) as exc:
+            res = {"ok": False, "error": str(exc)}
         return [TextContent(type="text", text=json.dumps(res, ensure_ascii=False))]
 
     return server

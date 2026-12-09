@@ -5,7 +5,9 @@ from __future__ import annotations
 import tempfile
 from dataclasses import replace as _dc_replace
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Sequence, Union
+from typing import Any, Dict, List, Optional, Sequence, Set, Union
+
+from rdkit import Chem
 
 from .core.ir import AtomIR, BondIR, ChemIR, DisplayIntent, GroupBoxIR, MotifTagIR, StereoIR, ir_from_smiles, verify_ir
 from .core.sugar_truth import compile_sugar_spec
@@ -85,6 +87,12 @@ def draw_from_ir(
     width_px: Optional[int] = None,
 ) -> Dict[str, Any]:
     """Assemble ChemIR(s) -> write CDXML -> Gate 1 & Gate 2 -> clean-room SVG & PNG."""
+    if not str(out_cdxml).lower().endswith(".cdxml"):
+        return {
+            "ok": False,
+            "error": f"Invalid out_cdxml '{out_cdxml}': output path must end with '.cdxml'.",
+        }
+
     ir_list: List[ChemIR] = list(irs) if isinstance(irs, (list, tuple)) else [irs]
     for item in ir_list:
         v = verify_ir(item)
@@ -93,6 +101,20 @@ def draw_from_ir(
 
     di = intent if isinstance(intent, DisplayIntent) else DisplayIntent.from_dict(intent)
     scene: AssembledScene = assemble_scene(ir_list, intent=di)
+    has_content = bool(
+        scene.molecules
+        or scene.arrows
+        or scene.captions
+        or scene.frames
+        or scene.dividers
+        or getattr(scene, "graphics", None)
+    )
+    if not has_content:
+        return {
+            "ok": False,
+            "stage": "assemble_scene",
+            "error": "Refusing to write blank CDXML: scene has 0 molecules and 0 primitives.",
+        }
     cdxml_path = write_cdxml(scene, out_cdxml)
 
     gate1_results: List[Dict[str, Any]] = []
@@ -188,32 +210,80 @@ def verify_file(
     p = Path(cdxml_path)
     gate2 = run_geometry_gate(p)
     read_res = read_cdxml(p)
+    parsed_mols = read_res.get("molecules", [])
+    page_mol_count = len(parsed_mols)
 
     gate1: Optional[Dict[str, Any]] = None
+    exp_ir_obj: Optional[ChemIR] = None
     if expected_ir is not None:
-        exp_ir = expected_ir if isinstance(expected_ir, ChemIR) else ir_from_dict(expected_ir)
-        gate1 = run_identity_gate(p, exp_ir)
+        exp_ir_obj = expected_ir if isinstance(expected_ir, ChemIR) else ir_from_dict(expected_ir)
+        gate1 = run_identity_gate(p, exp_ir_obj)
     elif expected_sugar_spec is not None:
-        gate1 = run_identity_gate(p, compile_sugar_spec(expected_sugar_spec))
+        exp_ir_obj = compile_sugar_spec(expected_sugar_spec)
+        gate1 = run_identity_gate(p, exp_ir_obj)
     elif expected_smiles:
-        gate1 = run_identity_gate(p, ir_from_smiles(str(expected_smiles)))
+        exp_ir_obj = ir_from_smiles(str(expected_smiles))
+        gate1 = run_identity_gate(p, exp_ir_obj)
     elif expected_inchikey:
-        found_iks = [m.get("inchikey") for m in read_res.get("molecules", []) if m.get("inchikey")]
+        found_iks = [m.get("inchikey") for m in parsed_mols if m.get("inchikey")]
         gate1 = {
             "ok": str(expected_inchikey) in found_iks,
             "expected_inchikey": str(expected_inchikey),
             "found_inchikeys": found_iks,
         }
 
+    per_molecule_matches: Optional[List[Dict[str, Any]]] = None
+    scope_note: Optional[str] = None
+    if gate1 is not None and not gate1.get("ok") and page_mol_count > 1:
+        exp_iks: Set[str] = set()
+        if expected_inchikey:
+            exp_iks.add(str(expected_inchikey))
+        if exp_ir_obj is not None and exp_ir_obj.identity.get("inchikey"):
+            exp_iks.add(str(exp_ir_obj.identity["inchikey"]))
+        if expected_smiles and "." in str(expected_smiles):
+            for comp_smi in str(expected_smiles).split("."):
+                comp_smi = comp_smi.strip()
+                if comp_smi:
+                    try:
+                        cm = Chem.MolFromSmiles(comp_smi)
+                        if cm is not None:
+                            exp_iks.add(Chem.MolToInchiKey(cm))
+                    except Exception:
+                        pass
+        per_molecule_matches = [
+            {
+                "fragment_id": m.get("fragment_id"),
+                "smiles": m.get("smiles"),
+                "inchikey": m.get("inchikey"),
+                "matches_expected": bool(m.get("inchikey") and m.get("inchikey") in exp_iks),
+            }
+            for m in parsed_mols
+        ]
+        scope_note = (
+            f"Full-page identity comparison checked all {page_mol_count} parsed molecules against the expected "
+            f"target and failed; see per_molecule_matches for fragment-level results."
+        )
+        gate1 = {
+            **gate1,
+            "page_molecule_count": page_mol_count,
+            "per_molecule_matches": per_molecule_matches,
+            "scope_note": scope_note,
+        }
+
     overall_ok = bool(gate2.get("ok")) and (gate1["ok"] if gate1 is not None else True)
-    return {
+    res: Dict[str, Any] = {
         "ok": overall_ok,
         "cdxml": str(p),
         "gate1": gate1,
         "gate2": gate2,
-        "molecules": [{k: v for k, v in m.items() if k != "ir"} for m in read_res.get("molecules", [])],
+        "page_molecule_count": page_mol_count,
+        "molecules": [{k: v for k, v in m.items() if k != "ir"} for m in parsed_mols],
         "skipped_fragments": read_res.get("skipped_fragments", []),
     }
+    if per_molecule_matches is not None:
+        res["per_molecule_matches"] = per_molecule_matches
+        res["scope_note"] = scope_note
+    return res
 
 
 def preview_file(

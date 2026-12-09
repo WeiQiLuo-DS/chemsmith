@@ -37,9 +37,9 @@ cd chemsmith
 脚本会自动完成以下全部工作：
 1. 自动查找系统 Python 3.10+ 或 DSH 桌面端自带的 Python 3.12（`~/.dsh/dsh-runtimes/`）；
 2. 校验 DSH profile 目录，并在 `~/.dsh/chemsmith/venv` 建立隔离虚拟环境；
-3. 检测是否已预装依赖（已具备则 `--no-deps` 秒装）；否则按 **官方 PyPI -> 无代理清华源 -> 无代理阿里云源** 顺序安装 `.[all]`（每步 `--timeout 25 --retries 1`，避免开 VPN 时卡死在国外代理连国内镜像）；
+3. 检测是否已预装依赖（已具备则 `--no-deps` 秒装）；否则由安装器 v2 先做 **1.5 秒镜像测速**，并在访问清华源/阿里云源时设置 `NO_PROXY="*"` 彻底绕过系统代理直连（回退官方 PyPI），每步 `--prefer-binary --timeout 20 --retries 1` 且带 **180 秒总超时自动切源** 安装 `.[all]`（含 `mcp>=1.0.0,<2.0.0` 兼容锁定）；
 4. 复制 [`SKILL.md`](SKILL.md) 至 `~/.dsh/skills/chemsmith/`、示例配方至 `~/.dsh/chemsmith/examples/`；
-5. 自动将 `chemsmith` MCP 条目幂等写入 DSH profile 的 `cordis.patch.yml`，并跑完 `packs` 与 `mcp --selftest` 自检。
+5. 自动将 `chemsmith` MCP 条目幂等写入 DSH profile 的 `cordis.patch.yml`，并跑完 `packs` 与 `mcp --selftest`（含 4 大工具全链路自检 + 真实 stdio JSON-RPC `initialize`/`tools/list` 握手验证）。
 
 ---
 
@@ -72,7 +72,7 @@ python -m venv ~/.chemsmith-venv
   ```bash
   <VENV_PYTHON> -X utf8 -m chemsmith render <recipe.yml> -o <out.cdxml>
   ```
-- **自检命令**（`packs` 应输出 `"abbreviation_count": 68`，`mcp --selftest` 应输出 `"ok": true`）：
+- **自检命令**（`packs` 应输出 `"abbreviation_count": 68`，`mcp --selftest` 应输出 `"ok": true` 与 `"mcp_ok": true`）：
   ```bash
   <VENV_PYTHON> -X utf8 -m chemsmith packs
   <VENV_PYTHON> -X utf8 -m chemsmith mcp --selftest
@@ -85,7 +85,7 @@ python -m venv ~/.chemsmith-venv
 
 | 现象 / 原因 | 解决方法 |
 | :--- | :--- |
-| **开着 VPN 时卡在清华/阿里云镜像站** | 开着国外 VPN 访问国内镜像站容易超时。`install.ps1` / `install.sh` 已内置优先走官方 PyPI，失败后自动清除代理环境变量再直连国内镜像。如手工运行 `pip`，请先加 `--timeout 25 --retries 1`，或为镜像域名设置 `NO_PROXY=pypi.tuna.tsinghua.edu.cn,mirrors.aliyun.com`。 |
+| **开着 VPN 时卡在清华/阿里云镜像站** | Windows 下开着 Clash/V2Ray 时代理写死在系统注册表里，不设 `NO_PROXY="*"` 会导致 `pip` 依然绕道国外节点下 `rdkit`（60 MB）而卡死。`install.ps1` / `install.sh`（v2）会自动测速并设 `NO_PROXY="*"` 直连镜像且带 180 秒总超时切源。如手工运行 `pip`，Windows 请务必先执行 `$env:NO_PROXY="*"; $env:no_proxy="*"`，再带 `--prefer-binary --timeout 20 --retries 1` 安装。 |
 | **电脑没有装过 Python** | 使用 DSH 桌面端时**无需单独安装 Python**，`install.ps1` / `install.sh` 会自动复用 `~/.dsh/dsh-runtimes/` 里的 Python 3.12。非 DSH 环境请从 python.org 安装 Python 3.11+。 |
 | **`ModuleNotFoundError: yaml / PIL / mcp`** | 安装时漏掉了 `[all]` 可选依赖，重新运行 `pip install -e ".[all]"` 或直接运行 `install.ps1`。 |
 | **Windows 中文路径或希腊字母编码异常** | 运行命令与 MCP `args` 均加上 `-X utf8`。 |
@@ -105,4 +105,4 @@ python -m venv ~/.chemsmith-venv
    - 偏好哪种期刊风格（`ACS` / `RSC` / `Angew`）？
 4. **科研核对提醒**：提醒用户出图后在 ChemDraw 中核对一次手性构型、箭头指向与产物结构。
 
-日常画图规则与 10 个参考模板索引请见根目录 [`SKILL.md`](SKILL.md)。
+日常画图规则、扁平化 MCP 填空参数（`title` / `kind` / `style_pack` / `reactants` / `products` / `reagent` / `condition` / `yield`）与 10 个参考模板索引请见根目录 [`SKILL.md`](SKILL.md)，版本变更记录见 [`CHANGELOG.md`](CHANGELOG.md)。
