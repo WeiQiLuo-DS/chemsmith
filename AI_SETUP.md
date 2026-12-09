@@ -64,12 +64,14 @@ python -m venv ~/.chemsmith-venv
 
 ### 方式一：DeepSeek Harness（DSH）桌面端（最常用）
 
+> **一键脚本提示**：仓库根目录现已自带幂等一键安装脚本 [`install.ps1`](install.ps1)（Windows）与 [`install.sh`](install.sh)（macOS / Linux），会自动复用系统或 DSH 自带 Python 3.10+、在 `~/.dsh/chemsmith/venv` 安装 `.[all]`（超时自动切清华源）、复制 `SKILL.md` 并写入 DSH profile 的 `cordis.patch.yml`。如果用户通过「DSH 插件市场」点击安装，市场会自动跑这两个脚本之一；如果市场未刷新或由你代装，既可直接运行 `./install.ps1` / `bash ./install.sh`，也可按下面 bundle 方式手动挂载：
+
 仓库根目录的 [`dsh-bundle/`](dsh-bundle/README.md) 包含 `package.json`、`cordis.patch.yml`、`README.md`；完整绘图与交互教学规范 [`SKILL.md`](SKILL.md) 位于仓库根目录。
 
 1. 如果当前有 `dsh` CLI，挂载插件：
    ```bash
    # 在仓库根目录安装本地 bundle：
-   dsh plugin add ./dsh-bundle
+   dsh plugin add "./dsh-bundle"
    # 或直接从 GitHub 安装：
    dsh plugin add "github:WeiQiLuo-DS/chemsmith#path:dsh-bundle"
    ```

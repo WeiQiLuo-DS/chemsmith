@@ -1,6 +1,8 @@
 # ChemSmith for DeepSeek Harness (DSH)
 
-在 DeepSeek Harness 中，只需要安装一次 Python 包（带 `all` 可选依赖）和一行插件命令即可启用 `chemsmith` 化学矢量绘图工具。完整新手引导与 AI 自动安装剧本请见仓库根目录的 [`AI_SETUP.md`](../AI_SETUP.md) 与 [`SKILL.md`](../SKILL.md)。
+> **一键安装推荐**：如果你从「DSH 插件市场」安装 `chemsmith`，市场会自动执行仓库根目录的 [`install.ps1`](../install.ps1) / [`install.sh`](../install.sh) 在 `~/.dsh/chemsmith/` 完成全套部署（卸载用 [`uninstall.ps1`](../uninstall.ps1) / [`uninstall.sh`](../uninstall.sh)）。下面方式适合在本地克隆后手动挂载 `dsh-bundle`。
+
+完整新手引导与 AI 自动安装剧本请见仓库根目录的 [`AI_SETUP.md`](../AI_SETUP.md) 与 [`SKILL.md`](../SKILL.md)。
 
 ## 方式 A：命令行快速安装
 
@@ -8,7 +10,7 @@
 pip install "chemsmith[all] @ git+https://github.com/WeiQiLuo-DS/chemsmith.git"
 dsh plugin add "github:WeiQiLuo-DS/chemsmith#path:dsh-bundle"
 # 或在本地克隆仓库根目录运行：
-# pip install -e ".[all]" && dsh plugin add ./dsh-bundle
+# pip install -e ".[all]" && dsh plugin add "./dsh-bundle"
 ```
 
 如果你使用的是**独立虚拟环境**（`chemsmith-mcp` 不在系统全局 `PATH` 中），请在启动 DSH 前设置下面两个环境变量指向该虚拟环境中的 Python：

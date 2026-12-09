@@ -1,6 +1,14 @@
 ---
 name: chemsmith
 description: Clean-room chemistry vector drawing engine for publication-grade stereochemistry, carbohydrates (chairs, Haworth, half-chairs, oxocarbeniums, [3.3.0] envelopes), reaction schemes, catalytic cycles, and substrate scope grids exporting strict DTD CDXML, SVG, and PNG.
+cloud: false
+network: []
+offline_mode: true
+api_keys: []
+permissions:
+  filesystem: read-write (output .cdxml/.svg/.png files and ~/.dsh/chemsmith local venv during installation)
+  network: none at runtime (PyPI package download during initial installation only)
+retention: "none"
 ---
 
 # ChemSmith Agent Skill

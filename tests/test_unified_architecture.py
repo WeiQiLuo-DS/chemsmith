@@ -244,6 +244,134 @@ class TestUnifiedArchitecture(unittest.TestCase):
         for png_name in sorted((ROOT / "examples").glob("*.png")):
             self.assertIn(f"examples/{png_name.name}", readme)
 
+    def test_one_click_install_scripts_and_sandbox_roundtrip(self) -> None:
+        import os
+        import re
+        import shutil
+        import subprocess
+        import sys
+        import yaml
+
+        ps_exe = shutil.which("powershell") or shutil.which("pwsh")
+        self.assertIsNotNone(ps_exe, "powershell/pwsh executable required on Windows test host")
+
+        skill_text = (ROOT / "SKILL.md").read_text(encoding="utf-8")
+        self.assertIn("cloud: false", skill_text)
+        self.assertIn("offline_mode: true", skill_text)
+        self.assertIn('retention: "none"', skill_text)
+
+        hazard_patterns = [
+            re.compile(r"\b(?:iex|invoke-expression)\b", re.I),
+            re.compile(r"\b(?:curl|wget|iwr|irm)\b[^\n|;]*\|\s*(?:ba|z)?sh\b", re.I),
+            re.compile(r"base64\s+(?:-d|--decode)\s*\|", re.I),
+            re.compile(r"\bsetx\s+(?:\/m\s+)?path\b", re.I),
+            re.compile(r"CurrentVersion\\Run", re.I),
+            re.compile(r"\bschtasks\s+/create\b", re.I),
+            re.compile(r"\.(?:bashrc|zshrc|bash_profile|profile)\b", re.I),
+            re.compile(r"\bset-executionpolicy\b", re.I),
+            re.compile(r"\.aws[\\/]credentials|id_(?:rsa|ed25519)", re.I),
+        ]
+        for rel in ("install.ps1", "install.sh", "uninstall.ps1", "uninstall.sh", "scripts/dsh_install_helper.py"):
+            p = ROOT / rel
+            self.assertTrue(p.is_file(), f"missing installer artifact: {rel}")
+            raw = p.read_bytes()
+            raw.decode("ascii")  # pure ASCII keeps PowerShell 5.1 CP936 and bash safe
+            txt = raw.decode("ascii")
+            for pat in hazard_patterns:
+                self.assertIsNone(pat.search(txt), f"security hazard pattern {pat.pattern!r} matched in {rel}")
+            if rel.endswith(".sh"):
+                self.assertNotIn(b"\r\n", raw, f"CRLF line ending found in {rel}")
+
+        class _DshLoader(yaml.SafeLoader):
+            pass
+
+        _DshLoader.add_constructor("tag:yaml.org,2002:js", lambda loader, node: f"!!js {loader.construct_scalar(node)}")
+
+        with tempfile.TemporaryDirectory() as tmp_dsh:
+            dsh_home = Path(tmp_dsh)
+            desktop_dir = dsh_home / "profiles" / "desktop"
+            web_dir = dsh_home / "profiles" / "web"
+            desktop_dir.mkdir(parents=True, exist_ok=True)
+            web_dir.mkdir(parents=True, exist_ok=True)
+
+            (desktop_dir / "cordis.patch.yml").write_text(
+                "- insert:\n    - id: dsh-luban\n      name: dsh-luban\n",
+                encoding="utf-8",
+            )
+            (web_dir / "cordis.patch.yml").write_text("[]\n", encoding="utf-8")
+
+            env = os.environ.copy()
+            env["PYTHONPATH"] = str(ROOT / "src")
+
+            for run_idx in range(2):
+                res = subprocess.run(
+                    [
+                        ps_exe,
+                        "-NoProfile",
+                        "-ExecutionPolicy",
+                        "Bypass",
+                        "-File",
+                        str(ROOT / "install.ps1"),
+                        "-DshHome",
+                        str(dsh_home),
+                        "-PythonExe",
+                        sys.executable,
+                        "-SkipPip",
+                    ],
+                    cwd=str(ROOT),
+                    env=env,
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
+                )
+                self.assertEqual(res.returncode, 0, f"install.ps1 run {run_idx + 1} failed:\n{res.stdout}\n{res.stderr}")
+
+            self.assertTrue((dsh_home / "skills" / "chemsmith" / "SKILL.md").is_file())
+            self.assertTrue((dsh_home / "chemsmith" / "examples" / "09_halogen_migration.yml").is_file())
+            self.assertTrue((dsh_home / "chemsmith" / "uninstall.ps1").is_file())
+
+            for pdir in (desktop_dir, web_dir):
+                raw_patch = (pdir / "cordis.patch.yml").read_text(encoding="utf-8")
+                self.assertEqual(raw_patch.count("# BEGIN chemsmith"), 1, f"expected single managed block in {pdir}")
+                loaded = yaml.load(raw_patch, Loader=_DshLoader)
+                self.assertIsInstance(loaded, list)
+                chem_rows = [
+                    row
+                    for block in loaded
+                    if isinstance(block, dict)
+                    for row in (block.get("insert") or [])
+                    if isinstance(row, dict) and row.get("id") == "chemsmith"
+                ]
+                self.assertEqual(len(chem_rows), 1)
+                self.assertEqual(Path(chem_rows[0]["config"]["command"]).resolve(), Path(sys.executable).resolve())
+
+            self.assertIn("dsh-luban", (desktop_dir / "cordis.patch.yml").read_text(encoding="utf-8"))
+
+            un_res = subprocess.run(
+                [
+                    ps_exe,
+                    "-NoProfile",
+                    "-ExecutionPolicy",
+                    "Bypass",
+                    "-File",
+                    str(dsh_home / "chemsmith" / "uninstall.ps1"),
+                    "-DshHome",
+                    str(dsh_home),
+                ],
+                cwd=str(ROOT),
+                env=env,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+            )
+            self.assertEqual(un_res.returncode, 0, f"uninstall.ps1 failed:\n{un_res.stdout}\n{un_res.stderr}")
+            self.assertFalse((dsh_home / "skills" / "chemsmith").exists())
+            self.assertFalse((dsh_home / "chemsmith").exists())
+            desktop_after = (desktop_dir / "cordis.patch.yml").read_text(encoding="utf-8")
+            self.assertIn("dsh-luban", desktop_after)
+            self.assertNotIn("chemsmith", desktop_after)
+            self.assertEqual((web_dir / "cordis.patch.yml").read_text(encoding="utf-8").strip(), "[]")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

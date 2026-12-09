@@ -1,0 +1,154 @@
+param(
+    [string]$DshHome = "",
+    [string]$PythonExe = "",
+    [string]$VenvDir = "",
+    [switch]$SkipPip
+)
+
+$ErrorActionPreference = "Stop"
+$RepoRoot = $PSScriptRoot
+
+if (-not $DshHome) {
+    if ($env:DSH_HOME) {
+        $DshHome = $env:DSH_HOME
+    } else {
+        $userHome = if ($HOME) { $HOME } else { $env:USERPROFILE }
+        $DshHome = Join-Path $userHome ".dsh"
+    }
+}
+
+function Test-PythonCandidate {
+    param(
+        [string]$Exe,
+        [string[]]$PrefixArgs = @()
+    )
+    if (-not $Exe) { return $null }
+    try {
+        $cmd = Get-Command $Exe -ErrorAction SilentlyContinue
+        $resolved = if ($cmd) { $cmd.Source } elseif (Test-Path $Exe) { (Resolve-Path $Exe).Path } else { $null }
+        if (-not $resolved) { return $null }
+        $probeArgs = @()
+        if ($PrefixArgs) { $probeArgs += $PrefixArgs }
+        $probeArgs += @("-c", "import sys, venv, ensurepip; print(sys.executable); raise SystemExit(0 if sys.version_info >= (3, 10) else 1)")
+        $out = & $resolved @probeArgs 2>$null
+        if ($LASTEXITCODE -eq 0 -and $out) {
+            return ($out | Select-Object -Last 1).Trim()
+        }
+    } catch {
+        return $null
+    }
+    return $null
+}
+
+$BasePy = $null
+if ($PythonExe) {
+    $BasePy = Test-PythonCandidate -Exe $PythonExe
+} else {
+    $candidates = @(
+        @{ Exe = "python"; Args = @() },
+        @{ Exe = "python3"; Args = @() },
+        @{ Exe = "py"; Args = @("-3") },
+        @{ Exe = (Join-Path $DshHome "dsh-runtimes\dsh-primary-runtime\dependencies\python\python.exe"); Args = @() }
+    )
+    $runtimeRoot = Join-Path $DshHome "dsh-runtimes"
+    if (Test-Path $runtimeRoot) {
+        Get-ChildItem -Path $runtimeRoot -Directory -ErrorAction SilentlyContinue | ForEach-Object {
+            $candidates += @{ Exe = (Join-Path $_.FullName "dependencies\python\python.exe"); Args = @() }
+        }
+    }
+    foreach ($c in $candidates) {
+        $BasePy = Test-PythonCandidate -Exe $c.Exe -PrefixArgs $c.Args
+        if ($BasePy) { break }
+    }
+}
+
+if (-not $BasePy) {
+    Write-Error "Python 3.10+ (with venv & pip) was not found. Please install Python 3.11+ from https://www.python.org/downloads/ (check 'Add Python to PATH') or open DSH Desktop once to download its runtime."
+    exit 1
+}
+Write-Output "[chemsmith] Using Python: $BasePy"
+
+$HelperSrc = Join-Path $RepoRoot "scripts\dsh_install_helper.py"
+$ProfileLines = & $BasePy -X utf8 $HelperSrc resolve-profiles --dsh-home $DshHome
+if ($LASTEXITCODE -ne 0) {
+    Write-Error "Failed to locate an initialized DSH profile under $DshHome. Launch DSH Desktop once first."
+    exit 1
+}
+$ProfileDirs = @($ProfileLines | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+if ($ProfileDirs.Count -eq 0) {
+    Write-Error "No DSH profile directories found under $DshHome."
+    exit 1
+}
+Write-Output ("[chemsmith] Target DSH profile(s): " + ($ProfileDirs -join "; "))
+
+$InstallRoot = Join-Path $DshHome "chemsmith"
+New-Item -ItemType Directory -Force -Path $InstallRoot | Out-Null
+
+$RuntimePy = $BasePy
+if (-not $SkipPip) {
+    $TargetVenv = if ($VenvDir) { $VenvDir } else { Join-Path $InstallRoot "venv" }
+    $VenvPy = Join-Path $TargetVenv "Scripts\python.exe"
+    if (-not (Test-Path $VenvPy)) {
+        Write-Output "[chemsmith] Creating virtual environment at $TargetVenv ..."
+        & $BasePy -m venv $TargetVenv
+        if ($LASTEXITCODE -ne 0) { throw "venv creation failed" }
+    }
+    $RuntimePy = (Resolve-Path $VenvPy).Path
+
+    Push-Location $RepoRoot
+    try {
+        Write-Output "[chemsmith] Installing chemsmith[all] (RDKit, Pillow, PyYAML, MCP)..."
+        & $RuntimePy -X utf8 -m pip install --upgrade --no-warn-script-location ".[all]"
+        if ($LASTEXITCODE -ne 0) {
+            Write-Output "[chemsmith] Default PyPI failed; retrying with Tsinghua PyPI mirror..."
+            & $RuntimePy -X utf8 -m pip install --upgrade --no-warn-script-location -i https://pypi.tuna.tsinghua.edu.cn/simple --trusted-host pypi.tuna.tsinghua.edu.cn ".[all]"
+            if ($LASTEXITCODE -ne 0) {
+                throw "pip install failed even with Tsinghua mirror"
+            }
+        }
+    } finally {
+        Pop-Location
+    }
+}
+
+$SkillDir = Join-Path $DshHome "skills\chemsmith"
+New-Item -ItemType Directory -Force -Path $SkillDir | Out-Null
+Copy-Item -Force (Join-Path $RepoRoot "SKILL.md") (Join-Path $SkillDir "SKILL.md")
+Copy-Item -Force (Join-Path $RepoRoot "AI_SETUP.md") (Join-Path $SkillDir "AI_SETUP.md")
+
+$ExamplesDst = Join-Path $InstallRoot "examples"
+if (Test-Path (Join-Path $RepoRoot "examples")) {
+    New-Item -ItemType Directory -Force -Path $ExamplesDst | Out-Null
+    Copy-Item -Force -Recurse (Join-Path $RepoRoot "examples\*") $ExamplesDst
+}
+Copy-Item -Force $HelperSrc (Join-Path $InstallRoot "dsh_install_helper.py")
+Copy-Item -Force (Join-Path $RepoRoot "uninstall.ps1") (Join-Path $InstallRoot "uninstall.ps1")
+Copy-Item -Force (Join-Path $RepoRoot "uninstall.sh") (Join-Path $InstallRoot "uninstall.sh")
+
+$RegArgs = @("-X", "utf8", (Join-Path $InstallRoot "dsh_install_helper.py"), "register", "--python", $RuntimePy)
+foreach ($pd in $ProfileDirs) {
+    $RegArgs += @("--profile-dir", $pd)
+}
+& $RuntimePy @RegArgs
+if ($LASTEXITCODE -ne 0) { throw "Failed to update cordis.patch.yml" }
+
+$prevPyPath = $env:PYTHONPATH
+try {
+    if ($SkipPip) {
+        $srcDir = Join-Path $RepoRoot "src"
+        $env:PYTHONPATH = if ($prevPyPath) { "$srcDir;$prevPyPath" } else { $srcDir }
+    }
+    Write-Output "[chemsmith] Running self-tests (packs & mcp --selftest)..."
+    & $RuntimePy -X utf8 -m chemsmith packs
+    if ($LASTEXITCODE -ne 0) { throw "chemsmith packs failed" }
+    & $RuntimePy -X utf8 -m chemsmith mcp --selftest
+    if ($LASTEXITCODE -ne 0) { throw "chemsmith mcp --selftest failed" }
+} finally {
+    $env:PYTHONPATH = $prevPyPath
+}
+
+Write-Output ""
+Write-Output "[chemsmith] Installation completed successfully!"
+Write-Output "[chemsmith] Skill installed at: $SkillDir\SKILL.md"
+Write-Output "[chemsmith] IMPORTANT: Please completely close and reopen DeepSeek Harness (DSH) Desktop once to activate ChemSmith."
+Write-Output "[chemsmith] To uninstall later, run: $InstallRoot\uninstall.ps1"

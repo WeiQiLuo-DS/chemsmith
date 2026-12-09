@@ -137,7 +137,17 @@
 
 ---
 
-### 第 1 步：把链接发给电脑里的 AI（全自动安装）
+### 第 1 步：一键安装 ChemSmith（两种方式任选其一，推荐方式 A）
+
+#### 方式 A：在 DSH 插件市场直接点「安装」（最简单，一步到位）
+1. 打开电脑上的 **DSH** → 进入设置里的 **「DSH 插件市场」** → 点右上角 **「刷新」**；
+2. 搜索 **`chemsmith`** → 点 **「安装」**；
+3. 弹窗提示将运行安装脚本（`install.ps1` / `install.sh`）时，点 **确认执行**：
+   - 脚本只做 4 件纯本地的事：在 `~/.dsh/chemsmith/venv` 新建独立 Python 环境（找不到系统 Python 时会自动复用 DSH 自带 Python 3.12）、安装 `chemsmith[all]`（超时自动切清华镜像源）、复制 `SKILL.md` 与示例配方到 `~/.dsh/`、并把 `chemsmith` 注册进 DSH 配置（不改系统 PATH、不上传任何数据）；
+   - 如需卸载：Windows 运行 `~/.dsh/chemsmith/uninstall.ps1`，macOS/Linux 运行 `bash ~/.dsh/chemsmith/uninstall.sh` 即可清理干净。
+4. **装完彻底关掉并重新打开一次 DSH**，直接就能用中文让 AI 画图！
+
+#### 方式 B：把链接直接发给电脑 DSH 里的 AI（市场没刷新出来时用这招）
 
 打开电脑上的 **DSH**，新建对话，只发这一句话（懒人版也能跑，下面还有完整版）：
 
@@ -262,7 +272,7 @@ python -X utf8 -m unittest discover -s tests -p "test_*.py" -v
   ```bash
   dsh plugin add "github:WeiQiLuo-DS/chemsmith#path:dsh-bundle"
   # 或在已克隆仓库根目录执行本地安装：
-  dsh plugin add ./dsh-bundle
+  dsh plugin add "./dsh-bundle"
   ```
   > 若在独立虚拟环境中安装了 `pip install -e ".[all]"`，`chemsmith-mcp` 不在系统全局 `PATH` 上，启动 DSH 前请设置 `CHEMSMITH_MCP_COMMAND`（Windows PowerShell / CMD 或 macOS / Linux `export`，详见 [`AI_SETUP.md`](AI_SETUP.md) 与 [`dsh-bundle/README.md`](dsh-bundle/README.md)）：
   > ```powershell

@@ -80,7 +80,17 @@ Supports carbohydrate chair/Haworth scaffolds, SNFG monosaccharide symbols, orbi
 
 ## Quickstart
 
-### 1. Install
+### 1. One-Click Install via DSH Plugin Marketplace (Recommended)
+
+In **DeepSeek Harness (DSH) → Settings → Plugin Marketplace**, search **`chemsmith`** and click **Install**. Confirm the one-time setup script ([`install.ps1`](install.ps1) on Windows, [`install.sh`](install.sh) on macOS/Linux), which:
+1. Finds Python 3.10+ (reusing DSH Desktop's bundled Python runtime automatically if no system Python is installed) and creates an isolated venv at `~/.dsh/chemsmith/venv`.
+2. Installs `chemsmith[all]` (`rdkit`, `PyYAML`, `Pillow`, `mcp`) with automatic PyPI mirror fallback if default PyPI times out.
+3. Copies [`SKILL.md`](SKILL.md) to `~/.dsh/skills/chemsmith/` and example recipes to `~/.dsh/chemsmith/examples/`.
+4. Registers the `chemsmith` MCP server cleanly inside your DSH profile `cordis.patch.yml` and runs `packs` + `mcp --selftest`.
+
+Restart DSH Desktop once after installation. To uninstall cleanly anytime, run `~/.dsh/chemsmith/uninstall.ps1` (Windows) or `bash ~/.dsh/chemsmith/uninstall.sh` (macOS/Linux).
+
+### 2. Manual / Developer Install
 
 Requires **Python 3.10+**. Installing `.[all]` pulls in `rdkit`, `PyYAML`, `Pillow`, and `mcp`.
 
@@ -98,13 +108,13 @@ python -X utf8 -m chemsmith mcp --selftest
 python -X utf8 -m unittest discover -s tests -p "test_*.py" -v
 ```
 
-### 2. DeepSeek Harness (DSH) Plugin or Generic MCP
+### 3. DeepSeek Harness (DSH) Plugin Bundle or Generic MCP
 
-- **DSH Plugin** ([`dsh-bundle/README.md`](dsh-bundle/README.md)):
+- **DSH Plugin Bundle** ([`dsh-bundle/README.md`](dsh-bundle/README.md)):
   ```bash
   dsh plugin add "github:WeiQiLuo-DS/chemsmith#path:dsh-bundle"
   # or from a local clone:
-  dsh plugin add ./dsh-bundle
+  dsh plugin add "./dsh-bundle"
   ```
   If `pip install -e ".[all]"` was run inside an isolated virtual environment, `chemsmith-mcp` is not on your global `PATH`; set `CHEMSMITH_MCP_COMMAND` (e.g. `<venv>/Scripts/python.exe` on Windows or `<venv>/bin/python` on macOS/Linux) and `CHEMSMITH_MCP_ARGS="-X utf8 -m chemsmith mcp"` before starting/restarting DSH.
 
