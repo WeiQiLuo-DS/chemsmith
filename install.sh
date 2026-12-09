@@ -95,13 +95,18 @@ if [ "$SKIP_PIP" -eq 0 ]; then
   fi
   RUNTIME_PY="$(cd "$(dirname "$TARGET_VENV/bin/python")" && pwd)/python"
 
-  echo "[chemsmith] Installing chemsmith[all] (RDKit, Pillow, PyYAML, MCP)..."
-  if ! (cd "$REPO_ROOT" && "$RUNTIME_PY" -X utf8 -m pip install --upgrade --no-warn-script-location ".[all]"); then
-    echo "[chemsmith] Default PyPI failed; retrying with Tsinghua PyPI mirror..."
-    (cd "$REPO_ROOT" && "$RUNTIME_PY" -X utf8 -m pip install --upgrade --no-warn-script-location \
-      -i https://pypi.tuna.tsinghua.edu.cn/simple \
-      --trusted-host pypi.tuna.tsinghua.edu.cn \
-      ".[all]")
+  if "$RUNTIME_PY" -X utf8 -c "import rdkit, PIL, yaml, mcp" >/dev/null 2>&1; then
+    echo "[chemsmith] Required packages already present; installing chemsmith offline..."
+    (cd "$REPO_ROOT" && "$RUNTIME_PY" -X utf8 -m pip install --no-deps --no-build-isolation --no-warn-script-location ".")
+  else
+    echo "[chemsmith] Installing chemsmith[all] (RDKit, Pillow, PyYAML, MCP)..."
+    if ! (cd "$REPO_ROOT" && "$RUNTIME_PY" -X utf8 -m pip install --upgrade --no-warn-script-location --progress-bar off --timeout 25 --retries 1 ".[all]"); then
+      echo "[chemsmith] Default PyPI failed or timed out; retrying domestic mirrors without proxy..."
+      if ! (cd "$REPO_ROOT" && env -u HTTP_PROXY -u HTTPS_PROXY -u ALL_PROXY -u http_proxy -u https_proxy -u all_proxy NO_PROXY="pypi.tuna.tsinghua.edu.cn,mirrors.aliyun.com" no_proxy="pypi.tuna.tsinghua.edu.cn,mirrors.aliyun.com" "$RUNTIME_PY" -X utf8 -m pip install --upgrade --no-warn-script-location --progress-bar off --timeout 25 --retries 1 -i https://pypi.tuna.tsinghua.edu.cn/simple --trusted-host pypi.tuna.tsinghua.edu.cn ".[all]"); then
+        echo "[chemsmith] Tsinghua mirror failed; retrying Aliyun mirror without proxy..."
+        (cd "$REPO_ROOT" && env -u HTTP_PROXY -u HTTPS_PROXY -u ALL_PROXY -u http_proxy -u https_proxy -u all_proxy NO_PROXY="pypi.tuna.tsinghua.edu.cn,mirrors.aliyun.com" no_proxy="pypi.tuna.tsinghua.edu.cn,mirrors.aliyun.com" "$RUNTIME_PY" -X utf8 -m pip install --upgrade --no-warn-script-location --progress-bar off --timeout 25 --retries 1 -i https://mirrors.aliyun.com/pypi/simple/ --trusted-host mirrors.aliyun.com ".[all]")
+      fi
+    fi
   fi
 fi
 

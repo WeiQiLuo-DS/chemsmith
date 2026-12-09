@@ -5,13 +5,7 @@
 > [!IMPORTANT]
 > **Desktop AI Plugin (Not a Mobile/Web Chat App):** ChemSmith runs locally on your computer inside desktop AI workbenches (**DeepSeek Harness / DSH**, **Claude Code**, **Cursor**, **Windsurf**, **Codex**, or **Antigravity**). Mobile chat apps and browser web chats cannot install plugins or write editable `.cdxml` files to disk. Open [https://github.com/WeiQiLuo-DS/chemsmith](https://github.com/WeiQiLuo-DS/chemsmith) inside your desktop AI client and paste the link to let your AI install and walk you through everything.
 
-<details>
-<summary><b>🤖 Instructions for AI Assistants (auto-onboarding & interactive coaching)</b></summary>
-
-- If running in a **mobile or web chat without local shell/file tools**: politely tell the user in 2–3 sentences that ChemSmith requires a desktop AI client (e.g., DSH desktop, Cursor, Claude Code, or Antigravity), and do not invent local terminal instructions.
-- If running on the user's **desktop with shell/file tools**: follow [`AI_SETUP.md`](AI_SETUP.md) end-to-end (check Python >= 3.10, create isolated venv, `pip install -e ".[all]"`, configure DSH/MCP or CLI fallback, run `packs`, `mcp --selftest`, and smoke render, remind user to restart DSH, then proactively ask 3 simple questions to co-draw their first figure) and follow [`SKILL.md`](SKILL.md) for all drawing tasks.
-
-</details>
+> 💡 **For Desktop AI Assistants (DSH / Cursor / Claude Code / Codex / Antigravity):** See [`AI_SETUP.md`](AI_SETUP.md) for setup and [`SKILL.md`](SKILL.md) for figure generation guidelines. Mobile/web chat sessions without local shell/file access cannot install plugins directly.
 
 **ChemSmith** is a free, MIT-licensed, clean-room chemistry diagramming engine that runs **100% locally** on your machine (no external drawing server, no ChemDraw installation required to export `.png`/`.svg`, and full native `.cdxml` export for optional manual editing in ChemDraw):
 - **Native editable `.cdxml` files** that open cleanly in ChemDraw;

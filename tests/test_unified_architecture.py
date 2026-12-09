@@ -238,9 +238,12 @@ class TestUnifiedArchitecture(unittest.TestCase):
                     self.assertNotIn(" --out", line, f"invalid --out flag on preview in {rel}: {line}")
 
         readme = (ROOT / "README.md").read_text(encoding="utf-8")
-        self.assertIn("CHEMSMITH_AGENT_ONBOARDING", readme)
         self.assertIn("AI_SETUP.md", readme)
         self.assertIn("SKILL.md", readme)
+        for rel in ("README.md", "README_EN.md", "AI_SETUP.md"):
+            doc_txt = (ROOT / rel).read_text(encoding="utf-8")
+            for forbidden_prompt in ("CHEMSMITH_AGENT_ONBOARDING", "人类读者不用点开", "强制规则", "严禁", "完整接管"):
+                self.assertNotIn(forbidden_prompt, doc_txt, f"prompt-injection phrasing {forbidden_prompt!r} in {rel}")
         for png_name in sorted((ROOT / "examples").glob("*.png")):
             self.assertIn(f"examples/{png_name.name}", readme)
 
@@ -279,6 +282,10 @@ class TestUnifiedArchitecture(unittest.TestCase):
             txt = raw.decode("ascii")
             for pat in hazard_patterns:
                 self.assertIsNone(pat.search(txt), f"security hazard pattern {pat.pattern!r} matched in {rel}")
+            if rel in ("install.ps1", "install.sh"):
+                self.assertIn("--timeout", txt, f"missing --timeout guard in {rel}")
+                self.assertIn("dsh-runtimes", txt, f"missing dsh-runtimes Python lookup in {rel}")
+                self.assertIn("NO_PROXY", txt, f"missing NO_PROXY mirror bypass in {rel}")
             if rel.endswith(".sh"):
                 self.assertNotIn(b"\r\n", raw, f"CRLF line ending found in {rel}")
 

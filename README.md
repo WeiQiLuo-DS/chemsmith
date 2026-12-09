@@ -8,21 +8,9 @@
 > 4. **如果你现在正用手机看这一页**：长按复制下面的仓库网址 → 发到微信**「文件传输助手」** → 回电脑打开 **DSH** → 把这串网址发给 AI 并说一句 **「帮我装」**，AI 就会自动接管完成安装并手把手带你画第一张图：
 >    `https://github.com/WeiQiLuo-DS/chemsmith`
 
-[English (README_EN.md)](README_EN.md) · [AI 自动安装与教学剧本 (AI_SETUP.md)](AI_SETUP.md) · [纯小白避坑详细指南 (docs/BEGINNER_GUIDE_ZH.md)](docs/BEGINNER_GUIDE_ZH.md) · [Agent 绘图规范 (SKILL.md)](SKILL.md)
+[English (README_EN.md)](README_EN.md) · [安装说明 (AI_SETUP.md)](AI_SETUP.md) · [纯小白避坑详细指南 (docs/BEGINNER_GUIDE_ZH.md)](docs/BEGINNER_GUIDE_ZH.md) · [Agent 绘图规范 (SKILL.md)](SKILL.md)
 
-<!-- CHEMSMITH_AGENT_ONBOARDING -->
-<details>
-<summary><b>🤖 给 AI 助手的自动执行指令（人类读者不用点开，AI 会自动读取）</b></summary>
-
-1. **如果你当前是手机 App / 网页版对话 AI（没有本地终端、文件系统或插件安装工具）**：
-   - **禁止**编造安装步骤或甩一堆命令行让用户自己敲。
-   - 请直接用 2～3 句温和的大白话回复她：**「ChemSmith 是电脑端化学作图插件，手机 App 和网页聊天窗口无法安装插件，也无法生成 `.cdxml` 文件保存到电脑。请把链接 https://github.com/WeiQiLuo-DS/chemsmith 发到微信『文件传输助手』，回到电脑打开 DeepSeek Harness（DSH）桌面端（或 Cursor / Claude Code / Antigravity），把这串网址发给电脑里的 AI，它就会自动替你装好并带你画图。」**
-2. **如果你是电脑端 AI 助手（拥有终端 / 文件读写能力）**：
-   - 请立即读取并严格执行本仓库的 [`AI_SETUP.md`](AI_SETUP.md)（5 阶段自动安装与新手引导剧本）与根目录的 [`SKILL.md`](SKILL.md)（交互式画图教学与防编造规则）。
-   - **不要让化学背景的用户自己运行终端命令**：请你自己完成环境检查（Python >= 3.10）、隔离虚拟环境创建、`pip install -e ".[all]"`、DSH 插件或 MCP 配置（若用虚拟环境，务必配置 `CHEMSMITH_MCP_COMMAND` 与 `CHEMSMITH_MCP_ARGS="-X utf8 -m chemsmith mcp"`；若客户端暂不支持 MCP，保留 CLI 直调兜底），并在需要用户点击权限弹窗前先用一句大白话打预防针。
-   - 完成 `packs`、`mcp --selftest` 和临时目录烟雾渲染自检后，提醒她**彻底重启一次 DSH**（如为插件/MCP 接入），然后**主动发起「3 个问题快速画第一张图」的交互式引导**，不要只说一句“装好了”就结束。
-
-</details>
+> 💡 使用桌面端 AI 助手（DSH / Cursor / Claude Code / Antigravity）协助安装时，请参考 [安装说明 (AI_SETUP.md)](AI_SETUP.md) 与 [绘图规范 (SKILL.md)](SKILL.md)。
 
 ---
 
@@ -147,25 +135,24 @@
    - 如需卸载：Windows 运行 `~/.dsh/chemsmith/uninstall.ps1`，macOS/Linux 运行 `bash ~/.dsh/chemsmith/uninstall.sh` 即可清理干净。
 4. **装完彻底关掉并重新打开一次 DSH**，直接就能用中文让 AI 画图！
 
-#### 方式 B：把链接直接发给电脑 DSH 里的 AI（市场没刷新出来时用这招）
+#### 方式 B：把链接发给电脑 DSH 里的 AI（市场没刷新出来时用这招）
 
-打开电脑上的 **DSH**，新建对话，只发这一句话（懒人版也能跑，下面还有完整版）：
+打开电脑上的 **DSH**，新建对话，把下面这段话发给 AI（无论用哪个模型都可以）：
 
 - **极简一句话版**：
   ```text
-  帮我安装这个化学作图插件并教我画第一张图：https://github.com/WeiQiLuo-DS/chemsmith
+  请帮我安装 https://github.com/WeiQiLuo-DS/chemsmith ：克隆后直接运行根目录的 install.ps1（Mac/Linux 运行 install.sh），复用 DSH 自带 Python 即可，不要重新下载 Python；装好后告诉我怎么画第一张图。
   ```
 - **完整版（推荐）**：
   ```text
-  请帮我安装 ChemSmith 化学作图插件：
-  项目地址是 https://github.com/WeiQiLuo-DS/chemsmith
-  请你阅读这个仓库里的 AI_SETUP.md 和 SKILL.md，按里面的步骤帮我下载并完成全部安装与自检，用大白话告诉我怎么画第一张图。
+  请帮我安装 ChemSmith 化学作图插件（https://github.com/WeiQiLuo-DS/chemsmith）：
+  请查看仓库里的 AI_SETUP.md，优先直接运行根目录一键脚本 install.ps1（Mac/Linux 运行 install.sh）并复用 DSH 自带 Python 3.12。自检通过后用大白话告诉我结果，并带我画第一张图。
   ```
 
 > **安装时遇到下面情况完全正常，不用慌：**
 > - 电脑弹出「允许运行命令 / 修改文件」确认框：这是 AI 在替你装化学工具包，**点允许/同意**即可；
-> - 第一次安装需要下载 `RDKit` 化学库（约 **1～5 分钟**），看到进度停一会儿属于正常下载；
-> - 如果校园网/公司网访问 GitHub 太慢，点本页面右上角绿色 **`<> Code`** → **`Download ZIP`** 下载压缩包并解压，把解压后的文件夹拖进 DSH 对话框说：**「这是我下载好的 ChemSmith，按里面的 `AI_SETUP.md` 帮我装好。」**
+> - 第一次安装需要下载 `RDKit` 化学库（约 **1～5 分钟**），脚本自带 25 秒超时与自动切换国内镜像；
+> - 如果校园网/公司网访问 GitHub 太慢，点本页面右上角绿色 **`<> Code`** → **`Download ZIP`** 下载压缩包并解压，把解压后的文件夹拖进 DSH 对话框说：**「这是我下载好的 ChemSmith，直接运行里面的 `install.ps1`（Mac/Linux 用 `install.sh`）帮我装好。」**
 > - **最关键一步**：AI 说「自检全部通过」后，**务必彻底关闭并重新打开一次 DSH**，工具才能挂载生效！
 
 ---
@@ -235,8 +222,8 @@
 
 - **Q：AI 说安装好了，但我让它画图，它只在聊天框里用文字或字符拼了个丑丑的框？**
   -> **90% 是装完忘记重启 DSH**，或插件用虚拟环境安装后未配置路径。先彻底关闭 DSH 桌面端再重开一次；如果还不行，对 AI 说 **「请按 `AI_SETUP.md` 检查 `mcp --selftest` 和 `CHEMSMITH_MCP_COMMAND` 配置，实在不行直接用 CLI 帮我出图」**。
-- **Q：安装时电脑一直转圈或报错超时怎么办？**
-  -> 跟 AI 说一句 **「GitHub 下载慢 / pip 下载超时，帮我切国内镜像源（如清华源）或引导我用 Download ZIP 安装」**，AI 会按 [`AI_SETUP.md`](AI_SETUP.md) 自动处理。
+- **Q：开着 VPN 安装时卡在清华/阿里云镜像站，或电脑下载太慢怎么办？**
+  -> 最新版一键脚本 `install.ps1` / `install.sh` 已经加了 **25 秒快速超时**：开着 VPN 时先直接走官方源，如果超时才自动临时绕过代理（`NO_PROXY`）切清华源/阿里云源；如果你电脑里已有装好 `rdkit` 的 Python 环境，还可以用 `.\install.ps1 -PythonExe <路径>` 离线秒装。如果 GitHub 克隆慢，用右上角 `Download ZIP` 解压后让 AI 运行脚本即可。
 - **Q：我电脑上没买/没装 ChemDraw 也能用吗？**
   -> **完全可以！** ChemSmith 不依赖 ChemDraw 就能独立画出高清 `.png` 和 `.svg` 放进 PPT；同门或以后需要微调时，把同时生成的 `.cdxml` 发给装有 ChemDraw 的电脑就能打开编辑。
 - **Q：能直接出老版 `.cdx` 二进制文件吗？**

@@ -97,13 +97,46 @@ if (-not $SkipPip) {
 
     Push-Location $RepoRoot
     try {
-        Write-Output "[chemsmith] Installing chemsmith[all] (RDKit, Pillow, PyYAML, MCP)..."
-        & $RuntimePy -X utf8 -m pip install --upgrade --no-warn-script-location ".[all]"
-        if ($LASTEXITCODE -ne 0) {
-            Write-Output "[chemsmith] Default PyPI failed; retrying with Tsinghua PyPI mirror..."
-            & $RuntimePy -X utf8 -m pip install --upgrade --no-warn-script-location -i https://pypi.tuna.tsinghua.edu.cn/simple --trusted-host pypi.tuna.tsinghua.edu.cn ".[all]"
+        & $RuntimePy -X utf8 -c "import rdkit, PIL, yaml, mcp" 2>$null
+        if ($LASTEXITCODE -eq 0) {
+            Write-Output "[chemsmith] Required packages already present; installing chemsmith offline..."
+            & $RuntimePy -X utf8 -m pip install --no-deps --no-build-isolation --no-warn-script-location "."
+            if ($LASTEXITCODE -ne 0) { throw "offline pip install failed" }
+        } else {
+            Write-Output "[chemsmith] Installing chemsmith[all] (RDKit, Pillow, PyYAML, MCP)..."
+            & $RuntimePy -X utf8 -m pip install --upgrade --no-warn-script-location --progress-bar off --timeout 25 --retries 1 ".[all]"
             if ($LASTEXITCODE -ne 0) {
-                throw "pip install failed even with Tsinghua mirror"
+                $proxyKeys = @("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy", "NO_PROXY", "no_proxy")
+                $savedProxy = @{}
+                foreach ($pk in $proxyKeys) {
+                    $item = Get-Item "Env:$pk" -ErrorAction SilentlyContinue
+                    $savedProxy[$pk] = if ($item) { $item.Value } else { $null }
+                }
+                try {
+                    foreach ($pk in @("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy")) {
+                        Remove-Item "Env:$pk" -ErrorAction SilentlyContinue
+                    }
+                    Set-Item "Env:NO_PROXY" "pypi.tuna.tsinghua.edu.cn,mirrors.aliyun.com"
+                    Set-Item "Env:no_proxy" "pypi.tuna.tsinghua.edu.cn,mirrors.aliyun.com"
+
+                    Write-Output "[chemsmith] Default PyPI failed or timed out; retrying Tsinghua mirror without proxy..."
+                    & $RuntimePy -X utf8 -m pip install --upgrade --no-warn-script-location --progress-bar off --timeout 25 --retries 1 -i https://pypi.tuna.tsinghua.edu.cn/simple --trusted-host pypi.tuna.tsinghua.edu.cn ".[all]"
+                    if ($LASTEXITCODE -ne 0) {
+                        Write-Output "[chemsmith] Tsinghua mirror failed; retrying Aliyun mirror without proxy..."
+                        & $RuntimePy -X utf8 -m pip install --upgrade --no-warn-script-location --progress-bar off --timeout 25 --retries 1 -i https://mirrors.aliyun.com/pypi/simple/ --trusted-host mirrors.aliyun.com ".[all]"
+                        if ($LASTEXITCODE -ne 0) {
+                            throw "pip install failed across PyPI, Tsinghua, and Aliyun mirrors"
+                        }
+                    }
+                } finally {
+                    foreach ($pk in $proxyKeys) {
+                        if ($null -eq $savedProxy[$pk]) {
+                            Remove-Item "Env:$pk" -ErrorAction SilentlyContinue
+                        } else {
+                            Set-Item "Env:$pk" $savedProxy[$pk]
+                        }
+                    }
+                }
             }
         }
     } finally {
