@@ -278,11 +278,16 @@ def scene_to_cdxml_text(scene: AssembledScene) -> str:
             normal_bond_z[ksort] = idg.next_z()
 
         nbr_xs_map: Dict[str, List[float]] = {}
+        inc_bonds_map: Dict[str, List[Dict[str, Any]]] = {}
         for bd in mol.bonds:
             b_id, e_id = bd["b"], bd["e"]
             if b_id in mol.nodes and e_id in mol.nodes:
                 nbr_xs_map.setdefault(b_id, []).append(float(mol.nodes[e_id]["x"]))
                 nbr_xs_map.setdefault(e_id, []).append(float(mol.nodes[b_id]["x"]))
+                inc_bonds_map.setdefault(b_id, []).append(bd)
+                inc_bonds_map.setdefault(e_id, []).append(bd)
+
+        _SHELLS = {1: (1,), 5: (3,), 6: (4,), 7: (3,), 8: (2,), 9: (1,), 13: (3,), 14: (4,), 15: (3, 5), 16: (2, 4, 6), 17: (1,), 31: (3,), 33: (3, 5), 34: (2, 4, 6), 35: (1,), 53: (1,)}
 
         # Write nodes
         for aid, nd in mol.nodes.items():
@@ -334,17 +339,61 @@ def scene_to_cdxml_text(scene: AssembledScene) -> str:
             else:
                 el = int(nd.get("element", 6))
                 nt_val = nd.get("node_type", "")
+                chg_v = int(nd.get("charge") or 0)
+                rad_v = int(nd.get("radical") or 0)
+                iso_v = int(nd.get("isotope") or 0)
                 el_attr = f' Element="{el}"' if (el != 6 and el != 0) else ""
-                chg_attr = f' Charge="{nd["charge"]}"' if nd.get("charge") else ""
-                rad_attr = f' Radical="Doublet"' if nd.get("radical") == 1 else ""
-                iso_attr = f' Isotope="{nd["isotope"]}"' if nd.get("isotope") else ""
+                chg_attr = f' Charge="{chg_v}"' if chg_v else ""
+                rad_attr = ' Radical="Doublet"' if rad_v == 1 else (' Radical="Triplet"' if rad_v >= 2 else "")
+                iso_attr = f' Isotope="{iso_v}"' if iso_v else ""
+                inc_bds = inc_bonds_map.get(aid, [])
+                has_special_bond = any(
+                    str(ib.get("kind", "")) in ("partial", "hbond", "dative", "ionic")
+                    or str(ib.get("display", "")).lower() == "dative"
+                    for ib in inc_bds
+                )
+                nh_attr = ""
+                nh_spec = nd.get("num_h")
+                if has_special_bond or (nh_spec is not None and (el in (1, 5, 13, 31) or chg_v or rad_v or iso_v)):
+                    if nh_spec is not None:
+                        nh_val = max(0, int(nh_spec))
+                    else:
+                        bo_s = sum(
+                            float(ib.get("order", 1.0) or 1.0)
+                            for ib in inc_bds
+                            if str(ib.get("kind", "")) not in ("hbond", "dative", "ionic")
+                            and str(ib.get("display", "")).lower() != "dative"
+                        )
+                        sh = _SHELLS.get(el)
+                        if el == 1 and chg_v > 0:
+                            nh_val = 0
+                        elif el == 6:
+                            nh_val = max(0, int(round(4 - abs(chg_v) - rad_v - bo_s))) if (chg_v or rad_v or iso_v or has_special_bond) else 0
+                        elif el in (5, 13, 31) and chg_v < 0:
+                            nh_val = max(0, int(round(3 - chg_v - bo_s - rad_v)))
+                        elif sh:
+                            if chg_v > 0 and el in (7, 8, 15, 16, 17, 35, 53):
+                                tgt = sh[0] + chg_v
+                            elif chg_v < 0:
+                                tgt = max(0, sh[0] + chg_v)
+                            else:
+                                tgt = sh[0]
+                                for cand_s in sh:
+                                    tgt = cand_s
+                                    if cand_s >= bo_s - 1e-6:
+                                        break
+                            nh_val = max(0, int(round(tgt - bo_s - rad_v)))
+                        else:
+                            nh_val = 0
+                    nh_attr = f' NumHydrogens="{nh_val}"'
                 col_attr = f' color="{col}"' if col != 3 else ""
                 extra_custom = nd.get("custom_text")
                 exp_lbl = nd.get("explicit_label")
-                shown_lbl = extra_custom or exp_lbl
+                shown_lbl = extra_custom or exp_lbl or ("H" if el == 1 else None)
                 if shown_lbl and not nd.get("suppress_label"):
+                    lbl_node = nd if (extra_custom or exp_lbl) else {**nd, "explicit_label": shown_lbl}
                     disp_lbl, just, tx, ty = resolve_atom_label_layout(
-                        nd, nbr_xs_map.get(aid, []), bond_len=bond_len, label_size=label_size
+                        lbl_node, nbr_xs_map.get(aid, []), bond_len=bond_len, label_size=label_size
                     )
                     if nt_val == "GenericNickname" and just == "Right" and ("(" in disp_lbl or ")" in disp_lbl):
                         nt_val = "Nickname"
@@ -358,7 +407,7 @@ def scene_to_cdxml_text(scene: AssembledScene) -> str:
                         style=style,
                     )
                     lines.append(
-                        f'    <n id="{nid}" p="{px} {py}" Z="{nz}"{nt_attr}{el_attr}{chg_attr}{rad_attr}{iso_attr}{col_attr}>'
+                        f'    <n id="{nid}" p="{px} {py}" Z="{nz}"{nt_attr}{el_attr}{chg_attr}{rad_attr}{iso_attr}{nh_attr}{col_attr}>'
                     )
                     lines.append(
                         f'      <t p="{sx(tx)} {sy(ty)}" Justification="{just}" LabelJustification="{just}">'
@@ -368,7 +417,7 @@ def scene_to_cdxml_text(scene: AssembledScene) -> str:
                 else:
                     nt_attr = f' NodeType="{nt_val}"' if nt_val not in ("", "Element") else ""
                     lines.append(
-                        f'    <n id="{nid}" p="{px} {py}" Z="{nz}"{nt_attr}{el_attr}{chg_attr}{rad_attr}{iso_attr}{col_attr}/>'
+                        f'    <n id="{nid}" p="{px} {py}" Z="{nz}"{nt_attr}{el_attr}{chg_attr}{rad_attr}{iso_attr}{nh_attr}{col_attr}/>'
                     )
 
         # Write bonds
@@ -387,6 +436,8 @@ def scene_to_cdxml_text(scene: AssembledScene) -> str:
                 ord_attr = ""
             disp = bd.get("display") or ""
             disp_attr = f' Display="{disp}"' if disp else ""
+            dpos = bd.get("double_position") or ""
+            dpos_attr = f' DoublePosition="{dpos}"' if dpos in ("Center", "Left", "Right") else ""
             col = int(bd.get("color_idx", 3))
             col_attr = f' color="{col}"' if col != 3 else ""
             cross_ids = [
@@ -396,7 +447,7 @@ def scene_to_cdxml_text(scene: AssembledScene) -> str:
             ]
             cb_attr = f' CrossingBonds="{" ".join(cross_ids)}"' if cross_ids else ""
             lines.append(
-                f'    <b id="{bid}" Z="{bz}" B="{b_xml}" E="{e_xml}"{ord_attr}{disp_attr}{col_attr}{cb_attr}/>'
+                f'    <b id="{bid}" Z="{bz}" B="{b_xml}" E="{e_xml}"{ord_attr}{disp_attr}{dpos_attr}{col_attr}{cb_attr}/>'
             )
 
         lines.append("  </fragment>")
@@ -411,41 +462,53 @@ def scene_to_cdxml_text(scene: AssembledScene) -> str:
                 f'color="{int(eln.get("color_idx", 3))}" LineWidth="{float(eln.get("line_width", 1.5)):.2f}"/>'
             )
 
-        # 4c. Emit visible single-electron radical dots along widest open bisector
+        # 4c. Emit visible single-electron radical dots along widest open bisector (optional for desktop ChemDraw)
         import math as _math
-        for aid, nd in mol.nodes.items():
-            if int(nd.get("radical", 0) or 0) < 1 or nd.get("node_type") == "Fragment":
-                continue
-            nbr_angs: List[float] = []
-            for bd in mol.bonds:
-                other_id = bd["e"] if bd["b"] == aid else (bd["b"] if bd["e"] == aid else None)
-                if other_id and other_id in mol.nodes:
-                    on = mol.nodes[other_id]
-                    nbr_angs.append(_math.atan2(on["y"] - nd["y"], on["x"] - nd["x"]))
-            if not nbr_angs:
-                open_ang = -_math.pi * 0.25
-            elif len(nbr_angs) == 1:
-                open_ang = nbr_angs[0] + _math.pi
-            else:
-                s_angs = sorted(nbr_angs)
-                best_gap = -1.0
-                open_ang = 0.0
-                for idx_a in range(len(s_angs)):
-                    a_curr = s_angs[idx_a]
-                    a_next = s_angs[(idx_a + 1) % len(s_angs)] + (2.0 * _math.pi if idx_a + 1 == len(s_angs) else 0.0)
-                    gap_a = a_next - a_curr
-                    if gap_a > best_gap:
-                        best_gap = gap_a
-                        open_ang = a_curr + 0.5 * gap_a
-            has_lbl = bool(nd.get("custom_text") or nd.get("explicit_label") or int(nd.get("element", 6)) != 6)
-            dot_dist = (0.52 if has_lbl else 0.34) * bond_len
-            rx = nd["x"] + dot_dist * _math.cos(open_ang)
-            ry = nd["y"] + dot_dist * _math.sin(open_ang)
-            rcol = int(nd.get("color_idx", 3))
-            lines.append(
-                f'  <graphic id="{idg.next_id()}" Z="{idg.next_z()}" GraphicType="Symbol" SymbolType="Electron" '
-                f'BoundingBox="{sx(rx)} {sy(ry)} {sx(rx + 10.0)} {sy(ry)}" color="{rcol}"/>'
-            )
+        if style.get("emit_radical_electron_graphics", True):
+            for aid, nd in mol.nodes.items():
+                if int(nd.get("radical", 0) or 0) < 1 or nd.get("node_type") == "Fragment":
+                    continue
+                nbr_angs: List[float] = []
+                for bd in mol.bonds:
+                    other_id = bd["e"] if bd["b"] == aid else (bd["b"] if bd["e"] == aid else None)
+                    if other_id and other_id in mol.nodes:
+                        on = mol.nodes[other_id]
+                        nbr_angs.append(_math.atan2(on["y"] - nd["y"], on["x"] - nd["x"]))
+                if not nbr_angs:
+                    open_ang = -_math.pi * 0.25
+                elif len(nbr_angs) == 1:
+                    open_ang = nbr_angs[0] + _math.pi
+                else:
+                    s_angs = sorted(nbr_angs)
+                    best_gap = -1.0
+                    open_ang = 0.0
+                    for idx_a in range(len(s_angs)):
+                        a_curr = s_angs[idx_a]
+                        a_next = s_angs[(idx_a + 1) % len(s_angs)] + (2.0 * _math.pi if idx_a + 1 == len(s_angs) else 0.0)
+                        gap_a = a_next - a_curr
+                        if gap_a > best_gap:
+                            best_gap = gap_a
+                            open_ang = a_curr + 0.5 * gap_a
+                has_lbl = bool(nd.get("custom_text") or nd.get("explicit_label") or int(nd.get("element", 6)) != 6)
+                dot_dist = (0.52 if has_lbl else 0.34) * bond_len
+                rx = nd["x"] + dot_dist * _math.cos(open_ang)
+                ry = nd["y"] + dot_dist * _math.sin(open_ang)
+                rcol = int(nd.get("color_idx", 3))
+                rad_cnt = int(nd.get("radical", 0) or 0)
+                if rad_cnt >= 2:
+                    tx_p = -_math.sin(open_ang) * 2.1
+                    ty_p = _math.cos(open_ang) * 2.1
+                    for sign_d in (-1.0, 1.0):
+                        dx_r, dy_r = rx + sign_d * tx_p, ry + sign_d * ty_p
+                        lines.append(
+                            f'  <graphic id="{idg.next_id()}" Z="{idg.next_z()}" GraphicType="Symbol" SymbolType="Electron" '
+                            f'BoundingBox="{sx(dx_r)} {sy(dy_r)} {sx(dx_r + 10.0)} {sy(dy_r)}" color="{rcol}"/>'
+                        )
+                else:
+                    lines.append(
+                        f'  <graphic id="{idg.next_id()}" Z="{idg.next_z()}" GraphicType="Symbol" SymbolType="Electron" '
+                        f'BoundingBox="{sx(rx)} {sy(ry)} {sx(rx + 10.0)} {sy(ry)}" color="{rcol}"/>'
+                    )
 
         # 5. Sphere centered labels AFTER bonds & fragment so high Z renders crisply on sphere!
         for sp in mol.spheres:

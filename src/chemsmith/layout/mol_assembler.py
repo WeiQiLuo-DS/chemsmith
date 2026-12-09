@@ -8,7 +8,7 @@ from typing import Any, Dict, List, Optional, Set, Tuple
 
 from rdkit import Chem
 
-from ..core.ir import AtomIR, BondIR, ChemIR, DisplayIntent, StereoIR, ir_to_rdkit
+from ..core.ir import AtomIR, BondIR, ChemIR, DisplayIntent, StereoIR, _element_z, ir_to_rdkit
 from ..packs import PackBundle, load_packs
 from ..scaffolds import ExocyclicSite, LockedSubgraph, ScaffoldMatch, default_scaffold_registry
 from ..scaffolds.generic_coordgen import layout_subgraph_coordgen
@@ -35,6 +35,193 @@ from .models import (
     _expand_subgraph_selector,
     _resolve_color_idx,
 )
+
+
+def _resolve_hint_atom(
+    key: Any,
+    ir: ChemIR,
+    scaffold_hits: List[Tuple[Any, ScaffoldMatch]],
+    coords: Dict[str, Tuple[float, float]],
+    extra_display_h: Dict[str, Dict[str, Any]],
+) -> Optional[str]:
+    k = str(key or "").strip()
+    if not k:
+        return None
+    if k in coords:
+        return k
+    if k == "anomeric_h" and extra_display_h:
+        return next(iter(extra_display_h.keys()))
+    for _, m in scaffold_hits:
+        if k in m.atom_map and m.atom_map[k] in coords:
+            return m.atom_map[k]
+    for a in ir.atoms:
+        if a.id in coords and (a.label == k or a.id.endswith(f"_{k}") or a.id.endswith(f".{k}")):
+            return a.id
+    elem_hits = [a.id for a in ir.atoms if a.id in coords and a.element == k]
+    if len(elem_hits) == 1:
+        return elem_hits[0]
+    return None
+
+
+def _apply_face_toward_hints(
+    hints: List[Dict[str, Any]],
+    coords: Dict[str, Tuple[float, float]],
+    ir: ChemIR,
+    scaffold_hits: List[Tuple[Any, ScaffoldMatch]],
+    adj_kept: Dict[str, List[str]],
+    kept_ids: Set[str],
+    bond_pairs_all: List[Tuple[str, str]],
+    bond_styles: Dict[Tuple[str, str], Dict[str, Any]],
+    crossing_pairs: List[Tuple[Tuple[str, str], Tuple[str, str]]],
+    extra_display_h: Dict[str, Dict[str, Any]],
+    bond_len: float,
+) -> None:
+    """Discrete 1.000-BL dihedral/reflection selector orienting flexible sidechains toward a target atom."""
+    core_all: Set[str] = set()
+    for _, m in scaffold_hits:
+        core_all |= set(m.core_atom_ids)
+    if not core_all:
+        return
+    known_cross = {tuple(sorted((tuple(sorted(p1)), tuple(sorted(p2))))) for p1, p2 in crossing_pairs}
+    # Identify ring bonds so we never rotate internal ring bonds as hinges
+    single_bonds = {(b.a, b.b): b.order for b in ir.bonds if b.a in kept_ids and b.b in kept_ids}
+
+    for hint in hints:
+        if not isinstance(hint, dict):
+            continue
+        from_id = _resolve_hint_atom(hint.get("from"), ir, scaffold_hits, coords, extra_display_h)
+        to_id = _resolve_hint_atom(hint.get("to"), ir, scaffold_hits, coords, extra_display_h)
+        if not from_id or not to_id or from_id == to_id or from_id in core_all:
+            continue
+
+        # Find shortest path from any core_all atom to from_id
+        parent: Dict[str, Optional[str]] = {c: None for c in core_all if c in coords}
+        q_p = list(parent.keys())
+        found_path: List[str] = []
+        while q_p:
+            cur = q_p.pop(0)
+            if cur == from_id:
+                p_walk: Optional[str] = cur
+                while p_walk is not None:
+                    found_path.append(p_walk)
+                    p_walk = parent[p_walk]
+                found_path.reverse()
+                break
+            for nb in adj_kept.get(cur, []):
+                if nb not in parent and nb in coords:
+                    parent[nb] = cur
+                    q_p.append(nb)
+        if len(found_path) < 2:
+            continue
+
+        # Collect up to 2 acyclic hinge bonds separating from_id subtree from core_all
+        hinges: List[Tuple[str, str, Set[str]]] = []
+        for idx_p in range(len(found_path) - 1):
+            u, v = found_path[idx_p], found_path[idx_p + 1]
+            # Check subtree from v avoiding edge (u, v)
+            sub: Set[str] = set()
+            q_s = [v]
+            hits_u = False
+            while q_s:
+                cs = q_s.pop()
+                if cs in sub:
+                    continue
+                sub.add(cs)
+                for nb in adj_kept.get(cs, []):
+                    if cs == v and nb == u:
+                        continue
+                    if nb == u:
+                        hits_u = True
+                        continue
+                    if nb not in sub and nb in coords:
+                        q_s.append(nb)
+            if (not hits_u) and not (sub & core_all) and 1 <= len(sub) <= 35 and from_id in sub:
+                hinges.append((u, v, sub))
+                if len(hinges) >= 2:
+                    break
+
+        for u, v, sub in hinges:
+            px, py = coords[u]
+            rx, ry = coords[v]
+            # Guard: do not reflect chiral centers carrying wedge/hash displays
+            has_stereo_bond = any(
+                (a_k in sub or b_k in sub) and ("wedge" in str(bs_d.get("display", "")).lower())
+                for (a_k, b_k), bs_d in bond_styles.items()
+            )
+            cands: List[Dict[str, Tuple[float, float]]] = [{k: coords[k] for k in sub}]
+            if not has_stereo_bond:
+                vx, vy = rx - px, ry - py
+                ln_uv = math.hypot(vx, vy) or 1.0
+                ux, uy = vx / ln_uv, vy / ln_uv
+                ref_cand: Dict[str, Tuple[float, float]] = {}
+                for k in sub:
+                    dx_k, dy_k = coords[k][0] - px, coords[k][1] - py
+                    proj = dx_k * ux + dy_k * uy
+                    ref_cand[k] = (px + 2.0 * proj * ux - dx_k, py + 2.0 * proj * uy - dy_k)
+                cands.append(ref_cand)
+            if u not in core_all and len(adj_kept.get(u, [])) <= 2:
+                for deg in (-120.0, -60.0, 60.0, 120.0, 180.0):
+                    rad = math.radians(deg)
+                    cr, sr = math.cos(rad), math.sin(rad)
+                    rot_c = {
+                        k: (px + (coords[k][0] - px) * cr - (coords[k][1] - py) * sr, py + (coords[k][0] - px) * sr + (coords[k][1] - py) * cr)
+                        for k in sub
+                    }
+                    cands.append(rot_c)
+
+            # Evaluate collision-free distance to target
+            non_sub = [k for k in coords if k not in sub]
+            tx, ty = coords[to_id]
+            best_dist = float("inf")
+            best_cand: Optional[Dict[str, Tuple[float, float]]] = None
+            sub_bonds = [(a, b) for a, b in bond_pairs_all if a in sub or b in sub]
+            ext_bonds = [(a, b) for a, b in bond_pairs_all if a not in sub and b not in sub]
+
+            def _cand_pos(k_id: str, c_dict: Dict[str, Tuple[float, float]]) -> Tuple[float, float]:
+                return c_dict[k_id] if k_id in c_dict else coords[k_id]
+
+            def _strict_cross(p1, p2, p3, p4) -> bool:
+                den = (p1[0] - p2[0]) * (p3[1] - p4[1]) - (p1[1] - p2[1]) * (p3[0] - p4[0])
+                if abs(den) < 1e-8:
+                    return False
+                t_v = ((p1[0] - p3[0]) * (p3[1] - p4[1]) - (p1[1] - p3[1]) * (p3[0] - p4[0])) / den
+                u_v = -((p1[0] - p2[0]) * (p1[1] - p3[1]) - (p1[1] - p2[1]) * (p1[0] - p3[0])) / den
+                return 0.02 < t_v < 0.98 and 0.02 < u_v < 0.98
+
+            for cand in cands:
+                ok_c = True
+                for ka in sub:
+                    ax, ay = cand[ka]
+                    for kb in non_sub:
+                        if kb in adj_kept.get(ka, []):
+                            continue
+                        bx, by = coords[kb]
+                        if math.hypot(ax - bx, ay - by) < 0.55 * bond_len:
+                            ok_c = False
+                            break
+                    if not ok_c:
+                        break
+                if ok_c:
+                    for a1, b1 in sub_bonds:
+                        for a2, b2 in ext_bonds:
+                            if {a1, b1} & {a2, b2}:
+                                continue
+                            pair_k = tuple(sorted((tuple(sorted((a1, b1))), tuple(sorted((a2, b2))))))
+                            if pair_k in known_cross:
+                                continue
+                            if _strict_cross(_cand_pos(a1, cand), _cand_pos(b1, cand), coords[a2], coords[b2]):
+                                ok_c = False
+                                break
+                        if not ok_c:
+                            break
+                if ok_c:
+                    d_t = math.hypot(cand[from_id][0] - tx, cand[from_id][1] - ty)
+                    if d_t < best_dist:
+                        best_dist = d_t
+                        best_cand = cand
+            if best_cand is not None:
+                for k, xy in best_cand.items():
+                    coords[k] = xy
 
 
 def _is_quaternary_carbon_branch_atom(air: AtomIR) -> bool:
@@ -200,9 +387,86 @@ def _assemble_core(
         if len(touched) >= 2:
             protected_ids.add(aid)
 
-    # 2. Superatom folding!
-    if not scaffold_hits:
-        pass
+    # 2. Superatom folding (including non-sugar organic/organometallic molecules)!
+    if not scaffold_hits and auto_fold and len(ir.atoms) >= 5:
+        _non_metals = {1, 5, 6, 7, 8, 9, 14, 15, 16, 17, 34, 35, 53}
+        special_core: Set[str] = {
+            a.id for a in ir.atoms
+            if _element_z(a.element) == 0
+            or _element_z(a.element) not in _non_metals
+            or int(a.radical or 0) != 0
+            or bool(a.label)
+        }
+        for b_ir in ir.bonds:
+            if b_ir.kind != "covalent":
+                special_core.add(b_ir.a)
+                special_core.add(b_ir.b)
+        from ..superatom.fragment_engine import _branch_to_star_mol, _build_adj
+
+        amap_ns, adj_ns = _build_adj(ir)
+        all_ids = {a.id for a in ir.atoms}
+        ring_cnt_est = max(0, len(ir.bonds) - len(ir.atoms) + 1)
+        candidates: List[Tuple[int, int, str, Set[str], str]] = []
+        for b_ir in ir.bonds:
+            if b_ir.kind != "covalent":
+                continue
+            for p, r in ((b_ir.a, b_ir.b), (b_ir.b, b_ir.a)):
+                comp: Set[str] = set()
+                q_bfs = [r]
+                touches_p_ring = False
+                while q_bfs:
+                    cur = q_bfs.pop()
+                    if cur in comp:
+                        continue
+                    comp.add(cur)
+                    for nb, _ in adj_ns.get(cur, []):
+                        if cur == r and nb == p:
+                            continue
+                        if nb == p:
+                            touches_p_ring = True
+                            continue
+                        if nb not in comp:
+                            q_bfs.append(nb)
+                if touches_p_ring or len(comp) < 2 or (comp & special_core) or (comp & expand_atoms):
+                    continue
+                if len(all_ids) - len(comp) < (1 if special_core else 2):
+                    continue
+                bmol = _branch_to_star_mol(p, r, comp, amap_ns, ir)
+                if bmol is None:
+                    continue
+                entry = abbr_registry.match_branch(bmol)
+                if entry is None:
+                    continue
+                if force_abbr.get(entry.label) is False:
+                    continue
+                if entry.priority < 65 and force_abbr.get(entry.label) is not True:
+                    continue
+                if not special_core and ring_cnt_est == 1 and entry.label in ("Ph", "Mes", "Dipp") and force_abbr.get(entry.label) is not True:
+                    continue
+                candidates.append((int(entry.priority), len(comp), r, comp, entry.label))
+
+        candidates.sort(key=lambda x: (x[0], x[1], x[2]), reverse=True)
+        picked: Set[str] = set()
+        for _, _, _, comp, _ in candidates:
+            if comp & picked:
+                continue
+            rem = all_ids - (picked | comp)
+            if len(rem) < (1 if special_core else 2) or (special_core and not (special_core <= rem)):
+                continue
+            start_rem = next(iter(rem))
+            seen_rem: Set[str] = {start_rem}
+            qr = [start_rem]
+            while qr:
+                c_r = qr.pop()
+                for nb_r in adj.get(c_r, []):
+                    if nb_r in rem and nb_r not in seen_rem:
+                        seen_rem.add(nb_r)
+                        qr.append(nb_r)
+            if len(seen_rem) != len(rem):
+                continue
+            picked |= comp
+        if picked:
+            protected_ids = all_ids - picked
 
     folded = fold_superatoms(
         ir,
@@ -528,6 +792,21 @@ def _assemble_core(
                 if hl.get("display"):
                     bond_disp_ov[k1] = bond_disp_ov[k2] = hl["display"]
 
+    if getattr(intent, "face_toward", None):
+        _apply_face_toward_hints(
+            intent.face_toward,
+            coords,
+            ir,
+            scaffold_hits,
+            adj_kept,
+            kept_ids,
+            bond_pairs_all,
+            bond_styles,
+            crossing_pairs,
+            extra_display_h,
+            bond_len,
+        )
+
     mol_col_spec = intent.orientations.get("__molecule__", {}).get("color")
     base_mol_col = _resolve_color_idx(mol_col_spec, style, default=3) if mol_col_spec else 3
 
@@ -561,7 +840,7 @@ def _assemble_core(
                 "num_h": None,
             }
         else:
-            znum = pt.GetAtomicNumber(air.element) if air.element not in ("*", "R", "X") else 0
+            znum = _element_z(air.element)
             nodes_out[aid] = {
                 "id": aid,
                 "element": znum,
@@ -639,7 +918,9 @@ def _assemble_core(
                 "b": b_node,
                 "e": e_node,
                 "order": b.order,
+                "kind": b.kind,
                 "display": disp,
+                "double_position": b.double_position or (bs.get("double_position") if bs else None),
                 "color_idx": col,
                 "z_boost": zb,
                 "crosses_keys": sorted(cross_lookup.get(ksort, ())),

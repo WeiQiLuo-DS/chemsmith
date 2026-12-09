@@ -39,7 +39,7 @@ class TestRepoHygiene(unittest.TestCase):
                 continue
             rel = path.relative_to(ROOT)
             rel_s = rel.as_posix()
-            if any(part in ("__pycache__", "_out", ".git", "dist", "build") for part in rel.parts):
+            if any(part in ("__pycache__", "_out", ".git", "dist", "build", ".venv", "venv", "node_modules") for part in rel.parts):
                 continue
             if path.suffix.lower() not in _TEXT_EXTS:
                 continue

@@ -8,7 +8,7 @@ from typing import Any, Dict, List, Optional, Set, Tuple
 from rdkit import Chem
 from rdkit.Chem import rdDepictor
 
-from ..core.ir import BondIR, ChemIR
+from ..core.ir import BondIR, ChemIR, _element_z
 
 _BOND_TYPES = {
     1.0: Chem.BondType.SINGLE,
@@ -26,13 +26,12 @@ def layout_subgraph_coordgen(
 ) -> Tuple[Dict[str, Tuple[float, float]], Dict[Tuple[str, str], Dict[str, Any]]]:
     """Generate clean 2D coordinates (y-down screen points) and wedge/hash displays via RDKit."""
     id_list = sorted(atom_ids)
-    pt = Chem.GetPeriodicTable()
     rw = Chem.RWMol()
     id_to_idx: Dict[str, int] = {}
 
     for aid in id_list:
         air = ir.atom_by_id(aid)
-        z = pt.GetAtomicNumber(air.element) if air.element not in ("*", "R", "X") else 0
+        z = _element_z(air.element)
         atom = Chem.Atom(z)
         if air.charge:
             atom.SetFormalCharge(int(air.charge))
@@ -138,6 +137,10 @@ def layout_subgraph_coordgen(
                     )
         Chem.AssignStereochemistry(mol, cleanIt=True, force=True)
 
+    # Single-atom / monatomic ion guard (rdCoordGen produces NaN on 1-atom graphs)
+    if len(id_list) <= 1:
+        return {aid: (0.0, 0.0) for aid in id_list}, {}
+
     # Generate 2D coords via rdCoordGen (falls back to Compute2DCoords if coord_map given)
     if coord_map:
         # coord_map is in screen y-down points; convert to RDKit y-up (bond_len -> 1.5 A)
@@ -157,20 +160,31 @@ def layout_subgraph_coordgen(
 
     conf = mol.GetConformer()
     # Normalize bond length strictly to bond_len unless pinned coord_map dictates scale
-    lens = []
-    for b in mol.GetBonds():
-        p1 = conf.GetAtomPosition(b.GetBeginAtomIdx())
-        p2 = conf.GetAtomPosition(b.GetEndAtomIdx())
-        d = math.hypot(p2.x - p1.x, p2.y - p1.y)
-        if d > 1e-4:
-            lens.append(d)
+    def _bond_lens(c_obj):
+        out_l = []
+        for b in mol.GetBonds():
+            p1 = c_obj.GetAtomPosition(b.GetBeginAtomIdx())
+            p2 = c_obj.GetAtomPosition(b.GetEndAtomIdx())
+            d = math.hypot(p2.x - p1.x, p2.y - p1.y)
+            if math.isnan(d) or d > 1e-4:
+                out_l.append(d)
+        return out_l
+
+    lens = _bond_lens(conf)
     med = sorted(lens)[len(lens) // 2] if lens else 1.5
-    scale_out = bond_len / med
+    if not coord_map and lens and (any(math.isnan(v) for v in lens) or math.isnan(med) or med <= 1e-6 or (min(lens) / med) < 0.55):
+        rdDepictor.Compute2DCoords(mol)
+        conf = mol.GetConformer()
+        lens = _bond_lens(conf)
+        med = sorted(lens)[len(lens) // 2] if lens else 1.5
+    scale_out = bond_len / (med if (med and not math.isnan(med) and med > 1e-6) else 1.5)
 
     coords: Dict[str, Tuple[float, float]] = {}
     for aid, idx in id_to_idx.items():
         p = conf.GetAtomPosition(idx)
-        coords[aid] = (p.x * scale_out, -p.y * scale_out)
+        cx = 0.0 if math.isnan(p.x) else p.x * scale_out
+        cy = 0.0 if math.isnan(p.y) else -p.y * scale_out
+        coords[aid] = (cx, cy)
 
     # Assign 2D wedge/hash marks cleanly from mol chiral centers
     try:

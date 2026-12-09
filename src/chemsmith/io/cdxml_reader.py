@@ -201,6 +201,15 @@ def _splice_smiles_subgraph(
     return idx_to_syn[attach_idx]
 
 
+def _parse_radical(raw: Optional[str]) -> int:
+    s = str(raw or "").strip().lower()
+    if s == "doublet":
+        return 1
+    if s in ("triplet", "singlet", "diradical"):
+        return 2
+    return 0
+
+
 def _extract_single_fragment_graph(
     frag_elem: ET.Element,
     frag_idx: int,
@@ -249,7 +258,7 @@ def _extract_single_fragment_graph(
                                     "element": int(sc.attrib.get("Element", "6")),
                                     "charge": int(sc.attrib.get("Charge", "0")),
                                     "isotope": int(sc.attrib["Isotope"]) if "Isotope" in sc.attrib else None,
-                                    "radical": 1 if sc.attrib.get("Radical") == "Doublet" else 0,
+                                    "radical": _parse_radical(sc.attrib.get("Radical")),
                                     "custom_text": _node_label(sc) or None,
                                     "frag_idx": frag_idx,
                                 }
@@ -301,7 +310,7 @@ def _extract_single_fragment_graph(
                 "element": el_num,
                 "charge": int(child.attrib.get("Charge", "0")),
                 "isotope": int(child.attrib["Isotope"]) if "Isotope" in child.attrib else None,
-                "radical": 1 if child.attrib.get("Radical") == "Doublet" else 0,
+                "radical": _parse_radical(child.attrib.get("Radical")),
                 "custom_text": lbl or None,
                 "frag_idx": frag_idx,
             }

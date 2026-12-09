@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8" ?>
 <!DOCTYPE CDXML SYSTEM "http://www.cambridgesoft.com/xml/cdxml.dtd" >
-<CDXML CreationProgram="chemsmith" BondLength="25.20" LabelFont="3" LabelSize="14.0" CaptionFont="3" CaptionSize="14.0" LineWidth="1.59" BoldWidth="3.66" BondSpacing="16" HashSpacing="5.05" MarginWidth="2.01" color="3" bgcolor="2" BoundingBox="40.00 40.00 1284.34 680.00">
+<CDXML CreationProgram="chemsmith" BondLength="25.20" LabelFont="3" LabelSize="14.0" CaptionFont="3" CaptionSize="14.0" LineWidth="1.59" BoldWidth="3.66" BondSpacing="16" HashSpacing="5.05" MarginWidth="2.01" color="3" bgcolor="2" BoundingBox="40.00 40.00 1177.71 680.00">
 <colortable>
   <color r="1.0000" g="1.0000" b="1.0000"/>
   <color r="0.0000" g="0.0000" b="0.0000"/>
@@ -31,153 +31,199 @@
   <font id="4" charset="iso-8859-1" name="Times New Roman"/>
   <font id="7" charset="x-mac-roman" name="Symbol"/>
 </fonttable>
-<page id="100" BoundingBox="0 0 1324.34 720.00" Width="1324.34" Height="720.00" HeaderPosition="36" FooterPosition="36" DrawingSpace="poster">
-  <graphic id="167" Z="1" GraphicType="Oval" OvalType="Circle Filled" Center3D="205.34 181.87 0" MajorAxisEnd3D="215.92 181.87 0" MinorAxisEnd3D="205.34 192.46 0" color="12"/>
-  <fragment id="168">
-    <n id="169" p="96.45 118.48" Z="2"/>
-    <n id="170" p="227.21 169.35" Z="3"/>
-    <n id="171" p="248.98 182.03" Z="4"/>
-    <n id="172" p="270.85 169.50" Z="5"/>
-    <n id="173" p="270.94 144.30" Z="6"/>
-    <n id="174" p="292.81 131.79" Z="7"/>
-    <n id="175" p="314.59 144.47" Z="8"/>
-    <n id="176" p="314.50 169.66" Z="9"/>
-    <n id="177" p="292.63 182.18" Z="10"/>
-    <n id="178" p="161.87 131.32" Z="11"/>
-    <n id="179" p="140.10 118.64" Z="12"/>
-    <n id="180" p="118.22 131.16" Z="13"/>
-    <n id="181" p="118.14 156.36" Z="14"/>
-    <n id="182" p="139.92 169.04" Z="15"/>
-    <n id="183" p="161.78 156.52" Z="16"/>
-    <n id="184" p="183.56 169.19" Z="17" Element="16"/>
-    <n id="185" p="196.24 147.41" Z="18" Element="8"/>
-    <n id="186" p="170.88 190.97" Z="19" Element="8"/>
-    <n id="187" p="205.34 181.87" Z="20" Element="7" Radical="Doublet"/>
-    <b id="101" Z="21" B="169" E="180"/>
-    <b id="102" Z="22" B="180" E="181"/>
-    <b id="103" Z="23" B="181" E="182" Order="2"/>
-    <b id="104" Z="24" B="182" E="183"/>
-    <b id="105" Z="25" B="183" E="184"/>
-    <b id="106" Z="26" B="184" E="185" Order="2"/>
-    <b id="107" Z="27" B="184" E="186" Order="2"/>
-    <b id="108" Z="28" B="184" E="187"/>
-    <b id="109" Z="29" B="187" E="170"/>
-    <b id="110" Z="30" B="170" E="171"/>
-    <b id="111" Z="31" B="171" E="172"/>
-    <b id="112" Z="32" B="172" E="173" Order="2"/>
-    <b id="113" Z="33" B="173" E="174"/>
-    <b id="114" Z="34" B="174" E="175" Order="2"/>
-    <b id="115" Z="35" B="175" E="176"/>
-    <b id="116" Z="36" B="176" E="177" Order="2"/>
-    <b id="117" Z="37" B="183" E="178" Order="2"/>
-    <b id="118" Z="38" B="178" E="179"/>
-    <b id="119" Z="39" B="179" E="180" Order="2"/>
-    <b id="120" Z="40" B="177" E="172"/>
+<page id="100" BoundingBox="0 0 1217.71 720.00" Width="1217.71" Height="720.00" HeaderPosition="36" FooterPosition="36" DrawingSpace="poster">
+  <graphic id="135" Z="1" GraphicType="Oval" OvalType="Circle Filled" Center3D="151.07 160.37 0" MajorAxisEnd3D="161.66 160.37 0" MinorAxisEnd3D="151.07 170.95 0" color="12"/>
+  <fragment id="136">
+    <n id="137" p="172.85 147.69" Z="2"/>
+    <n id="138" p="194.72 160.21" Z="3"/>
+    <n id="139" p="216.50 147.53" Z="4"/>
+    <n id="140" p="238.37 160.05" Z="5"/>
+    <n id="141" p="260.15 147.37" Z="6"/>
+    <n id="142" p="260.06 122.17" Z="7"/>
+    <n id="143" p="281.84 109.50" Z="8" NodeType="Fragment" NeedsClean="yes" color="3" LabelJustification="Left">
+      <fragment id="148">
+        <n id="149" p="260.06 122.17" Z="24" NodeType="ExternalConnectionPoint" ExternalConnectionNum="1"/>
+        <n id="150" p="281.84 109.50" Z="25" Element="6"/>
+        <n id="151" p="303.62 96.82" Z="26" Element="7"/>
+        <b id="152" Z="27" B="149" E="150"/>
+        <b id="153" Z="28" B="150" E="151" Order="3"/>
+      </fragment>
+      <t p="276.38 114.96" Justification="Left" LabelJustification="Left"><s font="3" size="14.0" color="3">CN</s></t>
+    </n>
+    <n id="144" p="238.19 109.65" Z="9"/>
+    <n id="145" p="216.41 122.33" Z="10"/>
+    <n id="146" p="129.20 147.85" Z="11" NodeType="Fragment" NeedsClean="yes" color="3" LabelJustification="Right">
+      <fragment id="154">
+        <n id="155" p="151.07 160.37" Z="29" NodeType="ExternalConnectionPoint" ExternalConnectionNum="1"/>
+        <n id="156" p="129.20 147.85" Z="30" Element="16"/>
+        <n id="157" p="141.72 125.98" Z="31" Element="8"/>
+        <n id="158" p="116.68 169.72" Z="32" Element="8"/>
+        <n id="159" p="107.33 135.33" Z="33" Element="6"/>
+        <n id="160" p="107.24 110.13" Z="34" Element="6"/>
+        <n id="161" p="85.37 97.61" Z="35" Element="6"/>
+        <n id="162" p="63.59 110.29" Z="36" Element="6"/>
+        <n id="163" p="41.72 97.77" Z="37" Element="6"/>
+        <n id="164" p="63.68 135.49" Z="38" Element="6"/>
+        <n id="165" p="85.55 148.01" Z="39" Element="6"/>
+        <b id="166" Z="40" B="155" E="156"/>
+        <b id="167" Z="41" B="156" E="157" Order="2"/>
+        <b id="168" Z="42" B="156" E="158" Order="2"/>
+        <b id="169" Z="43" B="156" E="159"/>
+        <b id="170" Z="44" B="159" E="160"/>
+        <b id="171" Z="45" B="160" E="161" Order="2"/>
+        <b id="172" Z="46" B="161" E="162"/>
+        <b id="173" Z="47" B="162" E="163"/>
+        <b id="174" Z="48" B="162" E="164" Order="2"/>
+        <b id="175" Z="49" B="164" E="165"/>
+        <b id="176" Z="50" B="165" E="159" Order="2"/>
+      </fragment>
+      <t p="134.66 153.31" Justification="Right" LabelJustification="Right"><s font="3" size="14.0" color="3">Ts</s></t>
+    </n>
+    <n id="147" p="151.07 160.37" Z="12" Element="7" Radical="Doublet" NumHydrogens="0"/>
+    <b id="101" Z="13" B="146" E="147"/>
+    <b id="102" Z="14" B="147" E="137"/>
+    <b id="103" Z="15" B="137" E="138"/>
+    <b id="104" Z="16" B="138" E="139"/>
+    <b id="105" Z="17" B="139" E="140"/>
+    <b id="106" Z="18" B="140" E="141" Order="2"/>
+    <b id="107" Z="19" B="141" E="142"/>
+    <b id="108" Z="20" B="142" E="143"/>
+    <b id="109" Z="21" B="142" E="144" Order="2"/>
+    <b id="110" Z="22" B="144" E="145"/>
+    <b id="111" Z="23" B="145" E="139" Order="2"/>
   </fragment>
-  <graphic id="188" Z="41" GraphicType="Symbol" SymbolType="Electron" BoundingBox="205.29 194.98 215.29 194.98" color="3"/>
-  <graphic id="189" Z="42" GraphicType="Oval" OvalType="Circle Filled" Center3D="703.02 134.08 0" MajorAxisEnd3D="713.60 134.08 0" MinorAxisEnd3D="703.02 144.66 0" color="12"/>
-  <fragment id="190">
-    <n id="191" p="671.23 102.35" Z="43" Element="8"/>
-    <n id="192" p="679.08 167.09" Z="44"/>
-    <n id="193" p="664.25 146.71" Z="45"/>
-    <n id="194" p="651.63 124.90" Z="46"/>
-    <n id="195" p="626.43 124.92" Z="47"/>
-    <n id="196" p="613.85 146.75" Z="48"/>
-    <n id="197" p="588.65 146.77" Z="49" Element="7" Charge="1"/>
-    <n id="198" p="576.03 124.96" Z="50" Element="8" Charge="-1"/>
-    <n id="199" p="576.07 168.61" Z="51" Element="8" Charge="-1"/>
-    <n id="200" p="626.46 168.57" Z="52"/>
-    <n id="201" p="651.67 168.55" Z="53"/>
-    <n id="202" p="679.04 126.31" Z="54"/>
-    <n id="203" p="703.02 134.08" Z="55" Element="7"/>
-    <n id="204" p="723.39 119.25" Z="56"/>
-    <n id="205" p="703.04 159.28" Z="57"/>
-    <n id="206" p="721.78 176.12" Z="58"/>
-    <n id="207" p="716.56 200.77" Z="59"/>
-    <n id="208" p="692.60 208.58" Z="60"/>
-    <n id="209" p="673.86 191.74" Z="61"/>
-    <b id="121" Z="62" B="191" E="202" Order="2"/>
-    <b id="122" Z="63" B="202" E="203"/>
-    <b id="123" Z="64" B="203" E="204"/>
-    <b id="124" Z="65" B="203" E="205"/>
-    <b id="125" Z="66" B="205" E="206" Order="2"/>
-    <b id="126" Z="67" B="206" E="207"/>
-    <b id="127" Z="68" B="207" E="208" Order="2"/>
-    <b id="128" Z="69" B="208" E="209"/>
-    <b id="129" Z="70" B="209" E="192" Order="2"/>
-    <b id="130" Z="71" B="192" E="193"/>
-    <b id="131" Z="72" B="193" E="194"/>
-    <b id="132" Z="73" B="194" E="195" Order="2"/>
-    <b id="133" Z="74" B="195" E="196"/>
-    <b id="134" Z="75" B="196" E="197" Order="2"/>
-    <b id="135" Z="76" B="197" E="198"/>
-    <b id="136" Z="77" B="197" E="199"/>
-    <b id="137" Z="78" B="196" E="200"/>
-    <b id="138" Z="79" B="200" E="201" Order="2"/>
-    <b id="139" Z="80" B="193" E="202"/>
-    <b id="140" Z="81" B="192" E="205"/>
-    <b id="141" Z="82" B="201" E="193"/>
+  <graphic id="177" Z="51" GraphicType="Symbol" SymbolType="Electron" BoundingBox="151.12 173.47 161.12 173.47" color="3"/>
+  <graphic id="178" Z="52" GraphicType="Oval" OvalType="Circle Filled" Center3D="552.36 150.94 0" MajorAxisEnd3D="562.94 150.94 0" MinorAxisEnd3D="552.36 161.52 0" color="12"/>
+  <fragment id="179">
+    <n id="180" p="638.40 150.69" Z="53"/>
+    <n id="181" p="620.63 168.57" Z="54"/>
+    <n id="182" p="602.76 150.79" Z="55"/>
+    <n id="183" p="590.22 172.65" Z="56"/>
+    <n id="184" p="565.02 172.72" Z="57"/>
+    <n id="185" p="552.36 150.94" Z="58" Radical="Doublet" NumHydrogens="0"/>
+    <n id="186" p="527.16 151.01" Z="59" NodeType="Fragment" NeedsClean="yes" color="3" LabelJustification="Right">
+      <fragment id="191">
+        <n id="192" p="552.36 150.94" Z="76" NodeType="ExternalConnectionPoint" ExternalConnectionNum="1"/>
+        <n id="193" p="527.16 151.01" Z="77" Element="6"/>
+        <n id="194" p="501.96 151.08" Z="78" Element="7"/>
+        <b id="195" Z="79" B="192" E="193"/>
+        <b id="196" Z="80" B="193" E="194" Order="3"/>
+      </fragment>
+      <t p="532.62 156.47" Justification="Right" LabelJustification="Right"><s font="3" size="14.0" color="3">CN</s></t>
+    </n>
+    <n id="187" p="564.90 129.08" Z="60"/>
+    <n id="188" p="590.10 129.01" Z="61"/>
+    <n id="189" p="620.46 107.72" Z="62" NodeType="Fragment" NeedsClean="yes" color="3" LabelJustification="Left">
+      <fragment id="197">
+        <n id="198" p="620.53 132.92" Z="81" NodeType="ExternalConnectionPoint" ExternalConnectionNum="1"/>
+        <n id="199" p="620.46 107.72" Z="82" Element="16"/>
+        <n id="200" p="645.66 107.65" Z="83" Element="8"/>
+        <n id="201" p="595.26 107.79" Z="84" Element="8"/>
+        <n id="202" p="620.38 82.52" Z="85" Element="6"/>
+        <n id="203" p="642.17 69.86" Z="86" Element="6"/>
+        <n id="204" p="642.10 44.66" Z="87" Element="6"/>
+        <n id="205" p="620.24 32.12" Z="88" Element="6"/>
+        <n id="206" p="620.17 6.92" Z="89" Element="6"/>
+        <n id="207" p="598.45 44.78" Z="90" Element="6"/>
+        <n id="208" p="598.53 69.98" Z="91" Element="6"/>
+        <b id="209" Z="92" B="198" E="199"/>
+        <b id="210" Z="93" B="199" E="200" Order="2"/>
+        <b id="211" Z="94" B="199" E="201" Order="2"/>
+        <b id="212" Z="95" B="199" E="202"/>
+        <b id="213" Z="96" B="202" E="203"/>
+        <b id="214" Z="97" B="203" E="204" Order="2"/>
+        <b id="215" Z="98" B="204" E="205"/>
+        <b id="216" Z="99" B="205" E="206"/>
+        <b id="217" Z="100" B="205" E="207" Order="2"/>
+        <b id="218" Z="101" B="207" E="208"/>
+        <b id="219" Z="102" B="208" E="202" Order="2"/>
+      </fragment>
+      <t p="615.00 113.18" Justification="Left" LabelJustification="Left"><s font="3" size="14.0" color="3">Ts</s></t>
+    </n>
+    <n id="190" p="620.53 132.92" Z="63" Element="7"/>
+    <b id="112" Z="64" B="189" E="190"/>
+    <b id="113" Z="65" B="190" E="180"/>
+    <b id="114" Z="66" B="180" E="181"/>
+    <b id="115" Z="67" B="181" E="182"/>
+    <b id="116" Z="68" B="182" E="183"/>
+    <b id="117" Z="69" B="183" E="184" Order="2"/>
+    <b id="118" Z="70" B="184" E="185"/>
+    <b id="119" Z="71" B="185" E="186"/>
+    <b id="120" Z="72" B="185" E="187"/>
+    <b id="121" Z="73" B="187" E="188" Order="2"/>
+    <b id="122" Z="74" B="182" E="190"/>
+    <b id="123" Z="75" B="188" E="182"/>
   </fragment>
-  <graphic id="210" Z="83" GraphicType="Oval" OvalType="Circle Filled" Center3D="1054.52 155.55 0" MajorAxisEnd3D="1065.10 155.55 0" MinorAxisEnd3D="1054.52 166.13 0" color="12"/>
-  <fragment id="211">
-    <n id="212" p="945.63 218.94" Z="84"/>
-    <n id="213" p="1076.38 168.07" Z="85"/>
-    <n id="214" p="1098.16 155.39" Z="86"/>
-    <n id="215" p="1120.03 167.91" Z="87"/>
-    <n id="216" p="1141.81 155.24" Z="88"/>
-    <n id="217" p="1163.68 167.76" Z="89"/>
-    <n id="218" p="1185.45 155.08" Z="90"/>
-    <n id="219" p="1185.37 129.88" Z="91"/>
-    <n id="220" p="1207.14 117.20" Z="92"/>
-    <n id="221" p="1219.82 138.98" Z="93" Element="9"/>
-    <n id="222" p="1232.34 117.11" Z="94" Element="9"/>
-    <n id="223" p="967.40 206.26" Z="95"/>
-    <n id="224" p="1207.05 92.00" Z="96" Element="9"/>
-    <n id="225" p="1163.50 117.36" Z="97"/>
-    <n id="226" p="1141.72 130.04" Z="98"/>
-    <n id="227" p="1011.05 206.10" Z="99"/>
-    <n id="228" p="989.27 218.78" Z="100"/>
-    <n id="229" p="967.31 181.06" Z="101"/>
-    <n id="230" p="989.09 168.38" Z="102"/>
-    <n id="231" p="1010.96 180.90" Z="103"/>
-    <n id="232" p="1032.74 168.22" Z="104" Element="16"/>
-    <n id="233" p="1045.41 190.00" Z="105" Element="8"/>
-    <n id="234" p="1020.06 146.45" Z="106" Element="8"/>
-    <n id="235" p="1054.52 155.55" Z="107" Element="7"/>
-    <b id="142" Z="108" B="212" E="223"/>
-    <b id="143" Z="109" B="223" E="229"/>
-    <b id="144" Z="110" B="229" E="230" Order="2"/>
-    <b id="145" Z="111" B="230" E="231"/>
-    <b id="146" Z="112" B="231" E="232"/>
-    <b id="147" Z="113" B="232" E="233" Order="2"/>
-    <b id="148" Z="114" B="232" E="234" Order="2"/>
-    <b id="149" Z="115" B="232" E="235"/>
-    <b id="150" Z="116" B="235" E="213"/>
-    <b id="151" Z="117" B="213" E="214"/>
-    <b id="152" Z="118" B="214" E="215"/>
-    <b id="153" Z="119" B="215" E="216"/>
-    <b id="154" Z="120" B="216" E="217"/>
-    <b id="155" Z="121" B="217" E="218" Order="2"/>
-    <b id="156" Z="122" B="218" E="219"/>
-    <b id="157" Z="123" B="219" E="220"/>
-    <b id="158" Z="124" B="220" E="221"/>
-    <b id="159" Z="125" B="220" E="222"/>
-    <b id="160" Z="126" B="220" E="224"/>
-    <b id="161" Z="127" B="219" E="225" Order="2"/>
-    <b id="162" Z="128" B="225" E="226"/>
-    <b id="163" Z="129" B="231" E="227" Order="2"/>
-    <b id="164" Z="130" B="227" E="228"/>
-    <b id="165" Z="131" B="228" E="223" Order="2"/>
-    <b id="166" Z="132" B="226" E="216" Order="2"/>
+  <graphic id="220" Z="103" GraphicType="Symbol" SymbolType="Electron" BoundingBox="548.05 143.53 558.05 143.53" color="3"/>
+  <graphic id="221" Z="104" GraphicType="Oval" OvalType="Circle Filled" Center3D="942.41 122.58 0" MajorAxisEnd3D="953.00 122.58 0" MinorAxisEnd3D="942.41 133.17 0" color="12"/>
+  <fragment id="222">
+    <n id="223" p="1007.83 135.42" Z="105"/>
+    <n id="224" p="1029.70 122.89" Z="106"/>
+    <n id="225" p="1051.48 135.57" Z="107"/>
+    <n id="226" p="1051.40 160.77" Z="108"/>
+    <n id="227" p="1073.17 173.45" Z="109" NodeType="Fragment" NeedsClean="yes" color="3" LabelJustification="Left">
+      <fragment id="234">
+        <n id="235" p="1051.40 160.77" Z="127" NodeType="ExternalConnectionPoint" ExternalConnectionNum="1"/>
+        <n id="236" p="1073.17 173.45" Z="128" Element="6"/>
+        <n id="237" p="1094.95 186.13" Z="129" Element="7"/>
+        <b id="238" Z="130" B="235" E="236"/>
+        <b id="239" Z="131" B="236" E="237" Order="3"/>
+      </fragment>
+      <t p="1067.71 178.91" Justification="Left" LabelJustification="Left"><s font="3" size="14.0" color="3">CN</s></t>
+    </n>
+    <n id="228" p="1029.52 173.30" Z="110"/>
+    <n id="229" p="1007.75 160.62" Z="111"/>
+    <n id="230" p="964.19 135.26" Z="112"/>
+    <n id="231" p="942.41 122.58" Z="113" Radical="Doublet" NumHydrogens="2"/>
+    <n id="232" p="986.15 97.54" Z="114" NodeType="Fragment" NeedsClean="yes" color="3" LabelJustification="Left">
+      <fragment id="240">
+        <n id="241" p="986.06 122.74" Z="132" NodeType="ExternalConnectionPoint" ExternalConnectionNum="1"/>
+        <n id="242" p="986.15 97.54" Z="133" Element="16"/>
+        <n id="243" p="1011.35 97.63" Z="134" Element="8"/>
+        <n id="244" p="960.95 97.45" Z="135" Element="8"/>
+        <n id="245" p="986.23 72.34" Z="136" Element="6"/>
+        <n id="246" p="1008.10 59.82" Z="137" Element="6"/>
+        <n id="247" p="1008.20 34.62" Z="138" Element="6"/>
+        <n id="248" p="986.42 21.94" Z="139" Element="6"/>
+        <n id="249" p="986.51 -3.26" Z="140" Element="6"/>
+        <n id="250" p="964.55 34.46" Z="141" Element="6"/>
+        <n id="251" p="964.46 59.66" Z="142" Element="6"/>
+        <b id="252" Z="143" B="241" E="242"/>
+        <b id="253" Z="144" B="242" E="243" Order="2"/>
+        <b id="254" Z="145" B="242" E="244" Order="2"/>
+        <b id="255" Z="146" B="242" E="245"/>
+        <b id="256" Z="147" B="245" E="246"/>
+        <b id="257" Z="148" B="246" E="247" Order="2"/>
+        <b id="258" Z="149" B="247" E="248"/>
+        <b id="259" Z="150" B="248" E="249"/>
+        <b id="260" Z="151" B="248" E="250" Order="2"/>
+        <b id="261" Z="152" B="250" E="251"/>
+        <b id="262" Z="153" B="251" E="245" Order="2"/>
+      </fragment>
+      <t p="980.69 103.00" Justification="Left" LabelJustification="Left"><s font="3" size="14.0" color="3">Ts</s></t>
+    </n>
+    <n id="233" p="986.06 122.74" Z="115" Element="7"/>
+    <b id="124" Z="116" B="232" E="233"/>
+    <b id="125" Z="117" B="233" E="223"/>
+    <b id="126" Z="118" B="223" E="224"/>
+    <b id="127" Z="119" B="224" E="225" Order="2"/>
+    <b id="128" Z="120" B="225" E="226"/>
+    <b id="129" Z="121" B="226" E="227"/>
+    <b id="130" Z="122" B="226" E="228" Order="2"/>
+    <b id="131" Z="123" B="228" E="229"/>
+    <b id="132" Z="124" B="233" E="230"/>
+    <b id="133" Z="125" B="230" E="231"/>
+    <b id="134" Z="126" B="229" E="223" Order="2"/>
   </fragment>
-  <arrow id="236" Z="133" Tail3D="354.91 155.47 0" Head3D="535.71 155.47 0" ArrowheadHead="Full" ArrowheadType="Solid" HeadSize="1000" LineWidth="1.50" color="3"/>
-  <arrow id="237" Z="134" Tail3D="763.71 155.47 0" Head3D="905.31 155.47 0" ArrowheadHead="Full" ArrowheadType="Solid" HeadSize="1000" LineWidth="1.50" color="3"/>
-  <t id="238" Z="135" p="205.52 217.38" CaptionJustification="Center" Justification="Center" LabelJustification="Center"><s font="3" size="14.0" face="1" color="3">N-Centered Sulfonamidyl Radical</s></t>
-  <t id="239" Z="136" p="445.31 146.37" CaptionJustification="Center" Justification="Center" LabelJustification="Center"><s font="3" size="14.0" color="3">ipso-addition</s></t>
-  <t id="240" Z="137" p="445.31 174.37" CaptionJustification="Center" Justification="Center" LabelJustification="Center"><s font="3" size="14.0" color="3">1,4-aryl/amino shift</s></t>
-  <t id="241" Z="138" p="649.71 233.50" CaptionJustification="Center" Justification="Center" LabelJustification="Center"><s font="3" size="14.0" face="1" color="3">Spiro Meisenheimer Intermediate</s></t>
-  <t id="242" Z="139" p="834.51 146.37" CaptionJustification="Center" Justification="Center" LabelJustification="Center"><s font="3" size="14.0" color="3">rearomatization</s></t>
-  <t id="243" Z="140" p="834.51 174.37" CaptionJustification="Center" Justification="Center" LabelJustification="Center"><s font="3" size="14.0" color="3">HAT / quench</s></t>
-  <t id="244" Z="141" p="1088.98 243.86" CaptionJustification="Center" Justification="Center" LabelJustification="Center"><s font="3" size="14.0" face="1" color="3">Rearranged Sulfonamide</s></t>
+  <graphic id="263" Z="154" GraphicType="Symbol" SymbolType="Electron" BoundingBox="935.01 118.27 945.01 118.27" color="3"/>
+  <arrow id="264" Z="155" Tail3D="333.70 137.45 0" Head3D="475.30 137.45 0" ArrowheadHead="Full" ArrowheadType="Solid" HeadSize="1000" LineWidth="1.50" color="3"/>
+  <arrow id="265" Z="156" Tail3D="678.72 137.45 0" Head3D="891.51 137.45 0" ArrowheadHead="Full" ArrowheadType="Solid" HeadSize="1000" LineWidth="1.50" color="3"/>
+  <t id="266" Z="157" p="205.52 195.87" CaptionJustification="Center" Justification="Center" LabelJustification="Center"><s font="3" size="14.0" face="1" color="3">N-Centered Sulfonamidyl Radical</s></t>
+  <t id="267" Z="158" p="404.50 128.35" CaptionJustification="Center" Justification="Center" LabelJustification="Center"><s font="3" size="14.0" color="3">ipso-addition</s></t>
+  <t id="268" Z="159" p="404.50 156.35" CaptionJustification="Center" Justification="Center" LabelJustification="Center"><s font="3" size="14.0" color="3">1,4-amino shift</s></t>
+  <t id="269" Z="160" p="577.01 197.64" CaptionJustification="Center" Justification="Center" LabelJustification="Center"><s font="3" size="14.0" face="1" color="3">Spiro Meisenheimer Intermediate</s></t>
+  <t id="270" Z="161" p="785.11 128.35" CaptionJustification="Center" Justification="Center" LabelJustification="Center"><s font="3" size="14.0" color="3">C-N cleavage</s></t>
+  <t id="271" Z="162" p="785.11 156.35" CaptionJustification="Center" Justification="Center" LabelJustification="Center"><s font="3" size="14.0" color="3">Truce-Smiles (C</s><s font="3" size="14.0" face="32" color="3">16</s><s font="3" size="14.0" color="3">H</s><s font="3" size="14.0" face="32" color="3">15</s><s font="3" size="14.0" color="3">N</s><s font="3" size="14.0" face="32" color="3">2</s><s font="3" size="14.0" color="3">O</s><s font="3" size="14.0" face="32" color="3">2</s><s font="3" size="14.0" color="3">S)</s></t>
+  <t id="272" Z="163" p="1008.27 207.83" CaptionJustification="Center" Justification="Center" LabelJustification="Center"><s font="3" size="14.0" face="1" color="3">Rearranged Primary Alkyl Radical</s></t>
 </page>
 </CDXML>

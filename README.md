@@ -30,7 +30,7 @@
 
 | ✅ 非常擅长（开箱即用，出图即达科研/汇报水准） | ⚠️ 暂不适合（建议换专用软件） |
 | :--- | :--- |
-| • **糖化学**：椅式构象（`4C1` / `1C4`）、半椅、Haworth、SNFG 单糖球标（`Man` 等）、寡糖拼装、`1,2`-原酸酯 `⇌` 氧鎓离子<br/>• **迁移与重排机理**：**卤素迁移**（`[C···Br···C]‡` 等五元/三元虚线过渡态）、**氨基迁移 / Smiles 重排**（`[C···N···C]‡`）、氢原子转移 HAT（`[C···H···N]‡`）<br/>• **常见有机机理与汇报大图**：双环轨道 + 弯箭头、双色对比卡片、三行对齐底物范围（Scope）、催化循环、条件优化筛选表、Markush 括号<br/>• **标准排版**：内置 **60 种常用化学缩写**（`Ac`, `Bz`, `Bn`, `TBS`, `PMB`, `Boc`, `Fmoc`, `Tf`, `OTf`, `NHTs`, `Bpin`, `OMe` 等）与 `ACS` / `RSC` / `Angew` 期刊样式 | • 蛋白大分子晶体结构、表面静电势图（建议用 PyMOL / ChimeraX）<br/>• 极不规则的多核金属簇、三维空间晶体堆积图<br/>• 全自动化谱图解析（NMR/HRMS 请先解析完再报结构画图） |
+| • **糖化学**：椅式构象（`4C1` / `1C4`）、半椅、Haworth、SNFG 单糖球标（`Man` 等）、寡糖拼装、`1,2`-原酸酯 `⇌` 氧鎓离子<br/>• **迁移与重排机理**：**卤素迁移**（`[C···Br···C]‡` 等五元/三元虚线过渡态）、**氨基迁移 / Smiles 重排**（`[C···N···C]‡`）、氢原子转移 HAT（`[C···H···N]‡`）<br/>• **常见有机机理与汇报大图**：双环轨道 + 弯箭头、双色对比卡片、三行对齐底物范围（Scope）、催化循环、条件优化筛选表、Markush 括号<br/>• **标准排版**：内置 **68 种常用化学缩写**（`Ac`, `Bz`, `Bn`, `TBS`, `PMB`, `Boc`, `Fmoc`, `Tf`, `OTf`, `NHTs`, `Bpin`, `OMe` 等）与 `ACS` / `RSC` / `Angew` 期刊样式 | • 蛋白大分子晶体结构、表面静电势图（建议用 PyMOL / ChimeraX）<br/>• 极不规则的多核金属簇、三维空间晶体堆积图<br/>• 全自动化谱图解析（NMR/HRMS 请先解析完再报结构画图） |
 
 ---
 
@@ -132,7 +132,7 @@
 2. 搜索 **`chemsmith`** → 点 **「安装」**；
 3. 弹窗提示将运行安装脚本（`install.ps1` / `install.sh`）时，点 **确认执行**：
    - 脚本只做 4 件纯本地的事：在 `~/.dsh/chemsmith/venv` 新建独立 Python 环境（找不到系统 Python 时会自动复用 DSH 自带 Python 3.12）、安装 `chemsmith[all]`（超时自动切清华镜像源）、复制 `SKILL.md` 与示例配方到 `~/.dsh/`、并把 `chemsmith` 注册进 DSH 配置（不改系统 PATH、不上传任何数据）；
-   - 如需卸载：Windows 运行 `~/.dsh/chemsmith/uninstall.ps1`，macOS/Linux 运行 `bash ~/.dsh/chemsmith/uninstall.sh` 即可清理干净。
+   - 如需卸载：Windows 运行 `powershell -NoProfile -ExecutionPolicy Bypass -File ~/.dsh/chemsmith/uninstall.ps1`，macOS/Linux 运行 `bash ~/.dsh/chemsmith/uninstall.sh` 即可清理干净。
 4. **装完彻底关掉并重新打开一次 DSH**，直接就能用中文让 AI 画图！
 
 #### 方式 B：把链接发给电脑 DSH 里的 AI（市场没刷新出来时用这招）
@@ -223,7 +223,7 @@
 - **Q：AI 说安装好了，但我让它画图，它只在聊天框里用文字或字符拼了个丑丑的框？**
   -> **90% 是装完忘记重启 DSH**，或插件用虚拟环境安装后未配置路径。先彻底关闭 DSH 桌面端再重开一次；如果还不行，对 AI 说 **「请按 `AI_SETUP.md` 检查 `mcp --selftest` 和 `CHEMSMITH_MCP_COMMAND` 配置，实在不行直接用 CLI 帮我出图」**。
 - **Q：开着 VPN 安装时卡在清华/阿里云镜像站，或电脑下载太慢怎么办？**
-  -> 最新版一键脚本 `install.ps1` / `install.sh` 已经加了 **25 秒快速超时**：开着 VPN 时先直接走官方源，如果超时才自动临时绕过代理（`NO_PROXY`）切清华源/阿里云源；如果你电脑里已有装好 `rdkit` 的 Python 环境，还可以用 `.\install.ps1 -PythonExe <路径>` 离线秒装。如果 GitHub 克隆慢，用右上角 `Download ZIP` 解压后让 AI 运行脚本即可。
+  -> 最新版一键脚本 `install.ps1` / `install.sh` 已经加了 **25 秒快速超时**：开着 VPN 时先直接走官方源，如果超时才自动临时绕过代理（`NO_PROXY`）切清华源/阿里云源；Windows 请用 `powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1` 执行（已兼容 PowerShell 5.1 / 7+ 原生命令 stderr）；如果你电脑里已有装好 `rdkit` 的 Python 环境，还可以追加 `-PythonExe <路径>` 离线秒装。如果 GitHub 克隆慢，用右上角 `Download ZIP` 解压后让 AI 运行脚本即可。
 - **Q：我电脑上没买/没装 ChemDraw 也能用吗？**
   -> **完全可以！** ChemSmith 不依赖 ChemDraw 就能独立画出高清 `.png` 和 `.svg` 放进 PPT；同门或以后需要微调时，把同时生成的 `.cdxml` 发给装有 ChemDraw 的电脑就能打开编辑。
 - **Q：能直接出老版 `.cdx` 二进制文件吗？**
@@ -287,7 +287,7 @@ python -X utf8 -m unittest discover -s tests -p "test_*.py" -v
   - `chem_draw`：将结构化 YAML/JSON 配方、SMILES 或糖化学规格渲染为 `.cdxml` + `.svg` + `.png`（可选 `.cdx`）并执行双闸门质检。
   - `chem_verify`：校验已有 `.cdxml` 文件的 DTD 标签结构与立体几何合法性（Gate 1 + Gate 2），可选同步生成预览图。
   - `chem_read`：解析并读取已有 `.cdxml` 文件中的分子与文本对象，便于续画或风格改造。
-  - `chem_catalog`：列出已安装样式包（`standard_acs`、`rsc`、`angew` 等）、糖环模板、12 类场景布局与全部 60 个内置缩写。
+  - `chem_catalog`：列出已安装样式包（`standard_acs`、`rsc`、`angew` 等）、糖环模板、12 类场景布局与全部 68 个内置缩写。
 - **CLI**（`render` 默认同时导出 `.cdxml`、`.svg` 与 `.png`，无需传 `--png`；如只需部分格式可加 `--no-svg` / `--no-png`）：
   ```bash
   python -X utf8 -m chemsmith packs
@@ -307,7 +307,7 @@ python -X utf8 -m unittest discover -s tests -p "test_*.py" -v
 ### 4. 四层纯净 MIT 架构
 
 1. **核心层 (`core/`)**：样式预设（ACS/RSC/Angew）、单位换算、双闸门（Gate 1 DTD/Schema + Gate 2 立体几何重叠/长度校验）。
-2. **分子与场景布局层 (`scaffolds/` & `layout/`)**：基于 RDKit / CoordGen 坐标生成、60 种可展开缩写、部分虚线键（`partial` / `hbond`）迁移过渡态、`SceneGraph` 无碰撞排布与弯箭头连接。
+2. **分子与场景布局层 (`scaffolds/` & `layout/`)**：基于 RDKit / CoordGen 坐标生成、68 种可展开缩写、部分虚线键（`partial` / `hbond`）迁移过渡态、`SceneGraph` 无碰撞排布与弯箭头连接。
 3. **统一矢量画布层 (`canvas/`)**：从单一 `VectorDoc` 中间表示同时导出纯标准库 `.svg` 与 Pillow 2 倍超采样 `.png`（含方向性键端避让裁剪，避免彩色卡片白框问题）；可选通过环境变量 `CHEMSMITH_CDX_CMD` 调用外部命令输出 `.cdx`。
 4. **严格 CDXML 读写与入口层 (`io/` & `mcp_server.py` & `cli.py`)**：严格生成与解析符合 ChemDraw DTD 规范的 `.cdxml`，不依赖任何专有逆向代码或第三方二进制库。
 

@@ -20,6 +20,7 @@ from .scene_graph import (
 )
 from .scene_primitives import (
     apply_annotations as _apply_annotations,
+    apply_slide_frame as _apply_slide_frame,
     apply_slide_header as _apply_slide_header,
     build_optimization_table as _build_optimization_table,
     build_text_card as _build_text_card,
@@ -29,6 +30,41 @@ from .scene_primitives import (
     translate_scene as _translate_scene,
     wrap_card_around_scene as _wrap_card_around_scene,
 )
+
+
+def _mol_ring_center_y(mol: AssembledMolecule) -> float:
+    """Compute vertical center of the molecule's primary 6/5-membered ring (fallback to bbox center)."""
+    nodes = mol.nodes
+    if not nodes:
+        return 0.0
+    adj: Dict[str, List[str]] = {nid: [] for nid in nodes}
+    for bd in mol.bonds:
+        u, v = bd["b"], bd["e"]
+        if u in adj and v in adj:
+            adj[u].append(v)
+            adj[v].append(u)
+    ring_atoms: List[str] = []
+    for target_len in (6, 5):
+        for nid in sorted(nodes):
+            stack: List[List[str]] = [[nid]]
+            while stack:
+                path = stack.pop()
+                if len(path) == target_len:
+                    if nid in adj[path[-1]]:
+                        ring_atoms = path
+                        break
+                    continue
+                for nxt in adj[path[-1]]:
+                    if nxt not in path and nxt >= nid:
+                        stack.append(path + [nxt])
+            if ring_atoms:
+                break
+        if ring_atoms:
+            break
+    if ring_atoms:
+        return sum(float(nodes[a]["y"]) for a in ring_atoms) / float(len(ring_atoms))
+    b = mol.bbox(pad=0.0)
+    return 0.5 * (b[1] + b[3])
 
 
 def _sub_intent(
@@ -45,6 +81,7 @@ def _sub_intent(
         layout_policy=override.get("layout_policy", parent.layout_policy),
         highlights=list(parent.highlights) + list(override.get("highlights", [])),
         annotations=list(override.get("annotations", [])),
+        face_toward=list(override.get("face_toward", parent.face_toward)),
         scene=scene_dict,
     )
 
@@ -89,6 +126,7 @@ def assemble_scene(
             layout_policy=intent.layout_policy,
             highlights=list(intent.highlights) + list(bdict.get("highlights", [])),
             annotations=list(bdict.get("annotations", [])),
+            face_toward=list(bdict.get("face_toward", intent.face_toward)),
             scene=s_sc,
         )
         return assemble_scene(s_irs, intent=b_in, bundle=bundle)
@@ -97,6 +135,7 @@ def assemble_scene(
         sc_tc = _build_text_card(scene_spec, style, bond_len, label_size, AssembledScene)
         _apply_annotations(sc_tc, list(intent.annotations or []), style, bond_len, label_size)
         _apply_slide_header(sc_tc, scene_spec.get("slide_header"), style, bond_len, label_size)
+        _apply_slide_frame(sc_tc, scene_spec.get("slide_frame"), style, bond_len, label_size)
         return sc_tc
 
     if kind == "divergent":
@@ -112,14 +151,21 @@ def assemble_scene(
                 _wrap_card_around_scene(sc_sub, bdict["card"], style, bond_len, label_size)
             return sc_sub
 
+        align_mode = str(scene_spec.get("align", "bbox_center")).lower()
         stem_box = Box(_build_div_block(stem_spec), style)
         sb_st = stem_box.full_bbox(pad=0.0)
-        stem_box.translate(-sb_st[2], -0.5 * (sb_st[1] + sb_st[3]))
+        stem_cy = (
+            _mol_ring_center_y(stem_box.scene.molecules[0])
+            if align_mode == "ring_center" and stem_box.scene.molecules
+            else 0.5 * (sb_st[1] + sb_st[3])
+        )
+        stem_box.translate(-sb_st[2], -stem_cy)
 
         branches_spec = list(scene_spec.get("branches", []))
         br_boxes = [Box(_build_div_block(br), style) for br in branches_spec]
         br_gap = float(scene_spec.get("branch_gap_bl", 1.5)) * bond_len
         br_style = str(scene_spec.get("branch_style", "fork")).lower()
+        is_ortho_bus = br_style in ("bracket", "y_fork", "orthogonal")
 
         max_lbl_w = 0.0
         for br in branches_spec:
@@ -131,31 +177,50 @@ def assemble_scene(
         arrow_span_x = max(float(scene_spec.get("arrow_span_bl", 4.6)) * bond_len, max_lbl_w + 1.8 * bond_len)
 
         br_boxes_raw = [bx.full_bbox(pad=0.0) for bx in br_boxes]
-        total_br_h = sum((b[3] - b[1]) for b in br_boxes_raw) + max(0, len(br_boxes) - 1) * br_gap
-        cur_by = -0.5 * total_br_h
-        br_x_start = arrow_span_x + (1.2 * bond_len if br_style == "bracket" else 0.6 * bond_len)
+        br_x_start = arrow_span_x + (1.2 * bond_len if is_ortho_bus else 0.6 * bond_len)
         br_centers_y: List[float] = []
         placed_br_boxes: List[Tuple[float, float, float, float]] = []
-        for bx, brb in zip(br_boxes, br_boxes_raw):
-            bh = brb[3] - brb[1]
-            bx.translate(br_x_start - brb[0], cur_by - brb[1])
-            nb_b = bx.full_bbox(pad=0.0)
-            br_centers_y.append(0.5 * (nb_b[1] + nb_b[3]))
-            placed_br_boxes.append(nb_b)
-            cur_by += bh + br_gap
+        if br_style in ("y_fork", "orthogonal") and len(br_boxes) == 2:
+            h0 = br_boxes_raw[0][3] - br_boxes_raw[0][1]
+            h1 = br_boxes_raw[1][3] - br_boxes_raw[1][1]
+            half_sep = 0.5 * (max(h0, h1) + br_gap)
+            for bx, brb, tgt_cy in zip(br_boxes, br_boxes_raw, (-half_sep, +half_sep)):
+                cur_cy = (
+                    _mol_ring_center_y(bx.scene.molecules[0])
+                    if align_mode == "ring_center" and bx.scene.molecules
+                    else 0.5 * (brb[1] + brb[3])
+                )
+                bx.translate(br_x_start - brb[0], tgt_cy - cur_cy)
+                nb_b = bx.full_bbox(pad=0.0)
+                br_centers_y.append(tgt_cy if (align_mode == "ring_center" and bx.scene.molecules) else 0.5 * (nb_b[1] + nb_b[3]))
+                placed_br_boxes.append(nb_b)
+        else:
+            total_br_h = sum((b[3] - b[1]) for b in br_boxes_raw) + max(0, len(br_boxes) - 1) * br_gap
+            cur_by = -0.5 * total_br_h
+            for bx, brb in zip(br_boxes, br_boxes_raw):
+                bh = brb[3] - brb[1]
+                bx.translate(br_x_start - brb[0], cur_by - brb[1])
+                nb_b = bx.full_bbox(pad=0.0)
+                br_centers_y.append(
+                    _mol_ring_center_y(bx.scene.molecules[0])
+                    if align_mode == "ring_center" and bx.scene.molecules
+                    else 0.5 * (nb_b[1] + nb_b[3])
+                )
+                placed_br_boxes.append(nb_b)
+                cur_by += bh + br_gap
 
         merged_div = merge_boxes([stem_box, *br_boxes], style)
 
         hub_x = 0.55 * bond_len
-        if br_style == "bracket" and br_boxes:
-            spine_x = 1.45 * bond_len
+        spine_x = 1.45 * bond_len
+        if is_ortho_bus and br_boxes:
             merged_div.dividers.append({"p1": (hub_x, 0.0), "p2": (spine_x, 0.0), "color_idx": 3, "line_width": 1.6})
             merged_div.dividers.append({"p1": (spine_x, min(br_centers_y)), "p2": (spine_x, max(br_centers_y)), "color_idx": 3, "line_width": 1.6})
 
         for br, cy_b, bb_b in zip(branches_spec, br_centers_y, placed_br_boxes):
             arr_sp = {**br, **(br.get("arrow") or {})} if isinstance(br.get("arrow"), dict) else br
             head_pt = (bb_b[0] - 0.35 * bond_len, cy_b)
-            tail_pt = (1.45 * bond_len, cy_b) if br_style == "bracket" else (hub_x, 0.0)
+            tail_pt = (spine_x, cy_b) if is_ortho_bus else (hub_x, 0.0)
             arrs_b = build_arrow_dicts(arr_sp, tail_pt, head_pt, style)
             merged_div.arrows.extend(arrs_b)
             arr_b = arrs_b[0]
@@ -219,6 +284,7 @@ def assemble_scene(
         if scene_spec.get("card"):
             _wrap_card_around_scene(merged_div, scene_spec["card"], style, bond_len, label_size)
         _apply_slide_header(merged_div, scene_spec.get("slide_header"), style, bond_len, label_size)
+        _apply_slide_frame(merged_div, scene_spec.get("slide_frame"), style, bond_len, label_size)
         return merged_div
 
     if kind in ("composite", "row", "col", "grid"):
@@ -331,6 +397,7 @@ def assemble_scene(
         if scene_spec.get("card"):
             _wrap_card_around_scene(merged, scene_spec["card"], style, bond_len, label_size)
         _apply_slide_header(merged, scene_spec.get("slide_header"), style, bond_len, label_size)
+        _apply_slide_frame(merged, scene_spec.get("slide_frame"), style, bond_len, label_size)
         return merged
 
     asms: List[AssembledMolecule] = []
@@ -366,6 +433,7 @@ def assemble_scene(
         )
         _apply_annotations(scene, list(intent.annotations or []), style, bond_len, label_size)
         _apply_slide_header(scene, scene_spec.get("slide_header"), style, bond_len, label_size)
+        _apply_slide_frame(scene, scene_spec.get("slide_frame"), style, bond_len, label_size)
         return scene
 
     if kind == "three_line_scope":
@@ -374,6 +442,7 @@ def assemble_scene(
         if scene_spec.get("card"):
             _wrap_card_around_scene(scene, scene_spec["card"], style, bond_len, label_size)
         _apply_slide_header(scene, scene_spec.get("slide_header"), style, bond_len, label_size)
+        _apply_slide_frame(scene, scene_spec.get("slide_frame"), style, bond_len, label_size)
         return scene
 
     if kind == "catalytic_cycle":
@@ -391,6 +460,7 @@ def assemble_scene(
         if scene_spec.get("card"):
             _wrap_card_around_scene(scene, scene_spec["card"], style, bond_len, label_size)
         _apply_slide_header(scene, scene_spec.get("slide_header"), style, bond_len, label_size)
+        _apply_slide_frame(scene, scene_spec.get("slide_frame"), style, bond_len, label_size)
         return scene
 
     has_rxn_items = (kind == "reaction" and bool(scene_spec.get("items")))
@@ -428,6 +498,7 @@ def assemble_scene(
         if scene_spec.get("card"):
             _wrap_card_around_scene(scene, scene_spec["card"], style, bond_len, label_size)
         _apply_slide_header(scene, scene_spec.get("slide_header"), style, bond_len, label_size)
+        _apply_slide_frame(scene, scene_spec.get("slide_frame"), style, bond_len, label_size)
         return scene
 
     if kind == "reaction":
@@ -436,6 +507,7 @@ def assemble_scene(
         subtitles = list(scene_spec.get("subtitles", []))
         titles = list(scene_spec.get("titles", []))
         gap = float(scene_spec.get("gap_bl", 1.25)) * bond_len
+        align_mode = str(scene_spec.get("align", "bbox_center")).lower()
         cur_x = 0.0
         min_row_x: Optional[float] = None
         min_row_y = 0.0
@@ -469,7 +541,7 @@ def assemble_scene(
                 mi_r = int(it_spec.get("mol", idx)) if isinstance(it_spec, dict) else int(it_spec)
                 mol_asm = asms[mi_r]
                 b = mol_asm.bbox(pad=0.35 * bond_len)
-                cy = 0.5 * (b[1] + b[3])
+                cy = _mol_ring_center_y(mol_asm) if align_mode == "ring_center" else 0.5 * (b[1] + b[3])
                 mol_asm.translate(cur_x - b[0], -cy)
                 nb = mol_asm.bbox(pad=0.35 * bond_len)
 
@@ -613,6 +685,7 @@ def assemble_scene(
         if scene_spec.get("card"):
             _wrap_card_around_scene(scene, scene_spec["card"], style, bond_len, label_size)
         _apply_slide_header(scene, scene_spec.get("slide_header"), style, bond_len, label_size)
+        _apply_slide_frame(scene, scene_spec.get("slide_frame"), style, bond_len, label_size)
         return scene
 
     if kind == "panel_grid":
@@ -765,6 +838,7 @@ def assemble_scene(
         sc_pg = AssembledScene(style=style, molecules=asms, arrows=arrows, captions=captions, frames=frames, dividers=dividers, graphics=graphics)
         _apply_annotations(sc_pg, list(intent.annotations or []), style, bond_len, label_size)
         _apply_slide_header(sc_pg, scene_spec.get("slide_header"), style, bond_len, label_size)
+        _apply_slide_frame(sc_pg, scene_spec.get("slide_frame"), style, bond_len, label_size)
         return sc_pg
 
     per_row = max(1, int(scene_spec.get("per_row", 4)))
@@ -807,4 +881,5 @@ def assemble_scene(
     if scene_spec.get("card"):
         _wrap_card_around_scene(sc_sg, scene_spec["card"], style, bond_len, label_size)
     _apply_slide_header(sc_sg, scene_spec.get("slide_header"), style, bond_len, label_size)
+    _apply_slide_frame(sc_sg, scene_spec.get("slide_frame"), style, bond_len, label_size)
     return sc_sg

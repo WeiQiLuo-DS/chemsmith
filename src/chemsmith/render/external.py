@@ -9,6 +9,18 @@ from pathlib import Path
 from typing import Any, Dict, Optional, Union
 
 
+def _split_hook_cmd(tmpl: str) -> list[str]:
+    if os.name == "nt":
+        parts = shlex.split(tmpl, posix=False)
+        cleaned = []
+        for tok in parts:
+            if len(tok) >= 2 and ((tok[0] == '"' and tok[-1] == '"') or (tok[0] == "'" and tok[-1] == "'")):
+                tok = tok[1:-1]
+            cleaned.append(tok)
+        return cleaned
+    return shlex.split(tmpl, posix=True)
+
+
 def _run_hook(env_var: str, src: Path, dst: Path) -> Dict[str, Any]:
     tmpl = os.environ.get(env_var, "").strip()
     if not tmpl:
@@ -19,9 +31,12 @@ def _run_hook(env_var: str, src: Path, dst: Path) -> Dict[str, Any]:
                 f"Native ChemSmith outputs are strict DTD .cdxml, clean-room .svg, and .png."
             ),
         }
-    parts = [tok.replace("{in}", str(src)).replace("{out}", str(dst)) for tok in shlex.split(tmpl)]
+    parts = [tok.replace("{in}", str(src)).replace("{out}", str(dst)) for tok in _split_hook_cmd(tmpl)]
     dst.parent.mkdir(parents=True, exist_ok=True)
-    proc = subprocess.run(parts, capture_output=True, text=True, check=False)
+    try:
+        proc = subprocess.run(parts, capture_output=True, text=True, check=False)
+    except OSError as exc:
+        return {"ok": False, "error": f"Failed to execute {env_var}: {exc}"}
     if proc.returncode != 0:
         return {
             "ok": False,

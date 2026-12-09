@@ -10,7 +10,23 @@ from typing import Any, Dict, List, Optional, Set, Tuple
 from ..core.rich_text import estimate_spans_bbox
 from ..scaffolds.pyranose_chair import chair_exo_lobes
 from ..scaffolds.templates import CHAIR_1C4_REL, CHAIR_4C1_REL
-from .identity_gate import _find_simple_cycles, _parse_xy
+from .identity_gate import _collect_fragments, _find_simple_cycles, _parse_xy
+
+_NON_METAL_ELEMENTS = {1, 5, 6, 7, 8, 9, 14, 15, 16, 17, 34, 35, 53}
+
+
+def _is_metal_el(el: int) -> bool:
+    return el > 0 and el not in _NON_METAL_ELEMENTS
+
+
+def _collect_top_texts(container: ET.Element) -> List[ET.Element]:
+    texts: List[ET.Element] = []
+    for ch in container:
+        if ch.tag == "t":
+            texts.append(ch)
+        elif ch.tag == "group":
+            texts.extend(_collect_top_texts(ch))
+    return texts
 
 
 def _seg_intersect_strict(p1, p2, p3, p4) -> bool:
@@ -196,9 +212,15 @@ def run_geometry_gate(cdxml_path: str | Path) -> Dict[str, Any]:
     if ft is None:
         errors.append({"code": "missing_fonttable", "detail": "CDXML root missing <fonttable>"})
     else:
-        fmap = {f.attrib.get("id"): f.attrib.get("name") for f in ft.findall("font")}
-        if fmap.get("3") != "Arial" or fmap.get("7") != "Symbol":
-            errors.append({"code": "invalid_fonttable", "detail": f"Expected id=3 Arial & id=7 Symbol, got {fmap}"})
+        fmap = {f.attrib.get("id"): f.attrib.get("name") for f in ft.findall("font") if f.attrib.get("id")}
+        if not fmap:
+            errors.append({"code": "invalid_fonttable", "detail": "CDXML <fonttable> has no <font> entries"})
+        else:
+            for s_el in root.iter("s"):
+                fid = s_el.attrib.get("font")
+                if fid and fid not in fmap:
+                    errors.append({"code": "invalid_fonttable", "detail": f"Missing <font id='{fid}'> in <fonttable>"})
+                    break
 
     # Check Z positive integer across page elements
     for elem in root.iter():
@@ -229,7 +251,7 @@ def run_geometry_gate(cdxml_path: str | Path) -> Dict[str, Any]:
 
     all_label_rects: List[Tuple[str, Tuple[float, float, float, float], str]] = []  # (owner_id, rect, text)
 
-    for frag_idx, frag in enumerate(page.findall("fragment")):
+    for frag_idx, frag in enumerate(_collect_fragments(page)):
         nodes: Dict[str, Dict[str, Any]] = {}
         bonds: List[Dict[str, Any]] = []
         bond_by_id: Dict[str, Dict[str, Any]] = {}
@@ -241,7 +263,8 @@ def run_geometry_gate(cdxml_path: str | Path) -> Dict[str, Any]:
                 x, y = _parse_xy(child.attrib.get("p"))
                 el = int(child.attrib.get("Element", "6"))
                 nt = child.attrib.get("NodeType", "")
-                nodes[nid] = {"id": nid, "x": x, "y": y, "element": el, "node_type": nt, "z": int(child.attrib.get("Z", "1"))}
+                chg = int(child.attrib.get("Charge", "0"))
+                nodes[nid] = {"id": nid, "x": x, "y": y, "element": el, "charge": chg, "node_type": nt, "z": int(child.attrib.get("Z", "1"))}
                 adj[nid] = set()
                 t = child.find("t")
                 if t is not None:
@@ -266,18 +289,21 @@ def run_geometry_gate(cdxml_path: str | Path) -> Dict[str, Any]:
                 if bid:
                     bond_by_id[bid] = bd
 
+        bo_sum: Dict[str, float] = {nid: 0.0 for nid in nodes}
         for bd in bonds:
             if bd["b"] in adj and bd["e"] in adj:
                 adj[bd["b"]].add(bd["e"])
                 adj[bd["e"]].add(bd["b"])
+                bo_sum[bd["b"]] += float(bd.get("order", 1.0))
+                bo_sum[bd["e"]] += float(bd.get("order", 1.0))
 
-        # Add implicit heteroatom label rects so label collisions against O/OH/HO are caught too!
-        pt_syms = {7: "N", 8: "O", 9: "F", 15: "P", 16: "S", 17: "Cl", 35: "Br", 53: "I"}
+        # Add implicit heteroatom label rects so label collisions against O/OH/HO/H are caught too!
+        pt_syms = {1: "H", 7: "N", 8: "O", 9: "F", 15: "P", 16: "S", 17: "Cl", 35: "Br", 53: "I"}
         for nid, nd in nodes.items():
             if nd["node_type"] != "Fragment" and nd["element"] in pt_syms and not any(o == nid for o, _, _ in all_label_rects):
                 deg = len(adj[nid])
                 sym = pt_syms[nd["element"]]
-                if nd["element"] in (8, 16) and deg == 1:
+                if nd["element"] in (8, 16) and deg == 1 and bo_sum.get(nid, 1.0) <= 1.1 and nd["charge"] == 0:
                     par_id = next(iter(adj[nid]))
                     dx_bond = nd["x"] - nodes[par_id]["x"]
                     top = nd["y"] - 0.65 * default_size
@@ -291,7 +317,7 @@ def run_geometry_gate(cdxml_path: str | Path) -> Dict[str, Any]:
                 else:
                     all_label_rects.append((nid, _label_rect_from_t(sym, nd["x"], nd["y"] + 0.35 * default_size, "Center", default_size * 0.9), sym))
 
-        # Identify Haworth & Chair ring edges to apply canonical perspective & angle checks
+        # Identify Haworth, Chair, and 3/4-membered spiro/fused ring edges to apply canonical perspective & angle checks
         haworth_ring_edges: Set[Tuple[str, str]] = set()
         chair_c23_up_bonds: Set[Tuple[str, str]] = set()
         chair_ring_edges: Set[Tuple[str, str]] = set()
@@ -300,15 +326,31 @@ def run_geometry_gate(cdxml_path: str | Path) -> Dict[str, Any]:
         chair_exo_c23: Set[Tuple[str, str]] = set()
         ring_atom_owner: Dict[str, int] = {}
         all_ring_bonds: Set[Tuple[str, str]] = set()
+        bond_cycle_count: Dict[Tuple[str, str], int] = {}
+        atom_cycle_count: Dict[str, int] = {}
         ring_idx_seq = 0
+
+        for clen in (3, 4):
+            for cyc in _find_simple_cycles(nodes, bonds, clen):
+                for k in range(clen):
+                    edge = tuple(sorted((cyc[k], cyc[(k + 1) % clen])))
+                    all_ring_bonds.add(edge)
+                    bond_cycle_count[edge] = bond_cycle_count.get(edge, 0) + 1
+                for rn in cyc:
+                    ring_atom_owner.setdefault(rn, ring_idx_seq)
+                    atom_cycle_count[rn] = atom_cycle_count.get(rn, 0) + 1
+                ring_idx_seq += 1
 
         chair_rings = _find_simple_cycles(nodes, bonds, 6)
         fitted_chairs: List[Tuple[List[str], bool, bool, float, Tuple[float, float]]] = []
         for cyc in chair_rings:
             for k in range(6):
-                all_ring_bonds.add(tuple(sorted((cyc[k], cyc[(k + 1) % 6]))))
+                edge = tuple(sorted((cyc[k], cyc[(k + 1) % 6])))
+                all_ring_bonds.add(edge)
+                bond_cycle_count[edge] = bond_cycle_count.get(edge, 0) + 1
             for rn in cyc:
                 ring_atom_owner.setdefault(rn, ring_idx_seq)
+                atom_cycle_count[rn] = atom_cycle_count.get(rn, 0) + 1
             ring_idx_seq += 1
 
             fit = _fit_chair_canonical(nodes, bonds, cyc, adj)
@@ -335,9 +377,12 @@ def run_geometry_gate(cdxml_path: str | Path) -> Dict[str, Any]:
 
         for cyc in _find_simple_cycles(nodes, bonds, 5):
             for k in range(5):
-                all_ring_bonds.add(tuple(sorted((cyc[k], cyc[(k + 1) % 5]))))
+                edge = tuple(sorted((cyc[k], cyc[(k + 1) % 5])))
+                all_ring_bonds.add(edge)
+                bond_cycle_count[edge] = bond_cycle_count.get(edge, 0) + 1
             for rn in cyc:
                 ring_atom_owner.setdefault(rn, ring_idx_seq)
+                atom_cycle_count[rn] = atom_cycle_count.get(rn, 0) + 1
             ring_idx_seq += 1
             for k in range(5):
                 u, v = cyc[k], cyc[(k + 1) % 5]
@@ -387,6 +432,16 @@ def run_geometry_gate(cdxml_path: str | Path) -> Dict[str, Any]:
             elif ksort in chair_c23_up_bonds and 1.05 <= d_bl <= 1.28:
                 # Whitelisted chair axial-up / C5-down lengthened crossing bond
                 pass
+            elif (
+                _is_metal_el(nodes[u]["element"])
+                or _is_metal_el(nodes[v]["element"])
+                or bond_cycle_count.get(ksort, 0) >= 2
+                or (atom_cycle_count.get(u, 0) >= 2 and atom_cycle_count.get(v, 0) >= 2)
+            ):
+                if d_bl < 0.25 or d_bl > 4.0:
+                    errors.append({"code": "bond_length_out_of_bounds", "bond_id": bd["id"], "len_bl": round(d_bl, 3)})
+                elif d_bl < 0.70 or d_bl > 1.32:
+                    warnings.append({"code": "bond_length_deviation", "bond_id": bd["id"], "len_bl": round(d_bl, 3)})
             else:
                 if d_bl < 0.70 or d_bl > 1.32:
                     errors.append({"code": "bond_length_out_of_bounds", "bond_id": bd["id"], "len_bl": round(d_bl, 3)})
@@ -431,7 +486,11 @@ def run_geometry_gate(cdxml_path: str | Path) -> Dict[str, Any]:
                     )
                     if role == "C1" and is_wavy_exo:
                         bis_a = 0.5 * (up_lobes[0] + dn_lobes[0])
-                        wavy_refs = (bis_a, up_lobes[0], 0.0)
+                        wavy_refs = (
+                            (bis_a, up_lobes[0], dn_lobes[0], 0.0)
+                            if len(adj[cid] - rset) >= 2
+                            else (bis_a, up_lobes[0], 0.0)
+                        )
                         chosen_dot = max(-1.0, min(1.0, max(cx_u * math.cos(math.radians(a)) + cy_u * math.sin(math.radians(a)) for a in wavy_refs)))
                         dev_deg = math.degrees(math.acos(chosen_dot))
                         is_ax = False
@@ -506,7 +565,13 @@ def run_geometry_gate(cdxml_path: str | Path) -> Dict[str, Any]:
                 pb = (nodes[b]["x"], nodes[b]["y"])
                 d_bl = math.hypot(pa[0] - pb[0], pa[1] - pb[1]) / bl
                 if d_bl < 0.48:
-                    errors.append({"code": "atom_collision", "atoms": [a, b], "dist_bl": round(d_bl, 3)})
+                    has_non_chair_bridge = (not chair_ring_edges) and (not haworth_ring_edges) and any(
+                        cnt >= 2 for cnt in bond_cycle_count.values()
+                    )
+                    if d_bl >= 0.35 and (has_non_chair_bridge or (atom_cycle_count.get(a, 0) >= 2 and atom_cycle_count.get(b, 0) >= 2)):
+                        warnings.append({"code": "tight_atom_clearance", "atoms": [a, b], "dist_bl": round(d_bl, 3)})
+                    else:
+                        errors.append({"code": "atom_collision", "atoms": [a, b], "dist_bl": round(d_bl, 3)})
                 elif d_bl < 0.60:
                     warnings.append({"code": "tight_atom_clearance", "atoms": [a, b], "dist_bl": round(d_bl, 3)})
 
@@ -557,8 +622,8 @@ def run_geometry_gate(cdxml_path: str | Path) -> Dict[str, Any]:
                 if _seg_intersects_rect(p1, p2, inset_rect):
                     errors.append({"code": "label_bond_overlap", "label": txt, "node": owner_id, "bond": bd["id"]})
 
-    # 6. Check standalone page-level <t> captions too
-    for t in page.findall("t"):
+    # 6. Check standalone page-level <t> captions too (including inside <group>)
+    for t in _collect_top_texts(page):
         tx, ty = _parse_xy(t.attrib.get("p"))
         just = t.attrib.get("Justification", t.attrib.get("LabelJustification", "Left"))
         rect_t, txt = _rect_from_t_elem(t, tx, ty, just, default_size)

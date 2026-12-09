@@ -14,6 +14,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Set, Tuple, Union
 
+from rdkit import Chem
+
 from ..core.rich_text import (
     flip_prefix_oxygen_label,
     parse_atom_label,
@@ -199,13 +201,7 @@ class VectorDoc:
         return [it for _, it in indexed]
 
 
-_ELEMENT_SYMBOL = {
-    1: "H", 5: "B", 6: "C", 7: "N", 8: "O", 9: "F",
-    11: "Na", 12: "Mg", 14: "Si", 15: "P", 16: "S", 17: "Cl",
-    19: "K", 26: "Fe", 27: "Co", 28: "Ni", 29: "Cu", 30: "Zn",
-    33: "As", 34: "Se", 35: "Br", 44: "Ru", 45: "Rh", 46: "Pd",
-    47: "Ag", 50: "Sn", 52: "Te", 53: "I", 77: "Ir", 78: "Pt", 79: "Au",
-}
+_PT = Chem.GetPeriodicTable()
 
 _VALENCE_SHELLS: Dict[int, Tuple[int, ...]] = {
     1: (1,),
@@ -214,15 +210,93 @@ _VALENCE_SHELLS: Dict[int, Tuple[int, ...]] = {
     7: (3,),
     8: (2,),
     9: (1,),
+    13: (3,),
     14: (4,),
     15: (3, 5),
     16: (2, 4, 6),
     17: (1,),
+    31: (3,),
     33: (3, 5),
     34: (2, 4, 6),
     35: (1,),
     53: (1,),
 }
+
+
+def _element_symbol(el: int) -> str:
+    if 1 <= el <= 118:
+        try:
+            return _PT.GetElementSymbol(int(el))
+        except Exception:
+            pass
+    return ""
+
+
+def _parse_order_val(raw_ord: Any) -> Tuple[float, bool]:
+    """Parse CDXML/IR bond Order into (numeric_order, is_non_covalent)."""
+    if raw_ord is None:
+        return 1.0, False
+    s = str(raw_ord).strip().lower()
+    if not s:
+        return 1.0, False
+    if s in ("dative", "hydrogen", "ionic", "half"):
+        return 1.0, s in ("dative", "hydrogen", "ionic")
+    try:
+        return float(s), False
+    except ValueError:
+        return 1.0, False
+
+
+def _parse_radical_val(raw: Optional[str]) -> int:
+    s = str(raw or "").strip().lower()
+    if s == "doublet":
+        return 1
+    if s in ("triplet", "singlet", "diradical"):
+        return 2
+    return 0
+
+
+def _is_non_covalent_bond(b: Dict[str, Any]) -> bool:
+    if b.get("non_covalent"):
+        return True
+    kind = str(b.get("kind", "") or "").lower()
+    if kind in ("hbond", "dative", "ionic"):
+        return True
+    if str(b.get("display", "") or "").lower() == "dative":
+        return True
+    return False
+
+
+def _emit_symbol_items(
+    items: List[VItem],
+    cx: float,
+    cy: float,
+    symbol_type: str,
+    radius: float,
+    color_hex: str,
+    z: float = 42.0,
+) -> None:
+    st = str(symbol_type or "Electron").strip().lower()
+    if "circleplus" in st or "circleminus" in st:
+        r_sym = max(4.2, min(7.0, 0.42 * float(radius or 10.0)))
+        arm = 0.56 * r_sym
+        items.append(
+            VOval(
+                cx=cx,
+                cy=cy,
+                rx=r_sym,
+                ry=r_sym,
+                fill=None,
+                stroke=color_hex,
+                stroke_width=1.05,
+                z=z,
+            )
+        )
+        items.append(VLine(cx - arm, cy, cx + arm, cy, stroke=color_hex, width=1.05, z=z + 0.5))
+        if "circleplus" in st:
+            items.append(VLine(cx, cy - arm, cx, cy + arm, stroke=color_hex, width=1.05, z=z + 0.5))
+        return
+    items.append(VDot(cx=cx, cy=cy, r=2.0, fill=color_hex, z=z))
 
 
 def _color_table_from_style(style: Dict[str, Any]) -> Dict[int, str]:
@@ -380,13 +454,15 @@ def _heteroatom_display(
 ) -> Optional[Tuple[Tuple[Tuple[VTextRun, ...], ...], str, float, float]]:
     """Build clean element + implicit H + charge runs and placement for non-carbon/explicit atoms."""
     el = int(nd.get("element", 6))
-    sym = _ELEMENT_SYMBOL.get(el, "")
+    sym = _element_symbol(el)
     chg = int(nd.get("charge", 0) or 0)
     rad = int(nd.get("radical", 0) or 0)
+    iso = int(nd.get("isotope", 0) or 0)
     num_h_spec = nd.get("num_h")
     explicit_lbl = nd.get("explicit_label")
+    suppress_chg = bool(nd.get("suppress_inline_charge"))
 
-    if el == 6 and not chg and not rad and not explicit_lbl:
+    if el == 6 and not chg and not rad and not iso and not explicit_lbl:
         return None
     if el == 0 and not explicit_lbl:
         return None
@@ -394,13 +470,17 @@ def _heteroatom_display(
     if not sym:
         sym = str(explicit_lbl or "X")
 
-    if num_h_spec is not None and el != 6:
+    bo_sum = sum(float(b.get("order", 1.0) or 1.0) for b in inc_bonds if not _is_non_covalent_bond(b))
+    if num_h_spec is not None:
         num_h = max(0, int(num_h_spec))
     else:
-        bo_sum = sum(float(b.get("order", 1.0) or 1.0) for b in inc_bonds)
         shells = _VALENCE_SHELLS.get(el)
-        if el == 6:
+        if el == 1 and chg > 0:
             num_h = 0
+        elif el == 6:
+            num_h = max(0, int(round(4 - abs(chg) - rad - bo_sum))) if (chg or rad or iso) else 0
+        elif el in (5, 13, 31) and chg < 0:
+            num_h = max(0, int(round(shells[0] - chg - bo_sum - rad)))
         elif shells:
             if chg > 0 and el in (7, 8, 15, 16, 17, 35, 53):
                 target = shells[0] + chg
@@ -434,25 +514,27 @@ def _heteroatom_display(
             runs.append(VTextRun(str(num_h), font_family=label_font_name, size=label_size, color=col, script="sub"))
 
     def _add_sym():
+        if iso > 0 and el > 0:
+            runs.append(VTextRun(str(iso), font_family=label_font_name, size=label_size, color=col, script="super"))
         runs.append(VTextRun(sym, font_family=label_font_name, size=label_size, color=col))
 
-    if explicit_lbl and len(str(explicit_lbl)) >= 1 and num_h == 0 and el in (1, 6, 0):
+    if explicit_lbl and len(str(explicit_lbl)) >= 1 and num_h == 0 and el in (1, 6, 0) and not iso:
         runs.append(VTextRun(str(explicit_lbl), font_family=label_font_name, size=label_size, color=col))
-        if chg:
+        if chg and not suppress_chg:
             runs.append(VTextRun(_charge_str(chg), font_family=label_font_name, size=label_size, color=col, script="super"))
         return ((tuple(runs),), "center", x, ty)
 
     if h_on_left and num_h > 0:
         _add_h_runs()
         _add_sym()
-        if chg:
+        if chg and not suppress_chg:
             runs.append(VTextRun(_charge_str(chg), font_family=label_font_name, size=label_size, color=col, script="super"))
         return ((tuple(runs),), "right", x + 0.36 * label_size, ty)
 
     _add_sym()
     if num_h > 0:
         _add_h_runs()
-    if chg:
+    if chg and not suppress_chg:
         runs.append(VTextRun(_charge_str(chg), font_family=label_font_name, size=label_size, color=col, script="super"))
     if num_h > 0 and mean_dx > 0.5:
         return ((tuple(runs),), "left", x - 0.36 * label_size, ty)
@@ -523,6 +605,51 @@ def _sample_curved_arrow_points(arr: Dict[str, Any], n_pts: int = 24) -> Tuple[T
                 pts.append((cx + ax * math.cos(t_s) + bx * math.sin(t_s), cy + ay * math.cos(t_s) + by * math.sin(t_s)))
             return tuple(pts)
     return ((tx, ty), (hx, hy))
+
+
+def _compute_double_side_hint(
+    ord_v: float,
+    dpos: str,
+    b_id: str,
+    e_id: str,
+    p1: Tuple[float, float],
+    p2: Tuple[float, float],
+    adj_map: Dict[str, List[str]],
+    get_sxy: Any,
+) -> float:
+    """Resolve inner/offset side (+1/-1) or centered (0) for a double or aromatic bond."""
+    if abs(ord_v - 2.0) >= 0.2 and abs(ord_v - 1.5) >= 0.2:
+        return 0.0
+    dp_l = str(dpos or "").strip().lower()
+    if dp_l == "center":
+        return 0.0
+    if dp_l == "right":
+        return 1.0
+    if dp_l == "left":
+        return -1.0
+
+    other_pts: List[Tuple[float, float]] = []
+    for xid in adj_map.get(b_id, []):
+        if xid != e_id:
+            other_pts.append(get_sxy(xid))
+    for xid in adj_map.get(e_id, []):
+        if xid != b_id:
+            other_pts.append(get_sxy(xid))
+
+    deg_b = len(adj_map.get(b_id, []))
+    deg_e = len(adj_map.get(e_id, []))
+    # Open sp2 vertex (e.g. CH=N2, CH=CH2, CH=O): one end deg==2, other end deg<=1 -> offset cleanly to join vertex!
+    is_open_sp2 = (len(other_pts) == 1) and ((deg_b == 2 and deg_e <= 1) or (deg_e == 2 and deg_b <= 1))
+    if not is_open_sp2 and (deg_b <= 1 or deg_e <= 1):
+        return 0.0
+    if not other_pts:
+        return 0.0
+    dx_l, dy_l = p2[0] - p1[0], p2[1] - p1[1]
+    ll = math.hypot(dx_l, dy_l) or 1.0
+    nx_l, ny_l = -dy_l / ll, dx_l / ll
+    mx_l, my_l = 0.5 * (p1[0] + p2[0]), 0.5 * (p1[1] + p2[1])
+    score_side = sum((op[0] - mx_l) * nx_l + (op[1] - my_l) * ny_l for op in other_pts)
+    return 1.0 if score_side >= 0.0 else -1.0
 
 
 def _emit_bond_items(
@@ -806,7 +933,27 @@ def scene_to_vector_doc(scene: AssembledScene, pad: float = 18.0) -> VectorDoc:
             items.append(VArc(points=tuple(pts_arc), stroke=gcol, width=glw, head_style="", z=46.0))
         elif gkind == "symbol":
             cx_s, cy_s = gr["center"]
-            items.append(VDot(cx=sx(cx_s), cy=sy(cy_s), r=2.0, fill=gcol, z=42.0))
+            _emit_symbol_items(
+                items,
+                sx(cx_s),
+                sy(cy_s),
+                str(gr.get("symbol_type", "Electron")),
+                float(gr.get("radius", 10.0)),
+                gcol,
+                z=42.0,
+            )
+
+    # Precompute global bond segments across all molecules so cross-fragment crosses_keys (markush_pg) emit gaps!
+    global_mol_bonds: Dict[Tuple[str, str], Tuple[Tuple[float, float], Tuple[float, float], int]] = {}
+    for mol_g in scene.molecules:
+        for bd_g in mol_g.bonds:
+            b_g, e_g = bd_g["b"], bd_g["e"]
+            if b_g in mol_g.nodes and e_g in mol_g.nodes:
+                global_mol_bonds[tuple(sorted((b_g, e_g)))] = (
+                    (float(mol_g.nodes[b_g]["x"]), float(mol_g.nodes[b_g]["y"])),
+                    (float(mol_g.nodes[e_g]["x"]), float(mol_g.nodes[e_g]["y"])),
+                    int(bd_g.get("z_boost", 0)),
+                )
 
     # 4. Molecules
     for mol in scene.molecules:
@@ -883,7 +1030,7 @@ def scene_to_vector_doc(scene: AssembledScene, pad: float = 18.0) -> VectorDoc:
                 lw_sp = bold_width if sp.display_link == "Bold" else line_width
                 items.append(VLine(p_start[0], p_start[1], p_rim[0], p_rim[1], stroke=lcol, width=lw_sp, z=24.0))
 
-        # Crossing-bond white gap detection + ordered bond Z
+        # Crossing-bond white gap detection + ordered bond Z (supports both intra-mol and cross-fragment!)
         sorted_bonds = sorted(mol.bonds, key=lambda b: int(b.get("z_boost", 0)))
         cross_under_keys: Set[Tuple[str, str]] = set()
         for i in range(len(sorted_bonds)):
@@ -892,6 +1039,13 @@ def scene_to_vector_doc(scene: AssembledScene, pad: float = 18.0) -> VectorDoc:
                 continue
             p1 = (mol.nodes[b1["b"]]["x"], mol.nodes[b1["b"]]["y"])
             p2 = (mol.nodes[b1["e"]]["x"], mol.nodes[b1["e"]]["y"])
+            k1 = tuple(sorted((b1["b"], b1["e"])))
+            for ck in b1.get("crosses_keys", []):
+                ck_s = tuple(sorted(ck))
+                if ck_s in global_mol_bonds:
+                    q1, q2, oz = global_mol_bonds[ck_s]
+                    if int(b1.get("z_boost", 0)) > oz and _seg_intersect_param(p1, p2, q1, q2) is not None:
+                        cross_under_keys.add(k1)
             for j in range(i + 1, len(sorted_bonds)):
                 b2 = sorted_bonds[j]
                 if {b1["b"], b1["e"]} & {b2["b"], b2["e"]}:
@@ -917,26 +1071,17 @@ def scene_to_vector_doc(scene: AssembledScene, pad: float = 18.0) -> VectorDoc:
             ksort = tuple(sorted((b_id, e_id)))
             z_b = 20.0 + float(bd.get("z_boost", 0)) * 2.5 + rank_b * 0.01
 
-            # Determine double-bond inner side from shared neighbors
-            dbl_hint = 0.0
-            if abs(ord_v - 2.0) < 0.2 or abs(ord_v - 1.5) < 0.2:
-                other_pts: List[Tuple[float, float]] = []
-                for xid in adj.get(b_id, []):
-                    if xid != e_id:
-                        other_pts.append((sx(mol.nodes[xid]["x"]), sy(mol.nodes[xid]["y"])))
-                for xid in adj.get(e_id, []):
-                    if xid != b_id:
-                        other_pts.append((sx(mol.nodes[xid]["x"]), sy(mol.nodes[xid]["y"])))
-                # Terminal bond (e.g. C=O or C=C at tip): symmetric centered double bond when deg(end)==1
-                if len(adj.get(b_id, [])) <= 1 or len(adj.get(e_id, [])) <= 1:
-                    dbl_hint = 0.0
-                elif other_pts:
-                    dx_l, dy_l = p2[0] - p1[0], p2[1] - p1[1]
-                    ll = math.hypot(dx_l, dy_l) or 1.0
-                    nx_l, ny_l = -dy_l / ll, dx_l / ll
-                    mx_l, my_l = 0.5 * (p1[0] + p2[0]), 0.5 * (p1[1] + p2[1])
-                    score_side = sum((op[0] - mx_l) * nx_l + (op[1] - my_l) * ny_l for op in other_pts)
-                    dbl_hint = 1.0 if score_side >= 0.0 else -1.0
+            # Determine double-bond inner side (explicit DoublePosition, open sp2 vertex, or ring interior)
+            dbl_hint = _compute_double_side_hint(
+                ord_v,
+                str(bd.get("double_position") or ""),
+                b_id,
+                e_id,
+                p1,
+                p2,
+                adj,
+                lambda xid: (sx(mol.nodes[xid]["x"]), sy(mol.nodes[xid]["y"])),
+            )
 
             tp1, tp2 = _trim_seg(p1, p2, b_id in labeled_nodes, e_id in labeled_nodes, label_size)
             if ksort in cross_under_keys:
@@ -1015,7 +1160,7 @@ def scene_to_vector_doc(scene: AssembledScene, pad: float = 18.0) -> VectorDoc:
                 )
                 # Append charge if set explicitly on custom/explicit node
                 chg = int(nd.get("charge", 0) or 0)
-                if chg:
+                if chg and not nd.get("suppress_inline_charge"):
                     spans.append({
                         "text": _charge_str(chg),
                         "font": int(style.get("label_font_id", 3)),
@@ -1078,7 +1223,14 @@ def scene_to_vector_doc(scene: AssembledScene, pad: float = 18.0) -> VectorDoc:
                 rx_d = nd["x"] + dot_dist * math.cos(open_ang)
                 ry_d = nd["y"] + dot_dist * math.sin(open_ang)
                 rcol = _resolve_color_hex(int(nd.get("color_idx", 3)), ctable)
-                items.append(VDot(cx=sx(rx_d), cy=sy(ry_d), r=2.0, fill=rcol, z=38.0))
+                rad_cnt = int(nd.get("radical", 0) or 0)
+                if rad_cnt >= 2:
+                    tx_p = -math.sin(open_ang) * 2.1
+                    ty_p = math.cos(open_ang) * 2.1
+                    for sign_d in (-1.0, 1.0):
+                        items.append(VDot(cx=sx(rx_d + sign_d * tx_p), cy=sy(ry_d + sign_d * ty_p), r=2.0, fill=rcol, z=38.0))
+                else:
+                    items.append(VDot(cx=sx(rx_d), cy=sy(ry_d), r=2.0, fill=rcol, z=38.0))
 
         # 4g. Shaded sugar/legend spheres + labels
         for sp in mol.spheres:
@@ -1306,9 +1458,26 @@ def cdxml_to_vector_doc(cdxml_path: Union[str, Path], pad: float = 18.0) -> Vect
                     )
         return tuple(tuple(ln) for ln in lines if ln or len(lines) == 1), just, sx(tx), sy(ty)
 
+    def _iter_page_children(container: ET.Element):
+        for ch in container:
+            if ch.tag == "group":
+                yield from _iter_page_children(ch)
+            else:
+                yield ch
+
+    page_children = list(_iter_page_children(page))
+    global_cdxml_bond_z: Dict[str, float] = {}
+    for pc in page_children:
+        if pc.tag == "fragment":
+            for b_el in pc.findall("b"):
+                bid = b_el.attrib.get("id")
+                if bid:
+                    global_cdxml_bond_z[bid] = float(b_el.attrib.get("Z", "1"))
+
     items: List[VItem] = []
-    # Collect fragments for label-bond-halo support
-    for child in page:
+    explicit_electron_pts: List[Tuple[float, float]] = []
+    # Collect fragments for label-bond-halo support (including grouped elements!)
+    for child in page_children:
         z_el = float(child.attrib.get("Z", "1"))
         col_c = _resolve_color_hex(int(child.attrib.get("color", "3")), ctable)
         if child.tag == "graphic":
@@ -1388,8 +1557,11 @@ def cdxml_to_vector_doc(cdxml_path: Union[str, Path], pad: float = 18.0) -> Vect
                 )
                 items.append(VArc(points=pts, stroke=col_c, width=lw_g, head_style="", z=46.0))
             elif gtype == "Symbol":
-                x0, y0, _, _ = _parse_bbox_str(child.attrib.get("BoundingBox"))
-                items.append(VDot(sx(x0), sy(y0), r=2.0, fill=col_c, z=42.0))
+                x0, y0, x1, _ = _parse_bbox_str(child.attrib.get("BoundingBox"))
+                stype_c = child.attrib.get("SymbolType", "Electron")
+                if "electron" in stype_c.lower():
+                    explicit_electron_pts.append((sx(x0), sy(y0)))
+                _emit_symbol_items(items, sx(x0), sy(y0), stype_c, abs(x1 - x0) or 10.0, col_c, z=42.0)
 
         elif child.tag == "arrow":
             tail_pt = _parse_xy_str(child.attrib.get("Tail3D"))
@@ -1448,7 +1620,9 @@ def cdxml_to_vector_doc(cdxml_path: Union[str, Path], pad: float = 18.0) -> Vect
                         "y": ny_p,
                         "element": int(fc.attrib.get("Element", "6")),
                         "charge": int(fc.attrib.get("Charge", "0")),
-                        "radical": 1 if fc.attrib.get("Radical") == "Doublet" else 0,
+                        "isotope": int(fc.attrib["Isotope"]) if "Isotope" in fc.attrib else 0,
+                        "num_h": int(fc.attrib["NumHydrogens"]) if "NumHydrogens" in fc.attrib else None,
+                        "radical": _parse_radical_val(fc.attrib.get("Radical")),
                         "color_idx": int(fc.attrib.get("color", "3")),
                         "node_type": nt,
                         "label_just": fc.attrib.get("LabelJustification", ""),
@@ -1458,12 +1632,15 @@ def cdxml_to_vector_doc(cdxml_path: Union[str, Path], pad: float = 18.0) -> Vect
                     bid = fc.attrib.get("id", "")
                     b_id = fc.attrib["B"]
                     e_id = fc.attrib["E"]
+                    b_ord, b_nc = _parse_order_val(fc.attrib.get("Order"))
                     bd_d = {
                         "id": bid,
                         "b": b_id,
                         "e": e_id,
-                        "order": float(fc.attrib.get("Order", "1.0")),
+                        "order": b_ord,
+                        "non_covalent": b_nc,
                         "display": fc.attrib.get("Display", ""),
+                        "double_position": fc.attrib.get("DoublePosition", ""),
                         "color_idx": int(fc.attrib.get("color", "3")),
                         "z": float(fc.attrib.get("Z", "1")),
                         "cb": set((fc.attrib.get("CrossingBonds") or "").split()),
@@ -1499,32 +1676,25 @@ def cdxml_to_vector_doc(cdxml_path: Union[str, Path], pad: float = 18.0) -> Vect
                 p1 = (sx(fnodes[bd["b"]]["x"]), sy(fnodes[bd["b"]]["y"]))
                 p2 = (sx(fnodes[bd["e"]]["x"]), sy(fnodes[bd["e"]]["y"]))
                 z_b = 20.0 + bd["z"] * 0.05
-                dbl_h = 0.0
-                if abs(bd["order"] - 2.0) < 0.2 or abs(bd["order"] - 1.5) < 0.2:
-                    opts = []
-                    for xid in adj_f.get(bd["b"], []):
-                        if xid != bd["e"]:
-                            opts.append((sx(fnodes[xid]["x"]), sy(fnodes[xid]["y"])))
-                    for xid in adj_f.get(bd["e"], []):
-                        if xid != bd["b"]:
-                            opts.append((sx(fnodes[xid]["x"]), sy(fnodes[xid]["y"])))
-                    if len(adj_f.get(bd["b"], [])) <= 1 or len(adj_f.get(bd["e"], [])) <= 1:
-                        dbl_h = 0.0
-                    elif opts:
-                        dx_l, dy_l = p2[0] - p1[0], p2[1] - p1[1]
-                        ll = math.hypot(dx_l, dy_l) or 1.0
-                        nx_l, ny_l = -dy_l / ll, dx_l / ll
-                        mx_l, my_l = 0.5 * (p1[0] + p2[0]), 0.5 * (p1[1] + p2[1])
-                        dbl_h = 1.0 if sum((o[0] - mx_l) * nx_l + (o[1] - my_l) * ny_l for o in opts) >= 0 else -1.0
+                dbl_h = _compute_double_side_hint(
+                    bd["order"],
+                    bd.get("double_position", ""),
+                    bd["b"],
+                    bd["e"],
+                    p1,
+                    p2,
+                    adj_f,
+                    lambda xid: (sx(fnodes[xid]["x"]), sy(fnodes[xid]["y"])),
+                )
 
                 tp1, tp2 = _trim_seg(p1, p2, bd["b"] in labeled_f, bd["e"] in labeled_f, label_size)
-                # If this bond has higher Z than a crossing neighbor, emit background halo underneath it
+                # If this bond has higher Z than a crossing neighbor (intra-mol or cross-fragment), emit background halo underneath
                 for cb_id in bd["cb"]:
-                    for other in sorted_fb:
-                        if other["id"] == cb_id and bd["z"] > other["z"]:
-                            gap_bg = _bg_fill_at(0.5 * (tp1[0] + tp2[0]), 0.5 * (tp1[1] + tp2[1]), items, bg_hex)
-                            items.append(VLine(tp1[0], tp1[1], tp2[0], tp2[1], stroke=gap_bg, width=max(line_width * 3.6, bold_width * 1.45), cap="butt", z=z_b - 0.02))
-                            break
+                    other_z = global_cdxml_bond_z.get(cb_id)
+                    if other_z is not None and bd["z"] > other_z:
+                        gap_bg = _bg_fill_at(0.5 * (tp1[0] + tp2[0]), 0.5 * (tp1[1] + tp2[1]), items, bg_hex)
+                        items.append(VLine(tp1[0], tp1[1], tp2[0], tp2[1], stroke=gap_bg, width=max(line_width * 3.6, bold_width * 1.45), cap="butt", z=z_b - 0.02))
+                        break
 
                 _emit_bond_items(
                     items, tp1, tp2,
@@ -1563,5 +1733,41 @@ def cdxml_to_vector_doc(cdxml_path: Union[str, Path], pad: float = 18.0) -> Vect
                     if res_h is not None:
                         runs_h, align_h, htx, hty = res_h
                         items.append(VText(x=sx(htx), y=sy(hty), lines=runs_h, align=align_h, halo_fill=None, z=36.0))
+                rad_n = int(nd.get("radical", 0) or 0)
+                if rad_n >= 1 and nd["node_type"] != "Fragment":
+                    nx_s, ny_s = sx(nd["x"]), sy(nd["y"])
+                    has_nearby_dot = any(math.hypot(ex - nx_s, ey - ny_s) < 0.85 * bond_len for ex, ey in explicit_electron_pts)
+                    if not has_nearby_dot:
+                        nbr_angs_f = [
+                            math.atan2(fnodes[x]["y"] - nd["y"], fnodes[x]["x"] - nd["x"])
+                            for x in adj_f.get(nid, [])
+                            if x in fnodes
+                        ]
+                        if not nbr_angs_f:
+                            open_a = -math.pi * 0.25
+                        elif len(nbr_angs_f) == 1:
+                            open_a = nbr_angs_f[0] + math.pi
+                        else:
+                            s_af = sorted(nbr_angs_f)
+                            best_g = -1.0
+                            open_a = 0.0
+                            for ia in range(len(s_af)):
+                                ac = s_af[ia]
+                                an = s_af[(ia + 1) % len(s_af)] + (2.0 * math.pi if ia + 1 == len(s_af) else 0.0)
+                                if an - ac > best_g:
+                                    best_g = an - ac
+                                    open_a = ac + 0.5 * best_g
+                        has_lbl_f = (nd["t_elem"] is not None) or int(nd.get("element", 6)) != 6
+                        ddist = (0.52 if has_lbl_f else 0.34) * bond_len
+                        rx_f = nx_s + ddist * math.cos(open_a)
+                        ry_f = ny_s + ddist * math.sin(open_a)
+                        rcol_f = _resolve_color_hex(nd["color_idx"], ctable)
+                        if rad_n >= 2:
+                            tx_pf = -math.sin(open_a) * 2.1
+                            ty_pf = math.cos(open_a) * 2.1
+                            for sd in (-1.0, 1.0):
+                                items.append(VDot(cx=rx_f + sd * tx_pf, cy=ry_f + sd * ty_pf, r=2.0, fill=rcol_f, z=42.0))
+                        else:
+                            items.append(VDot(cx=rx_f, cy=ry_f, r=2.0, fill=rcol_f, z=42.0))
 
     return VectorDoc(width=doc_w, height=doc_h, bg=bg_hex, items=tuple(items))

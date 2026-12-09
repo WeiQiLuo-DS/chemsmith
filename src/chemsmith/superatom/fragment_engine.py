@@ -68,7 +68,9 @@ class AbbreviationRegistry:
             if not hasattr(entry, "_canon_smi"):
                 setattr(entry, "_canon_smi", Chem.MolToSmiles(entry.frag_mol, isomericSmiles=True))
                 setattr(entry, "_plain_smi", Chem.MolToSmiles(entry.frag_mol, isomericSmiles=False))
-            if getattr(entry, "_canon_smi") == target_smi or getattr(entry, "_plain_smi") == target_smi_plain:
+            canon = getattr(entry, "_canon_smi")
+            has_stereo = any(ch in canon for ch in ("@", "/", "\\"))
+            if canon == target_smi or (not has_stereo and getattr(entry, "_plain_smi") == target_smi_plain):
                 return entry
         return None
 
@@ -117,13 +119,14 @@ def _branch_to_star_mol(
     ir: ChemIR,
 ) -> Optional[Chem.Mol]:
     """Convert a single-attachment subgraph + parent dummy [*] into an RDKit Mol."""
+    from ..core.ir import _element_z
+
     rw = Chem.RWMol()
     star_idx = rw.AddAtom(Chem.Atom(0))
-    pt = Chem.GetPeriodicTable()
     id_to_idx: Dict[str, int] = {}
     for aid in sorted(branch_ids):
         air = amap[aid]
-        z = pt.GetAtomicNumber(air.element) if air.element not in ("*", "R", "X") else 0
+        z = _element_z(air.element)
         a = Chem.Atom(z)
         if air.charge:
             a.SetFormalCharge(int(air.charge))

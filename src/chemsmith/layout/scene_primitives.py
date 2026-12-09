@@ -5,6 +5,7 @@ from __future__ import annotations
 import math
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
+from ..core.ir import AtomIR, BondIR, ChemIR
 from ..core.rich_text import (
     estimate_spans_bbox,
     estimate_spans_width_height,
@@ -12,6 +13,7 @@ from ..core.rich_text import (
     parse_rich_text,
     resolve_atom_label_layout,
 )
+from .models import AssembledMolecule
 
 
 def _resolve_col(color_spec: Any, style: Dict[str, Any], default: int = 3) -> int:
@@ -238,6 +240,126 @@ def _find_bond_pair(mol: Any, bond_spec: Any) -> Optional[Tuple[str, str]]:
     return None
 
 
+def _find_atom_id(mol: Any, atom_key: str) -> Optional[str]:
+    """Resolve an explicit atom ID, scaffold role (C1..C6, O4, O5), or unique suffix inside an AssembledMolecule."""
+    if not atom_key:
+        return None
+    if atom_key in mol.nodes:
+        return atom_key
+    if atom_key in ("anomeric", "quaternary_anomeric", "C1", "C2", "C3", "C4", "C5", "C6", "O4", "O5"):
+        role_want = "C1" if atom_key in ("anomeric", "quaternary_anomeric") else atom_key
+        for mt in getattr(mol.ir, "motifs", []):
+            tid = mt.atom_map.get(role_want)
+            if tid and tid in mol.nodes:
+                return tid
+        if atom_key == "anomeric":
+            for k, nd in mol.nodes.items():
+                if nd.get("charge", 0) > 0:
+                    return k
+        from ..scaffolds import default_scaffold_registry
+        for _, sm in default_scaffold_registry().match_all(mol.ir):
+            tid = sm.atom_map.get(role_want)
+            if tid and tid in mol.nodes:
+                return tid
+    for k in mol.nodes:
+        if k == atom_key or k.endswith(f"_{atom_key}") or k.endswith(f".{atom_key}"):
+            return k
+    return None
+
+
+def attach_markush_pg_crossing(
+    mol: AssembledMolecule,
+    style: Dict[str, Any],
+    *,
+    label: str = "(OR)n",
+    bond: Tuple[str, str] = ("C4", "C3"),
+    length_bl: float = 1.25,
+    color_idx: int = 3,
+    side: str = "left",
+    dy_bl: float = 0.0,
+    tag: str = "0",
+) -> Optional[AssembledMolecule]:
+    """Build a separate crossing Markush protecting-group fragment across a ring bond (e.g. C4-C3) with bidirectional CrossingBonds."""
+    u_id = _find_atom_id(mol, str(bond[0]))
+    v_id = _find_atom_id(mol, str(bond[1]))
+    if not u_id or not v_id or u_id not in mol.nodes or v_id not in mol.nodes:
+        return None
+    target_bd = None
+    for bd in mol.bonds:
+        if {bd["b"], bd["e"]} == {u_id, v_id}:
+            target_bd = bd
+            break
+    if target_bd is None:
+        return None
+
+    bond_len = float(style.get("bond_length", 25.2))
+    seg_len = max(0.72, min(1.30, float(length_bl))) * bond_len
+    nu, nv = mol.nodes[u_id], mol.nodes[v_id]
+    mx = 0.5 * (float(nu["x"]) + float(nv["x"]))
+    my = 0.5 * (float(nu["y"]) + float(nv["y"])) + float(dy_bl) * bond_len
+
+    if str(side).lower() == "right":
+        out_x = mx + 0.62 * seg_len
+        in_x = mx - 0.38 * seg_len
+    else:
+        out_x = mx - 0.62 * seg_len
+        in_x = mx + 0.38 * seg_len
+
+    out_id = f"mpg_{tag}_out"
+    in_id = f"mpg_{tag}_in"
+    target_key = tuple(sorted((u_id, v_id)))
+    mpg_key = tuple(sorted((out_id, in_id)))
+    ck_t = list(target_bd.get("crosses_keys", []))
+    if mpg_key not in ck_t:
+        ck_t.append(mpg_key)
+    target_bd["crosses_keys"] = ck_t
+
+    ir_stub = ChemIR(
+        atoms=[AtomIR(out_id, "*", label=label), AtomIR(in_id, "C")],
+        bonds=[BondIR(f"b_mpg_{tag}", out_id, in_id)],
+    )
+    nodes_m = {
+        out_id: {
+            "id": out_id,
+            "element": 0,
+            "charge": 0,
+            "radical": 0,
+            "isotope": 0,
+            "x": out_x,
+            "y": my,
+            "node_type": "GenericNickname",
+            "custom_text": label,
+            "color_idx": int(color_idx),
+        },
+        in_id: {
+            "id": in_id,
+            "element": 6,
+            "charge": 0,
+            "radical": 0,
+            "isotope": 0,
+            "x": in_x,
+            "y": my,
+            "node_type": "Element",
+            "suppress_label": True,
+            "color_idx": int(color_idx),
+        },
+    }
+    bonds_m = [
+        {
+            "id": f"b_mpg_{tag}",
+            "b": out_id,
+            "e": in_id,
+            "order": 1.0,
+            "kind": "covalent",
+            "display": "",
+            "color_idx": int(color_idx),
+            "z_boost": 20,
+            "crosses_keys": [target_key],
+        }
+    ]
+    return AssembledMolecule(ir=ir_stub, nodes=nodes_m, bonds=bonds_m)
+
+
 def _resolve_anchor_point(
     ref: Any,
     asms: List[Any],
@@ -271,32 +393,11 @@ def _resolve_anchor_point(
                 if bp is not None:
                     o_id = bp[0] if mol.nodes[bp[0]].get("element") == 8 else bp[1]
                     return (mol.nodes[o_id]["x"] + dx, mol.nodes[o_id]["y"] + dy)
-            if aid and aid in mol.nodes:
-                nd = mol.nodes[aid]
-                return (nd["x"] + dx, nd["y"] + dy)
-            if aid in ("anomeric", "quaternary_anomeric", "C1", "C2", "C3", "C4", "C5", "C6", "O4", "O5"):
-                # Resolve via motif tags, auto-matched scaffolds, or charged/quat center adjacent to ring O
-                role_want = "C1" if aid in ("anomeric", "quaternary_anomeric") else aid
-                for mt in getattr(mol.ir, "motifs", []):
-                    tid = mt.atom_map.get(role_want)
-                    if tid and tid in mol.nodes:
-                        nd = mol.nodes[tid]
-                        return (nd["x"] + dx, nd["y"] + dy)
-                if aid == "anomeric":
-                    for k, nd in mol.nodes.items():
-                        if nd.get("charge", 0) > 0:
-                            return (nd["x"] + dx, nd["y"] + dy)
-                from ..scaffolds import default_scaffold_registry
-                for _, sm in default_scaffold_registry().match_all(mol.ir):
-                    tid = sm.atom_map.get(role_want)
-                    if tid and tid in mol.nodes:
-                        nd = mol.nodes[tid]
-                        return (nd["x"] + dx, nd["y"] + dy)
-            # Match fragment label prefix or suffix
             if aid:
-                for k, nd in mol.nodes.items():
-                    if k == aid or k.endswith(f"_{aid}") or k.endswith(f".{aid}"):
-                        return (nd["x"] + dx, nd["y"] + dy)
+                resolved_aid = _find_atom_id(mol, str(aid))
+                if resolved_aid and resolved_aid in mol.nodes:
+                    nd = mol.nodes[resolved_aid]
+                    return (nd["x"] + dx, nd["y"] + dy)
             b = mol.bbox(pad=0.0)
             edge = ref.get("anchor", "center")
             ax = 0.5 * (b[0] + b[2])
@@ -813,6 +914,48 @@ def apply_annotations(
                             "line_width": float(ann.get("line_width", 1.3)),
                         })
 
+        elif kind == "circled_charge":
+            mi = int(ann.get("mol", 0))
+            if 0 <= mi < len(asms):
+                mol = asms[mi]
+                aid = _find_atom_id(mol, str(ann.get("atom", "O5")))
+                if aid and aid in mol.nodes:
+                    nd = mol.nodes[aid]
+                    if ann.get("suppress_inline_charge", True):
+                        nd["suppress_inline_charge"] = True
+                    sign_s = str(ann.get("sign", "+")).strip()
+                    stype = "CircleMinus" if sign_s in ("-", "minus", "CircleMinus") else "CirclePlus"
+                    dx_c = float(ann.get("dx_bl", 0.45)) * bond_len
+                    dy_c = float(ann.get("dy_bl", -0.45)) * bond_len
+                    rad_pt = float(ann.get("radius", 10.5))
+                    ccol = _resolve_col(ann.get("color", "fg"), style, default=3)
+                    scene.graphics.append({
+                        "kind": "symbol",
+                        "symbol_type": stype,
+                        "center": (float(nd["x"]) + dx_c, float(nd["y"]) + dy_c),
+                        "radius": rad_pt,
+                        "color_idx": ccol,
+                    })
+
+        elif kind == "markush_pg":
+            mi = int(ann.get("mol", 0))
+            if 0 <= mi < len(asms):
+                mol = asms[mi]
+                bond_spec = tuple(ann.get("bond", ("C4", "C3")))
+                mpg_asm = attach_markush_pg_crossing(
+                    mol,
+                    style,
+                    label=str(ann.get("label", "(OR)n")),
+                    bond=(str(bond_spec[0]), str(bond_spec[1])) if len(bond_spec) >= 2 else ("C4", "C3"),
+                    length_bl=float(ann.get("length_bl", 1.25)),
+                    color_idx=_resolve_col(ann.get("color", "fg"), style, default=3),
+                    side=str(ann.get("side", "left")),
+                    dy_bl=float(ann.get("dy_bl", 0.0)),
+                    tag=f"{mi}_{len(scene.molecules)}",
+                )
+                if mpg_asm is not None:
+                    scene.molecules.append(mpg_asm)
+
 
 def build_optimization_table(
     table_spec: Dict[str, Any],
@@ -1278,6 +1421,72 @@ def apply_slide_header(
             "color_idx": _resolve_col(header_spec.get("title_color", "fg"), style, default=3),
             "face": 3,
             "size": t_sz,
+        })
+
+
+def apply_slide_frame(
+    scene: Any,
+    frame_spec: Any,
+    style: Dict[str, Any],
+    bond_len: float,
+    label_size: float,
+) -> None:
+    """Wrap scene inside a 16:9 PPT presentation locator frame (default 1281.0 x 715.5 pt Shadow border)."""
+    if not frame_spec:
+        return
+    if isinstance(frame_spec, dict):
+        preset = str(frame_spec.get("preset", "ppt_16_9")).lower()
+        target_w = float(frame_spec.get("width_pt", 1281.0 if preset in ("ppt_16_9", "16:9", "") else 1000.0))
+        target_h = float(frame_spec.get("height_pt", 715.5 if preset in ("ppt_16_9", "16:9", "") else 600.0))
+        border = bool(frame_spec.get("border", True))
+        shadow = bool(frame_spec.get("shadow", True))
+        shadow_size = int(frame_spec.get("shadow_size", 4))
+        bcol = _resolve_col(frame_spec.get("border_color", frame_spec.get("color", "frame_slate")), style, default=14)
+        lw_f = float(frame_spec.get("line_width", 1.6))
+        pad_pt = float(frame_spec.get("pad_pt", 36.0))
+        hdr_div = bool(frame_spec.get("header_divider", False))
+        hdr_div_y = frame_spec.get("header_divider_y_pt")
+    else:
+        target_w, target_h = 1281.0, 715.5
+        border, shadow, shadow_size = True, True, 4
+        bcol = _resolve_col("frame_slate", style, default=14)
+        lw_f, pad_pt = 1.6, 36.0
+        hdr_div, hdr_div_y = False, None
+
+    b = scene_bbox(scene, style, pad=0.0)
+    cw = b[2] - b[0]
+    ch = b[3] - b[1]
+    aspect = target_w / max(1.0, target_h)
+    fw = max(target_w, cw + 2.0 * pad_pt)
+    fh = max(target_h, ch + 2.0 * pad_pt, fw / aspect)
+    fw = max(fw, fh * aspect)
+    cx = 0.5 * (b[0] + b[2])
+    cy = 0.5 * (b[1] + b[3])
+    fx0 = cx - 0.5 * fw
+    fy0 = cy - 0.5 * fh
+    fx1 = fx0 + fw
+    fy1 = fy0 + fh
+
+    if border:
+        scene.frames.insert(0, {
+            "kind": "rect",
+            "x0": fx0,
+            "y0": fy0,
+            "x1": fx1,
+            "y1": fy1,
+            "color_idx": bcol,
+            "line_width": lw_f,
+            "rect_type": "Shadow" if shadow else "",
+            "shadow_size": shadow_size if shadow else 0,
+            "z_layer": -10,
+        })
+    if hdr_div or hdr_div_y is not None:
+        div_y = (fy0 + float(hdr_div_y)) if hdr_div_y is not None else (b[1] + 2.2 * label_size)
+        scene.dividers.append({
+            "p1": (fx0, div_y),
+            "p2": (fx1, div_y),
+            "color_idx": _resolve_col("fg", style, default=3),
+            "line_width": float(style.get("line_width", 1.59)),
         })
 
 

@@ -41,7 +41,7 @@ def render_preview(
 
     if emit_png:
         dst_png = Path(out_png) if out_png is not None else anchor.with_suffix(".png")
-        if exact and not isinstance(source, AssembledScene):
+        if exact and anchor.is_file():
             ext_res = run_external_exact_render(anchor, dst_png)
             if ext_res.get("ok"):
                 png_path = Path(ext_res["path"])

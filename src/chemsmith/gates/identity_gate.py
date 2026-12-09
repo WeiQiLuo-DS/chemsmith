@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import Counter
 import math
 import xml.etree.ElementTree as ET
 from pathlib import Path
@@ -10,9 +11,28 @@ from typing import Any, Dict, List, Optional, Set, Tuple
 from rdkit import Chem
 from rdkit.Geometry import Point3D
 
-from ..core.ir import ChemIR, _perm_parity
+from ..core.ir import ChemIR, _element_z, _perm_parity
 from ..scaffolds.furanose_haworth import FuranoseHaworthPlugin
 from ..scaffolds.pyranose_chair import PyranoseChairPlugin
+
+
+def _parse_radical(raw: Optional[str]) -> int:
+    s = str(raw or "").strip().lower()
+    if s == "doublet":
+        return 1
+    if s in ("triplet", "singlet", "diradical"):
+        return 2
+    return 0
+
+
+def _collect_fragments(container: ET.Element) -> List[ET.Element]:
+    frags: List[ET.Element] = []
+    for ch in container:
+        if ch.tag == "fragment":
+            frags.append(ch)
+        elif ch.tag == "group":
+            frags.extend(_collect_fragments(ch))
+    return frags
 
 
 def _parse_xy(p_str: Optional[str]) -> Tuple[float, float]:
@@ -78,7 +98,7 @@ def _extract_expanded_graph(
                                         "element": int(sc.attrib.get("Element", "6")),
                                         "charge": int(sc.attrib.get("Charge", "0")),
                                         "isotope": int(sc.attrib["Isotope"]) if "Isotope" in sc.attrib else None,
-                                        "radical": 1 if sc.attrib.get("Radical") == "Doublet" else 0,
+                                        "radical": _parse_radical(sc.attrib.get("Radical")),
                                         "custom_text": None,
                                         "frag_idx": frag_idx,
                                     }
@@ -117,7 +137,7 @@ def _extract_expanded_graph(
                     "element": 0 if nt == "GenericNickname" or custom_txt else int(child.attrib.get("Element", "6")),
                     "charge": int(child.attrib.get("Charge", "0")),
                     "isotope": int(child.attrib["Isotope"]) if "Isotope" in child.attrib else None,
-                    "radical": 1 if child.attrib.get("Radical") == "Doublet" else 0,
+                    "radical": _parse_radical(child.attrib.get("Radical")),
                     "custom_text": custom_txt,
                     "frag_idx": frag_idx,
                 }
@@ -133,7 +153,7 @@ def _extract_expanded_graph(
     page = root.find("page")
     if page is None:
         return nodes, bonds, []
-    top_frags = list(page.findall("fragment"))
+    top_frags = _collect_fragments(page)
     for fidx, frag in enumerate(top_frags):
         walk_fragment(frag, fidx)
 
@@ -253,15 +273,13 @@ def _chiral_tag_from_star(
     return mol.GetAtomWithIdx(c_idx).GetChiralTag(), added_h
 
 
-def run_identity_gate(
-    cdxml_path: str | Path,
+def _verify_subgraph(
+    nodes: Dict[str, Dict[str, Any]],
+    bonds: List[Dict[str, Any]],
+    pending_stitches: List[Tuple[str, str, str]],
     expected_ir: ChemIR,
-    ball_stitch_info: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
-    """Independent Gate 1: re-read disk CDXML, expand Fragment/ball, lift 3D, check InChIKey."""
-    path = Path(cdxml_path)
-    nodes, bonds, pending_stitches = _extract_expanded_graph(path, ball_stitch_info=ball_stitch_info)
-
+    """Verify an extracted graph subgraph against expected ChemIR."""
     # Non-closed-shell topology/conservation gate (organometallics, radicals, generic R groups)
     if expected_ir.has_non_closed_shell_features():
         exp_has_explicit_h = any(a.element == "H" for a in expected_ir.atoms)
@@ -272,20 +290,76 @@ def run_identity_gate(
             disp_h_ids = {nid for nid, nd in nodes.items() if nd.get("element") == 1}
             eff_nodes = {nid: nd for nid, nd in nodes.items() if nid not in disp_h_ids}
             eff_bonds = [b for b in bonds if b["b"] not in disp_h_ids and b["e"] not in disp_h_ids]
-        exp_counts = expected_ir.identity.get("atom_counts", {})
+
         pt = Chem.GetPeriodicTable()
-        act_counts: Dict[str, int] = {}
-        for nd in eff_nodes.values():
-            el = nd["element"]
-            sym = nd.get("custom_text") or (pt.GetElementSymbol(el) if el > 0 else "R")
-            act_counts[sym] = act_counts.get(sym, 0) + 1
-        ok = len(eff_nodes) == len(expected_ir.atoms) and len(eff_bonds) == len(expected_ir.bonds)
+        _generic_syms = {"*", "R", "X", "Ar", "M", "L", "PG", "LG", "Nu", "E"}
+
+        def _exp_sym(a) -> str:
+            z = _element_z(a.element)
+            if z <= 0 or str(a.element).strip() in _generic_syms:
+                return "*"
+            return pt.GetElementSymbol(z)
+
+        def _act_sym(nd: Dict[str, Any]) -> str:
+            el = int(nd.get("element", 0))
+            if el <= 0:
+                return "*"
+            return pt.GetElementSymbol(el)
+
+        exp_sym_by_id = {a.id: _exp_sym(a) for a in expected_ir.atoms}
+        act_sym_by_id = {nid: _act_sym(nd) for nid, nd in eff_nodes.items()}
+
+        exp_counts = Counter(exp_sym_by_id.values())
+        act_counts = Counter(act_sym_by_id.values())
+
+        exp_chg = sum(int(a.charge) for a in expected_ir.atoms)
+        act_chg = sum(int(nd.get("charge", 0) or 0) for nd in eff_nodes.values())
+        # CDXML DTD Radical enum caps at Triplet/Diradical (2), so normalize >=2 to 2 when comparing roundtrip states
+        exp_rad = sum(min(2, int(a.radical)) for a in expected_ir.atoms)
+        act_rad = sum(min(2, int(nd.get("radical", 0) or 0)) for nd in eff_nodes.values())
+
+        exp_adj: Dict[str, List[str]] = {a.id: [] for a in expected_ir.atoms}
+        for eb in expected_ir.bonds:
+            if eb.a in exp_adj and eb.b in exp_adj:
+                exp_adj[eb.a].append(exp_sym_by_id[eb.b])
+                exp_adj[eb.b].append(exp_sym_by_id[eb.a])
+
+        act_adj: Dict[str, List[str]] = {nid: [] for nid in eff_nodes}
+        for ab in eff_bonds:
+            if ab["b"] in act_adj and ab["e"] in act_adj:
+                act_adj[ab["b"]].append(act_sym_by_id[ab["e"]])
+                act_adj[ab["e"]].append(act_sym_by_id[ab["b"]])
+
+        exp_sigs = Counter(
+            (exp_sym_by_id[a.id], int(a.charge), min(2, int(a.radical)), tuple(sorted(exp_adj[a.id])))
+            for a in expected_ir.atoms
+        )
+        act_sigs = Counter(
+            (act_sym_by_id[nid], int(nd.get("charge", 0) or 0), min(2, int(nd.get("radical", 0) or 0)), tuple(sorted(act_adj[nid])))
+            for nid, nd in eff_nodes.items()
+        )
+
+        errors: List[str] = []
+        if len(eff_nodes) != len(expected_ir.atoms) or len(eff_bonds) != len(expected_ir.bonds):
+            errors.append(
+                f"Graph size mismatch: got ({len(eff_nodes)} nodes, {len(eff_bonds)} bonds) "
+                f"vs expected ({len(expected_ir.atoms)}, {len(expected_ir.bonds)})"
+            )
+        if exp_counts != act_counts:
+            errors.append(f"Element count mismatch: got {dict(act_counts)} vs expected {dict(exp_counts)}")
+        if exp_chg != act_chg:
+            errors.append(f"Net charge mismatch: got {act_chg} vs expected {exp_chg}")
+        if exp_rad != act_rad:
+            errors.append(f"Radical electron mismatch: got {act_rad} vs expected {exp_rad}")
+        if exp_sigs != act_sigs:
+            errors.append("Per-atom connectivity/state signature mismatch")
+
         return {
-            "ok": ok,
+            "ok": len(errors) == 0,
             "mode": "non_closed_shell",
-            "expected_counts": exp_counts,
-            "actual_counts": act_counts,
-            "errors": [] if ok else [f"Graph size mismatch: got ({len(eff_nodes)} nodes, {len(eff_bonds)} bonds) vs expected ({len(expected_ir.atoms)}, {len(expected_ir.bonds)})"],
+            "expected_counts": dict(exp_counts),
+            "actual_counts": dict(act_counts),
+            "errors": errors,
         }
 
     # 1. Detect scaffold rings on disk graph and obtain exact 3D stars
@@ -447,3 +521,24 @@ def run_identity_gate(
         "scaffold_centers_lifted": sorted(stars.keys()),
         "errors": errors,
     }
+
+
+def run_identity_gate(
+    cdxml_path: str | Path,
+    expected_ir: ChemIR,
+    ball_stitch_info: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """Independent Gate 1: re-read disk CDXML, expand Fragment/ball, lift 3D, check InChIKey."""
+    path = Path(cdxml_path)
+    nodes, bonds, pending_stitches = _extract_expanded_graph(path, ball_stitch_info=ball_stitch_info)
+
+    frag_indices = sorted({int(nd.get("frag_idx", 0)) for nd in nodes.values()})
+    if not pending_stitches and len(frag_indices) > 1 and len(nodes) > len(expected_ir.atoms):
+        for fidx in frag_indices:
+            sub_nodes = {nid: nd for nid, nd in nodes.items() if int(nd.get("frag_idx", 0)) == fidx}
+            sub_bonds = [b for b in bonds if b["b"] in sub_nodes and b["e"] in sub_nodes]
+            res = _verify_subgraph(sub_nodes, sub_bonds, [], expected_ir)
+            if res.get("ok"):
+                return {**res, "matched_fragment_index": fidx}
+
+    return _verify_subgraph(nodes, bonds, pending_stitches, expected_ir)

@@ -83,6 +83,13 @@ def _split_greek(text: str, font_id: int, size: float, face: int, color_idx: int
     return out
 
 
+_SKIP_CHEM_TOKENS = re.compile(
+    r"^(?:sp[123]|SN[12]|E[12](?:cb)?|pH\d+|pKa\d*|Cat\d+|No\d+|Entry\d*|Fig\d*|Scheme\d*|GM\d+|Neu5Ac|[CON]\d+\*?)$"
+)
+
+_CHEM_TOKEN_RE = re.compile(r"[A-Za-z0-9()=\u00b7*\-]+")
+
+
 def _auto_chem_subscripts(
     text: str,
     font_id: int,
@@ -91,39 +98,69 @@ def _auto_chem_subscripts(
     color_idx: int,
     symbol_font_id: int,
 ) -> List[Dict[str, Any]]:
-    """Detect stoichiometric formula subscripts (CF3, H2O, Et3N, (EtO)2) without mangling C2/C6/5a/85%."""
+    """Detect stoichiometric formula subscripts cleanly without mangling locants (C1*, O5), sp2, SN2, pH7, 4C1, or 5a."""
     if not text:
         return []
     out: List[Dict[str, Any]] = []
-    # Match digit blocks inside chemical words (2+ preceding letters, ) + digits, H/N/O/F + digits before element/end)
-    pat = re.compile(
-        r"(?:(?<=\))|(?<=[A-Za-z]{2})|(?<=[HNOSF](?=\d))|(?<=C(?=\d[A-Z])))(\d+)(?![A-Za-z]{0,2}[0-9%]|h\b|M\b|eq|equiv|%|Å|°)"
-    )
+    sub_ranges: List[Tuple[int, int]] = []
+
+    for tm in _CHEM_TOKEN_RE.finditer(text):
+        tok_raw = tm.group(0)
+        base_off = tm.start()
+        # Process hyphen-separated segments (e.g. "O5-lone-pair", "CH2Cl2-solv") or "=" subparts ("CH=N2")
+        for sm in re.finditer(r"[^=\-]+", tok_raw):
+            seg = sm.group(0)
+            seg_off = base_off + sm.start()
+            tail_after_seg = text[seg_off + len(seg):]
+            if not seg or seg[0].isdigit() or not any(ch.isdigit() for ch in seg):
+                continue
+            if _SKIP_CHEM_TOKENS.match(seg):
+                # Exception: N3 (azide) or N2 after '=' (CH=N2), or O2/N2 standalone gas (not O2-Ac / O2-lone-pair)
+                is_eq_diazo = seg_off > 0 and text[seg_off - 1] == "=" and seg in ("N2", "CH2", "O2")
+                is_azide = seg == "N3"
+                is_diatomic_gas = seg in ("O2", "N2") and not tail_after_seg.startswith("-")
+                if not (is_eq_diazo or is_azide or is_diatomic_gas):
+                    continue
+            # Also skip single-capital-letter + digit (like F1, S1, P1, H1) unless it is a valid halogen/gas (H2, F2, I2, N2, N3, O2)
+            if re.match(r"^[A-Z]\d+$", seg) and seg not in ("H2", "F2", "I2", "N2", "N3", "O2"):
+                continue
+            # Inside formula token (e.g. K2CO3, B2pin2, I2, Br2, Cl2, C12H22O11, CH2Cl2, (CHOAc)2CH2OAc):
+            for dm in re.finditer(
+                r"(?:(?<=\))|(?<=[A-Z][a-z])|(?<=[A-Z])|(?<=pin)|(?<=Ar)|(?<=Alk))(\d+)",
+                seg,
+            ):
+                d_s, d_e = dm.span(1)
+                if d_s == 0:
+                    continue
+                after_d = seg[d_e:]
+                full_tail = text[seg_off + d_e:]
+                if re.match(r"^(?:h\b|M\b|eq|equiv|%|Å|°)", full_tail):
+                    continue
+                # Avoid subscripting if preceded by lowercase non-element suffix other than formula substituents (pin, Me, Et, Bu, Ph, Bn, Ac, Bz, Ts, Ms)
+                if d_s >= 2 and seg[d_s - 1].islower():
+                    pre2 = seg[max(0, d_s - 2):d_s]
+                    if not (
+                        pre2 in ("Cl", "Br", "Si", "Al", "Pd", "Pt", "Rh", "Ru", "Ir", "Ni", "Cu", "Zn", "Li", "Na", "Cs", "Fe", "Co", "Mn", "Mg", "Ca", "Sn", "Se", "Te", "Ge", "As", "Au", "Ag", "Hg", "Me", "Et", "Bu", "Ph", "Bn", "Ac", "Bz", "Ts", "Ms", "Ns", "Tf", "CF", "BF")
+                        or seg[:d_s].endswith("pin")
+                    ):
+                        continue
+                # Must be followed by end, upper, ')', 'pin', or '*'
+                if after_d and not (after_d[0].isupper() or after_d[0] in (")", "*", "·", "\u00b7") or after_d.startswith("pin")):
+                    continue
+                sub_ranges.append((seg_off + d_s, seg_off + d_e))
+
     pos = 0
-    for m in pat.finditer(text):
-        # Avoid subscripting C1..C9 site markers or compound labels like 5a or 'H2' when part of '5a'
-        start, end = m.span(1)
-        tail = text[end:]
-        head = text[:start]
-        if head.endswith(("Entry ", "Fig. ", "Scheme ", "Neu", "GM")) or re.search(r"(?:^|[^A-Za-z])C$", head):
-            if head.endswith(("Neu", "GM")) or not (tail and tail[0].isupper()):
-                continue
-        if tail.startswith((".", " ", "h", "M", "%", "Å", "°")) and len(head) == 1 and head == "C":
-            continue
-        if re.match(r"^[a-g]\b", tail):
-            # e.g. 5a, 5b when preceded by nothing; check head
-            if not head or not head[-1].isalpha():
-                continue
-        if start > pos:
-            out.extend(_split_greek(text[pos:start], font_id, size, face, color_idx, symbol_font_id))
+    for s0, s1 in sub_ranges:
+        if s0 > pos:
+            out.extend(_split_greek(text[pos:s0], font_id, size, face, color_idx, symbol_font_id))
         out.append({
-            "text": m.group(1),
+            "text": text[s0:s1],
             "font": font_id,
             "size": size,
             "face": face | 32,
             "color_idx": color_idx,
         })
-        pos = end
+        pos = s1
     if pos < len(text):
         out.extend(_split_greek(text[pos:], font_id, size, face, color_idx, symbol_font_id))
     return out
@@ -203,9 +240,9 @@ def parse_rich_text(
                     walk(s[i + 2:end], cur_face | 1, cur_col)
                     i = end + 2
                     continue
-            if s[i] == "*":
+            if s[i] == "*" and (i == 0 or not s[i - 1].isalnum()):
                 end = s.find("*", i + 1)
-                if end != -1 and end > i + 1:
+                if end != -1 and end > i + 1 and s[i + 1] != " " and s[end - 1] != " ":
                     emit_plain("".join(plain), cur_face, cur_col)
                     plain.clear()
                     walk(s[i + 1:end], cur_face | 2, cur_col)
@@ -232,8 +269,12 @@ def parse_rich_text(
                 if end != -1:
                     emit_plain("".join(plain), cur_face, cur_col)
                     plain.clear()
-                    sym_txt = s[i + 5:end]
-                    sym_txt = "".join(_UNICODE_GREEK_TO_SYMBOL.get(ch, ch) for ch in sym_txt)
+                    sym_raw = s[i + 5:end]
+                    _sym_macros = {"->": "\xae", "<-": "\xac", "<->": "\xab"}
+                    sym_txt = _sym_macros.get(
+                        sym_raw.strip(),
+                        "".join(_UNICODE_GREEK_TO_SYMBOL.get(ch, ch) for ch in sym_raw),
+                    )
                     spans.append({
                         "text": sym_txt,
                         "font": symbol_font_id,
@@ -390,7 +431,7 @@ def resolve_atom_label_layout(
     label_size: float = 14.0,
 ) -> Tuple[str, str, float, float]:
     """Compute (display_text, justification, tx, ty) for an atom/GenericNickname label."""
-    shown_lbl = str(node.get("custom_text") or node.get("explicit_label") or "")
+    shown_lbl = str(node.get("custom_text") or node.get("explicit_label") or ("H" if int(node.get("element", 6)) == 1 else ""))
     x = float(node["x"])
     y = float(node["y"])
     dx_bond = (x - (sum(nbr_xs) / len(nbr_xs))) if nbr_xs else 0.0
@@ -411,6 +452,9 @@ def resolve_atom_label_layout(
 
 SYMBOL_ASCII_TO_UNICODE: Dict[str, str] = {v: k for k, v in _UNICODE_GREEK_TO_SYMBOL.items()}
 SYMBOL_ASCII_TO_UNICODE.update({
+    "\xae": "→",
+    "\xac": "←",
+    "\xab": "↔",
     "\xb0": "°",
     "\xb1": "±",
     "\xa3": "≤",

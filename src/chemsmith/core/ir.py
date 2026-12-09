@@ -52,6 +52,7 @@ class BondIR:
     b: str
     kind: str = "covalent"  # covalent | dative | partial | hbond | ionic
     order: float = 1.0
+    double_position: Optional[str] = None  # Center | Left | Right
 
 
 @dataclass
@@ -149,6 +150,7 @@ class DisplayIntent:
     layout_policy: Optional[str] = None
     highlights: List[Dict[str, Any]] = field(default_factory=list)
     annotations: List[Dict[str, Any]] = field(default_factory=list)
+    face_toward: List[Dict[str, Any]] = field(default_factory=list)
     scene: Dict[str, Any] = field(default_factory=lambda: {"kind": "single", "per_row": 4, "arrows": []})
 
     @classmethod
@@ -163,6 +165,7 @@ class DisplayIntent:
             layout_policy=data.get("layout_policy"),
             highlights=list(data.get("highlights", [])),
             annotations=list(data.get("annotations", [])),
+            face_toward=list(data.get("face_toward", [])),
             scene=dict(data.get("scene", {"kind": "single", "per_row": 4, "arrows": []})),
         )
 

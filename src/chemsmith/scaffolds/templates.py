@@ -255,7 +255,7 @@ def get_pyranose_template(
     glycal: bool = False,
     oxocarbenium: bool = False,
 ) -> RingTemplate:
-    """Resolve canonical 6-membered carbohydrate ring template cleanly from flags."""
+    """Resolve canonical 6-membered carbohydrate ring template cleanly from flags (5C2 uses 4C1-like chair)."""
     conf = (conformer or "4C1").upper()
     is_inv = conf in ("1C4", "2C5", "5H4", "3H4")
     if oxocarbenium or conf in ("4H3", "3H4"):

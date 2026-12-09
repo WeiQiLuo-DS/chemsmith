@@ -230,7 +230,7 @@ def chair_exo_lobes(
     glycal: bool = False,
     oxocarbenium: bool = False,
 ) -> Dict[str, Dict[str, Tuple[Tuple[float, ...], float, bool]]]:
-    is_1c4 = conformer in ("1C4", "2C5", "5H4")
+    is_1c4 = conformer in ("1C4", "2C5", "5H4", "3H4")
     is_xflip = view == "x_flip"
     if glycal:
         if is_xflip:
@@ -642,7 +642,7 @@ class PyranoseChairPlugin:
         options = options or {}
         conformer = str(options.get("conformer", match.params.get("conformer", "4C1")))
         view = str(options.get("view", match.params.get("view", "default")))
-        is_1c4 = conformer in ("1C4", "2C5", "5H4")
+        is_1c4 = conformer in ("1C4", "2C5", "5H4", "3H4")
         is_xflip = view == "x_flip"
 
         amap = match.atom_map
@@ -745,7 +745,56 @@ class PyranoseChairPlugin:
             rk_idx = ("O5", "C1", "C2", "C3", "C4", "C5").index(role)
             p_prev_xy = coords[amap[("O5", "C1", "C2", "C3", "C4", "C5")[(rk_idx - 1) % 6]]]
             p_next_xy = coords[amap[("O5", "C1", "C2", "C3", "C4", "C5")[(rk_idx + 1) % 6]]]
+            # Check for 3- or 4-membered spiro ring on this vertex (e.g. C1 diazirine/epoxide)
+            spiro_placed: Set[str] = set()
+            if len(nbs) == 2 and cid not in sp2_ring_atoms:
+                na, nb_s = nbs[0], nbs[1]
+                nbs_a = set(ir.neighbor_ids(na)) - {cid}
+                nbs_b = set(ir.neighbor_ids(nb_s)) - {cid}
+                is_spiro_3 = nb_s in nbs_a
+                is_spiro_4 = (not is_spiro_3) and any((x not in ring_ids) and (x in nbs_b) for x in nbs_a)
+                if is_spiro_3 or is_spiro_4:
+                    if role == "C1":
+                        bis_deg = 0.5 * (lobes_table["C1"]["up"][0][0] + lobes_table["C1"]["down"][0][0])
+                    else:
+                        v1_s = (p_prev_xy[0] - cxy[0], p_prev_xy[1] - cxy[1])
+                        v2_s = (p_next_xy[0] - cxy[0], p_next_xy[1] - cxy[1])
+                        n1_s = math.hypot(*v1_s) or 1.0
+                        n2_s = math.hypot(*v2_s) or 1.0
+                        bis_deg = math.degrees(math.atan2(-(v1_s[1] / n1_s + v2_s[1] / n2_s), -(v1_s[0] / n1_s + v2_s[0] / n2_s)))
+                    half_ang = 30.0 if is_spiro_3 else 45.0
+                    up_a = bool(exo_up_map.get(na, True))
+                    up_b = bool(exo_up_map.get(nb_s, False))
+                    if up_a == up_b:
+                        ordered_sp = (na, nb_s)
+                        angs_sp = (bis_deg - half_ang, bis_deg + half_ang)
+                    elif up_a:
+                        ordered_sp = (na, nb_s)
+                        angs_sp = (bis_deg - half_ang, bis_deg + half_ang)
+                    else:
+                        ordered_sp = (nb_s, na)
+                        angs_sp = (bis_deg - half_ang, bis_deg + half_ang)
+                    for sp_n, sp_ang in zip(ordered_sp, angs_sp):
+                        uv_s = _unit_vec(sp_ang)
+                        sxy_s = (cxy[0] + uv_s[0] * bond_len, cxy[1] + uv_s[1] * bond_len)
+                        coords[sp_n] = sxy_s
+                        spiro_placed.add(sp_n)
+                        exocyclic_sites.append(
+                            ExocyclicSite(
+                                core_atom_id=cid,
+                                sub_atom_id=sp_n,
+                                core_xy=cxy,
+                                sub_xy=sxy_s,
+                                dir_vec=uv_s,
+                                length_bl=1.0,
+                                is_up=exo_up_map.get(sp_n),
+                                display="",
+                            )
+                        )
+
             for nb in nbs:
+                if nb in spiro_placed:
+                    continue
                 if cid in sp2_ring_atoms or b_ord_map.get((cid, nb), 1.0) >= 2.0:
                     # Planar sp2 substituent along outward bisector
                     v1 = (p_prev_xy[0] - cxy[0], p_prev_xy[1] - cxy[1])

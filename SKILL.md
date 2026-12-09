@@ -82,17 +82,20 @@ scene:
 ### Key `DisplayIntent` Presentation Knobs
 - `orientations.<match_id>`:
   - `view`: `"default"` | `"x_flip"` | `"left_anomer"` | `"envelope_330"` | `"haworth"`
-  - `conformer`: `"4C1"` | `"1C4"` | `"4H5"` | `"5H4"` | `"4H3"` | `"3H4"`
+  - `conformer`: `"4C1"` | `"1C4"` | `"5C2"` | `"2C5"` | `"4H5"` | `"5H4"` | `"4H3"` | `"3H4"`
   - `anomeric_bond_style`: `"auto"` | `"stereo"` | `"plain"` | `"wavy"`
+- `face_toward`: `[{"from": "<atom_or_role>", "to": "<atom_or_role>"}]` pre-organizes flexible substituents toward a target site cleanly at `1.000 BL` without collisions.
 - `balls`: Replace an intact sugar/substituent subgraph with a shaded sphere (`label`, `color: "ball_pink"|"ball_blue"`, `cut_style: "R"|"wavy"`, `legend_symbol: "="|"≡"`, `legend_box: true|false`).
 - `highlights`: Highlight bonds or semantic atom sites (`semantic: "anomeric_h" | "quaternary_branch" | "group:<label>"`, or `style: "halo"`).
-- `annotations`: `orbital_2p`, `noesy`, `curved_arrow`, `steric_shield`, `attack_arrow`, `bracket` / `pair_bracket`, `pi_coord`, `electron_push`, `ring_circle`.
+- `annotations`: `orbital_2p`, `noesy`, `curved_arrow`, `steric_shield`, `attack_arrow`, `bracket` / `pair_bracket`, `pi_coord`, `electron_push`, `ring_circle`, `circled_charge` (`O5` `CirclePlus`/`CircleMinus`), `markush_pg` (`(OR)n—` across `C4-C3` with `CrossingBonds`).
 - `scene.arrows[].style`: `"solid"` | `"equilibrium"` (`⇌` dual opposing half-barbs) | `"dashed"` | `"retrosynthetic"` | `"hollow"` | `"no_go"` | `"continuum"`.
+- `scene.align` (`kind: reaction` / `divergent`): `"bbox_center"` (default) | `"ring_center"`; `scene.branch_style` (`kind: divergent`): `"fork"` | `"y_fork"` (symmetric orthogonal bus) | `"bracket"`; `scene.slide_frame`: `"ppt_16_9"` (`1281 x 715.5 pt` Shadow frame) or dict.
+- Rich text & CDXML: `{sym:->}` / `{sym:<-}` / `{sym:<->}` emit clean Symbol arrows in `.cdxml`; `style_pack` override `emit_radical_electron_graphics: false` avoids duplicate electron dots in desktop ChemDraw; `BondIR(..., double_position="Center"|"Left"|"Right")` controls non-ring double-bond alignment.
 
 ## 3. Practical Chemical Rules
 - Always keep real stereocenters `@`/`@@` and explicit alkene `E`/`Z` bonds (`/` `\`) in input SMILES whenever true chiral/geometric purity is intended (`anomeric_bond_style="wavy"` is reserved for explicitly racemic/anomeric mixtures).
 - Use `BondIR(..., kind="partial")` or `kind="hbond"` in `ChemIR` for cyclic transition-state dashed bonds (`[C···Br···C]‡`, `[C···NR2···C]‡`, HAT `[C···H···N]‡`).
-- `60` built-in organic/ligand/sugar protecting-group abbreviations fold automatically cleanly (incl. `NHTs`, `NHNs`, `NHMs`, `NHCbz`, `NPhth`, `NHBoc`, `OTs`, `OMs`, `OTf`, `PPh3`, `OCF3`, `SCF3`, `SF5`, `Bpin`, `OBn`, `OBz`, `OAc`, ...).
+- `68` built-in organic/ligand/sugar protecting-group abbreviations fold automatically cleanly (incl. `Ac`, `Bz`, `TBS`, `PMB`, `Boc`, `Fmoc`, `Tf`, `NHTs`, `NHNs`, `NHMs`, `NHCbz`, `NPhth`, `NHBoc`, `OTs`, `OMs`, `OTf`, `PPh3`, `OCF3`, `SCF3`, `SF5`, `Bpin`, `OBn`, `OBz`, `OAc`, ...).
 - Never hand-write raw Unicode Greek (`α`, `β`, `Δ`) inside `.cdxml`; ChemSmith automatically encodes Greek as Symbol `font="7"` ASCII in `.cdxml` while rendering crisp Unicode Greek inside `.svg` and `.png`.
 - Use `chemsmith render recipe.yml` or `chem_draw` and check `result["ok"] == True` before delivering figures.
 - Before rendering plain-language requests, summarize the molecular formula and key stereocenters for user confirmation, and show the final `.png` for visual verification.

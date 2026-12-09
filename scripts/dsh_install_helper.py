@@ -69,7 +69,7 @@ def _yaml_single_quote(value: str) -> str:
 
 
 def _build_managed_block(python_path: Path) -> str:
-    cmd_yaml = _yaml_single_quote(str(python_path.resolve()))
+    cmd_yaml = _yaml_single_quote(os.path.abspath(str(python_path)))
     return "\n".join([
         BEGIN_MARKER,
         "- insert:",

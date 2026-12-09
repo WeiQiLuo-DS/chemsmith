@@ -6,7 +6,34 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+if (Get-Variable -Name PSNativeCommandUseErrorActionPreference -ErrorAction SilentlyContinue) {
+    $PSNativeCommandUseErrorActionPreference = $false
+}
 $RepoRoot = $PSScriptRoot
+
+function Invoke-Native {
+    param(
+        [string]$Exe,
+        [string[]]$ArgList,
+        [switch]$Quiet,
+        [string]$FailMessage = ""
+    )
+    $prevEap = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    try {
+        if ($Quiet) {
+            $null = & $Exe @ArgList 2>&1
+        } else {
+            & $Exe @ArgList
+        }
+        $script:LastNativeExit = [int]$LASTEXITCODE
+    } finally {
+        $ErrorActionPreference = $prevEap
+    }
+    if ($FailMessage -and ($script:LastNativeExit -ne 0)) {
+        throw "$FailMessage (exit code $script:LastNativeExit)"
+    }
+}
 
 if (-not $DshHome) {
     if ($env:DSH_HOME) {
@@ -23,6 +50,8 @@ function Test-PythonCandidate {
         [string[]]$PrefixArgs = @()
     )
     if (-not $Exe) { return $null }
+    $prevEap = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
     try {
         $cmd = Get-Command $Exe -ErrorAction SilentlyContinue
         $resolved = if ($cmd) { $cmd.Source } elseif (Test-Path $Exe) { (Resolve-Path $Exe).Path } else { $null }
@@ -36,6 +65,8 @@ function Test-PythonCandidate {
         }
     } catch {
         return $null
+    } finally {
+        $ErrorActionPreference = $prevEap
     }
     return $null
 }
@@ -69,8 +100,15 @@ if (-not $BasePy) {
 Write-Output "[chemsmith] Using Python: $BasePy"
 
 $HelperSrc = Join-Path $RepoRoot "scripts\dsh_install_helper.py"
-$ProfileLines = & $BasePy -X utf8 $HelperSrc resolve-profiles --dsh-home $DshHome
-if ($LASTEXITCODE -ne 0) {
+$prevEapProf = $ErrorActionPreference
+$ErrorActionPreference = "Continue"
+try {
+    $ProfileLines = & $BasePy -X utf8 $HelperSrc resolve-profiles --dsh-home $DshHome 2>$null
+    $ProfExit = [int]$LASTEXITCODE
+} finally {
+    $ErrorActionPreference = $prevEapProf
+}
+if ($ProfExit -ne 0) {
     Write-Error "Failed to locate an initialized DSH profile under $DshHome. Launch DSH Desktop once first."
     exit 1
 }
@@ -90,22 +128,20 @@ if (-not $SkipPip) {
     $VenvPy = Join-Path $TargetVenv "Scripts\python.exe"
     if (-not (Test-Path $VenvPy)) {
         Write-Output "[chemsmith] Creating virtual environment at $TargetVenv ..."
-        & $BasePy -m venv $TargetVenv
-        if ($LASTEXITCODE -ne 0) { throw "venv creation failed" }
+        Invoke-Native -Exe $BasePy -ArgList @("-m", "venv", $TargetVenv) -FailMessage "venv creation failed"
     }
     $RuntimePy = (Resolve-Path $VenvPy).Path
 
     Push-Location $RepoRoot
     try {
-        & $RuntimePy -X utf8 -c "import rdkit, PIL, yaml, mcp" 2>$null
-        if ($LASTEXITCODE -eq 0) {
+        Invoke-Native -Exe $RuntimePy -ArgList @("-X", "utf8", "-c", "import rdkit, PIL, yaml, mcp") -Quiet
+        if ($script:LastNativeExit -eq 0) {
             Write-Output "[chemsmith] Required packages already present; installing chemsmith offline..."
-            & $RuntimePy -X utf8 -m pip install --no-deps --no-build-isolation --no-warn-script-location "."
-            if ($LASTEXITCODE -ne 0) { throw "offline pip install failed" }
+            Invoke-Native -Exe $RuntimePy -ArgList @("-X", "utf8", "-m", "pip", "install", "--no-deps", "--no-build-isolation", "--no-warn-script-location", ".") -FailMessage "offline pip install failed"
         } else {
             Write-Output "[chemsmith] Installing chemsmith[all] (RDKit, Pillow, PyYAML, MCP)..."
-            & $RuntimePy -X utf8 -m pip install --upgrade --no-warn-script-location --progress-bar off --timeout 25 --retries 1 ".[all]"
-            if ($LASTEXITCODE -ne 0) {
+            Invoke-Native -Exe $RuntimePy -ArgList @("-X", "utf8", "-m", "pip", "install", "--upgrade", "--no-warn-script-location", "--progress-bar", "off", "--timeout", "25", "--retries", "1", ".[all]")
+            if ($script:LastNativeExit -ne 0) {
                 $proxyKeys = @("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy", "NO_PROXY", "no_proxy")
                 $savedProxy = @{}
                 foreach ($pk in $proxyKeys) {
@@ -120,13 +156,10 @@ if (-not $SkipPip) {
                     Set-Item "Env:no_proxy" "pypi.tuna.tsinghua.edu.cn,mirrors.aliyun.com"
 
                     Write-Output "[chemsmith] Default PyPI failed or timed out; retrying Tsinghua mirror without proxy..."
-                    & $RuntimePy -X utf8 -m pip install --upgrade --no-warn-script-location --progress-bar off --timeout 25 --retries 1 -i https://pypi.tuna.tsinghua.edu.cn/simple --trusted-host pypi.tuna.tsinghua.edu.cn ".[all]"
-                    if ($LASTEXITCODE -ne 0) {
+                    Invoke-Native -Exe $RuntimePy -ArgList @("-X", "utf8", "-m", "pip", "install", "--upgrade", "--no-warn-script-location", "--progress-bar", "off", "--timeout", "25", "--retries", "1", "-i", "https://pypi.tuna.tsinghua.edu.cn/simple", "--trusted-host", "pypi.tuna.tsinghua.edu.cn", ".[all]")
+                    if ($script:LastNativeExit -ne 0) {
                         Write-Output "[chemsmith] Tsinghua mirror failed; retrying Aliyun mirror without proxy..."
-                        & $RuntimePy -X utf8 -m pip install --upgrade --no-warn-script-location --progress-bar off --timeout 25 --retries 1 -i https://mirrors.aliyun.com/pypi/simple/ --trusted-host mirrors.aliyun.com ".[all]"
-                        if ($LASTEXITCODE -ne 0) {
-                            throw "pip install failed across PyPI, Tsinghua, and Aliyun mirrors"
-                        }
+                        Invoke-Native -Exe $RuntimePy -ArgList @("-X", "utf8", "-m", "pip", "install", "--upgrade", "--no-warn-script-location", "--progress-bar", "off", "--timeout", "25", "--retries", "1", "-i", "https://mirrors.aliyun.com/pypi/simple/", "--trusted-host", "mirrors.aliyun.com", ".[all]") -FailMessage "pip install failed across PyPI, Tsinghua, and Aliyun mirrors"
                     }
                 } finally {
                     foreach ($pk in $proxyKeys) {
@@ -162,8 +195,7 @@ $RegArgs = @("-X", "utf8", (Join-Path $InstallRoot "dsh_install_helper.py"), "re
 foreach ($pd in $ProfileDirs) {
     $RegArgs += @("--profile-dir", $pd)
 }
-& $RuntimePy @RegArgs
-if ($LASTEXITCODE -ne 0) { throw "Failed to update cordis.patch.yml" }
+Invoke-Native -Exe $RuntimePy -ArgList $RegArgs -FailMessage "Failed to update cordis.patch.yml"
 
 $prevPyPath = $env:PYTHONPATH
 try {
@@ -172,10 +204,8 @@ try {
         $env:PYTHONPATH = if ($prevPyPath) { "$srcDir;$prevPyPath" } else { $srcDir }
     }
     Write-Output "[chemsmith] Running self-tests (packs & mcp --selftest)..."
-    & $RuntimePy -X utf8 -m chemsmith packs
-    if ($LASTEXITCODE -ne 0) { throw "chemsmith packs failed" }
-    & $RuntimePy -X utf8 -m chemsmith mcp --selftest
-    if ($LASTEXITCODE -ne 0) { throw "chemsmith mcp --selftest failed" }
+    Invoke-Native -Exe $RuntimePy -ArgList @("-X", "utf8", "-m", "chemsmith", "packs") -FailMessage "chemsmith packs failed"
+    Invoke-Native -Exe $RuntimePy -ArgList @("-X", "utf8", "-m", "chemsmith", "mcp", "--selftest") -FailMessage "chemsmith mcp --selftest failed"
 } finally {
     $env:PYTHONPATH = $prevPyPath
 }

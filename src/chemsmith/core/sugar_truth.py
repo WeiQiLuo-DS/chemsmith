@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from typing import Any, Dict, List, Optional, Tuple
 
 from rdkit import Chem
+from rdkit.Chem import AllChem
 from rdkit.Geometry import Point3D
 
 from .ir import AtomIR, BondIR, ChemIR, MotifTagIR, StereoIR, ir_from_rdkit, verify_ir
@@ -383,6 +384,9 @@ def _attach_smiles_branch_3d(
     frag = Chem.MolFromSmiles(smiles_with_star)
     if frag is None:
         raise ValueError(f"Invalid substituent SMILES: {smiles_with_star!r}")
+    frag = Chem.Mol(frag)
+    Chem.Kekulize(frag, clearAromaticFlags=True)
+
     star_idx = None
     for a in frag.GetAtoms():
         if a.GetAtomicNum() == 0:
@@ -396,8 +400,104 @@ def _attach_smiles_branch_3d(
         raise ValueError(f"Substituent [*] must have degree 1: {smiles_with_star!r}")
     root_local = star_nbrs[0]
 
-    # Simple local 3D placement using BFS distance from root
-    local_to_rw: Dict[int, int] = {}
+    has_frag_stereo = any(
+        a.GetChiralTag() != Chem.ChiralType.CHI_UNSPECIFIED for a in frag.GetAtoms()
+    ) or any(
+        b.GetStereo() != Chem.BondStereo.STEREONONE for b in frag.GetBonds()
+    )
+
+    p0 = pos[anchor_idx]
+    d_nrm = math.sqrt(sum(c * c for c in direction)) or 1.0
+    d_unit = (direction[0] / d_nrm, direction[1] / d_nrm, direction[2] / d_nrm)
+    root_pos = (p0[0] + 1.48 * d_unit[0], p0[1] + 1.48 * d_unit[1], p0[2] + 1.48 * d_unit[2])
+
+    if has_frag_stereo:
+        frag_h = Chem.AddHs(frag)
+        params = AllChem.ETKDGv3()
+        params.randomSeed = 42
+        rc = AllChem.EmbedMolecule(frag_h, params)
+        if rc != 0:
+            params.useRandomCoords = True
+            rc = AllChem.EmbedMolecule(frag_h, params)
+        if rc != 0:
+            raise ValueError(f"Failed to generate 3D conformer for chiral substituent: {smiles_with_star!r}")
+        conf3d = frag_h.GetConformer()
+        p_star = conf3d.GetAtomPosition(star_idx)
+        p_root = conf3d.GetAtomPosition(root_local)
+        vx, vy, vz = p_root.x - p_star.x, p_root.y - p_star.y, p_root.z - p_star.z
+        vn = math.sqrt(vx * vx + vy * vy + vz * vz) or 1.0
+        u = (vx / vn, vy / vn, vz / vn)
+        v = d_unit
+        dot = max(-1.0, min(1.0, u[0] * v[0] + u[1] * v[1] + u[2] * v[2]))
+        cx_uv = (
+            u[1] * v[2] - u[2] * v[1],
+            u[2] * v[0] - u[0] * v[2],
+            u[0] * v[1] - u[1] * v[0],
+        )
+        cn = math.sqrt(cx_uv[0] ** 2 + cx_uv[1] ** 2 + cx_uv[2] ** 2)
+
+        def _rot_vec(vec: Tuple[float, float, float]) -> Tuple[float, float, float]:
+            if cn < 1e-8:
+                if dot > 0.0:
+                    return vec
+                # 180-degree rotation around an orthogonal axis
+                ax = (1.0, 0.0, 0.0) if abs(u[0]) < 0.9 else (0.0, 1.0, 0.0)
+                ox_a = (
+                    ax[1] * u[2] - ax[2] * u[1],
+                    ax[2] * u[0] - ax[0] * u[2],
+                    ax[0] * u[1] - ax[1] * u[0],
+                )
+                on = math.sqrt(ox_a[0] ** 2 + ox_a[1] ** 2 + ox_a[2] ** 2) or 1.0
+                k = (ox_a[0] / on, ox_a[1] / on, ox_a[2] / on)
+                kd = k[0] * vec[0] + k[1] * vec[1] + k[2] * vec[2]
+                return (2.0 * kd * k[0] - vec[0], 2.0 * kd * k[1] - vec[1], 2.0 * kd * k[2] - vec[2])
+            k = (cx_uv[0] / cn, cx_uv[1] / cn, cx_uv[2] / cn)
+            cos_t, sin_t = dot, cn
+            kd = k[0] * vec[0] + k[1] * vec[1] + k[2] * vec[2]
+            kxv = (
+                k[1] * vec[2] - k[2] * vec[1],
+                k[2] * vec[0] - k[0] * vec[2],
+                k[0] * vec[1] - k[1] * vec[0],
+            )
+            return (
+                vec[0] * cos_t + kxv[0] * sin_t + k[0] * kd * (1.0 - cos_t),
+                vec[1] * cos_t + kxv[1] * sin_t + k[1] * kd * (1.0 - cos_t),
+                vec[2] * cos_t + kxv[2] * sin_t + k[2] * kd * (1.0 - cos_t),
+            )
+
+        local_to_rw: Dict[int, int] = {}
+        for a in frag_h.GetAtoms():
+            if a.GetIdx() == star_idx:
+                continue
+            na = Chem.Atom(a.GetAtomicNum())
+            na.SetFormalCharge(a.GetFormalCharge())
+            na.SetNumRadicalElectrons(a.GetNumRadicalElectrons())
+            if a.GetIsotope():
+                na.SetIsotope(a.GetIsotope())
+            if a.GetNoImplicit():
+                na.SetNoImplicit(True)
+            if a.GetNumExplicitHs():
+                na.SetNumExplicitHs(a.GetNumExplicitHs())
+            ridx = rw.AddAtom(na)
+            local_to_rw[a.GetIdx()] = ridx
+            tag_map[ridx] = f"{prefix}_{a.GetIdx()}"
+            q = conf3d.GetAtomPosition(a.GetIdx())
+            rx_v, ry_v, rz_v = _rot_vec((q.x - p_root.x, q.y - p_root.y, q.z - p_root.z))
+            pos[ridx] = (root_pos[0] + rx_v, root_pos[1] + ry_v, root_pos[2] + rz_v)
+
+        for b in frag_h.GetBonds():
+            u_idx, v_idx = b.GetBeginAtomIdx(), b.GetEndAtomIdx()
+            if u_idx == star_idx or v_idx == star_idx:
+                continue
+            rw.AddBond(local_to_rw[u_idx], local_to_rw[v_idx], b.GetBondType())
+
+        root_rw = local_to_rw[root_local]
+        rw.AddBond(anchor_idx, root_rw, Chem.BondType.SINGLE)
+        pos[root_rw] = root_pos
+        return root_rw
+
+    # Simple local 3D placement using BFS distance from root (preserving explicit H & valence)
+    local_to_rw = {}
     for a in frag.GetAtoms():
         if a.GetIdx() == star_idx:
             continue
@@ -406,6 +506,10 @@ def _attach_smiles_branch_3d(
         na.SetNumRadicalElectrons(a.GetNumRadicalElectrons())
         if a.GetIsotope():
             na.SetIsotope(a.GetIsotope())
+        if a.GetNoImplicit():
+            na.SetNoImplicit(True)
+        if a.GetNumExplicitHs():
+            na.SetNumExplicitHs(a.GetNumExplicitHs())
         ridx = rw.AddAtom(na)
         local_to_rw[a.GetIdx()] = ridx
         tag_map[ridx] = f"{prefix}_{a.GetIdx()}"
@@ -420,8 +524,6 @@ def _attach_smiles_branch_3d(
     rw.AddBond(anchor_idx, root_rw, Chem.BondType.SINGLE)
 
     # Place root along direction, other fragment atoms deterministically relative to root
-    p0 = pos[anchor_idx]
-    root_pos = (p0[0] + 1.48 * direction[0], p0[1] + 1.48 * direction[1], p0[2] + 1.48 * direction[2])
     pos[root_rw] = root_pos
 
     # Non-critical bond geometry for acyclic protecting group substituents
@@ -675,6 +777,8 @@ def compile_sugar_spec(spec: Dict[str, Any]) -> ChemIR:
                             # Uronic ester substitute replaces C6 directly if explicitly passed
                             raise ValueError("Use uronic sugar name (e.g. D-GlcA) for C6 carboxyl derivatives")
                         _attach_smiles_branch_3d(rw, pos, c6_idx, tuple(v_sub), _sub_smiles_for_name(c6_sub, abbr_map), tag_map, f"{res_id}.C6sub")
+                    else:
+                        site_attach_points[(res_id, "C6")] = (c6_idx, None, tuple(v_sub))
                 elif entry.c6_kind == "glycerol":
                     # Neu5Ac C7(R)-C8(R)-C9(OH) glycerol chain using exact local tetrahedral bases
                     def _local_tet_3(p_anchor, p_cur, swap_last: bool):
@@ -818,8 +922,12 @@ def compile_sugar_spec(spec: Dict[str, Any]) -> ChemIR:
             tag_map[c5_idx] = f"{res_id}.C5"
 
             if entry.c6_kind == "CH2OH":
-                if "C5" not in acetal_sites:
+                if (res_id, "C5") in linked_targets:
+                    site_attach_points[(res_id, "C5")] = (c5_idx, None, v_c4)
+                elif "C5" not in acetal_sites:
                     _attach_smiles_branch_3d(rw, pos, c5_idx, v_c4, _sub_smiles_for_name(subs.get("C5", "OH"), abbr_map), tag_map, f"{res_id}.C5sub")
+                else:
+                    site_attach_points[(res_id, "C5")] = (c5_idx, None, v_c4)
             elif entry.c6_kind == "CH(OH)CH2OH":
                 c6_idx = rw.AddAtom(Chem.Atom(6))
                 h5_idx = rw.AddAtom(Chem.Atom(1))
@@ -904,7 +1012,13 @@ def compile_sugar_spec(spec: Dict[str, Any]) -> ChemIR:
                 tag_map[m1] = f"{res_id}.ac{ac_idx}_Me1"
                 tag_map[m2] = f"{res_id}.ac{ac_idx}_Me2"
             elif kind == "benzylidene":
-                _attach_smiles_branch_3d(rw, pos, c_k, (0.0, -1.0, 0.0), "[*]c1ccccc1", tag_map, f"{res_id}.ac{ac_idx}_Ph")
+                # Place equatorial phenyl outward from ring and axial H on opposite side for deterministic CIP stereo
+                ph_dir = (-0.95, 0.25, -0.25)
+                _attach_smiles_branch_3d(rw, pos, c_k, ph_dir, "[*]c1ccccc1", tag_map, f"{res_id}.ac{ac_idx}_Ph")
+                hk = rw.AddAtom(Chem.Atom(1))
+                rw.AddBond(c_k, hk, Chem.BondType.SINGLE)
+                pos[hk] = (pos[c_k][0], pos[c_k][1] + 1.09, pos[c_k][2])
+                tag_map[hk] = f"{res_id}.ac{ac_idx}_Hk"
             else:
                 raise ValueError(f"Unsupported acetal kind: {kind!r}")
 

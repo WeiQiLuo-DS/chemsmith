@@ -3,6 +3,9 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+if (Get-Variable -Name PSNativeCommandUseErrorActionPreference -ErrorAction SilentlyContinue) {
+    $PSNativeCommandUseErrorActionPreference = $false
+}
 
 if (-not $DshHome) {
     if ($env:DSH_HOME) {
@@ -39,9 +42,16 @@ foreach ($c in $PyCandidates) {
 }
 
 if ($Helper -and $Py) {
-    & $Py -X utf8 $Helper unregister --dsh-home $DshHome
-    if ($LASTEXITCODE -ne 0) {
-        Write-Warning "Helper unregister returned exit code $LASTEXITCODE"
+    $prevEapU = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    try {
+        & $Py -X utf8 $Helper unregister --dsh-home $DshHome
+        $unExit = [int]$LASTEXITCODE
+    } finally {
+        $ErrorActionPreference = $prevEapU
+    }
+    if ($unExit -ne 0) {
+        Write-Warning "Helper unregister returned exit code $unExit"
     }
 } else {
     Write-Warning "Python or dsh_install_helper.py not found; please remove any '# BEGIN chemsmith' block from $DshHome\profiles\*\cordis.patch.yml if present."

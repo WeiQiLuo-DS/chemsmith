@@ -79,6 +79,75 @@ def _load_pil_font(px_size: int, bold: bool, italic: bool):
     return ImageFont.load_default()
 
 
+def _find_fallback_font(script_kind: str, bold: bool = False) -> Optional[str]:
+    win_fonts = Path(os.environ.get("WINDIR", r"C:\Windows")) / "Fonts"
+    if script_kind == "cjk":
+        names = (
+            ["msyhbd.ttc", "msyh.ttc", "simhei.ttf", "simsun.ttc", "PingFang.ttc", "NotoSansCJK-Bold.ttc", "NotoSansCJK-Regular.ttc", "NotoSansSC-Regular.otf", "wqy-zenhei.ttc"]
+            if bold
+            else ["msyh.ttc", "simhei.ttf", "simsun.ttc", "PingFang.ttc", "NotoSansCJK-Regular.ttc", "NotoSansSC-Regular.otf", "wqy-zenhei.ttc"]
+        )
+    else:
+        names = ["seguisym.ttf", "cambria.ttc", "DejaVuSans.ttf", "ArialUnicode.ttf", "msyh.ttc"]
+    search_dirs = [
+        win_fonts,
+        Path("/usr/share/fonts/opentype/noto"),
+        Path("/usr/share/fonts/truetype/noto"),
+        Path("/usr/share/fonts/truetype/wqy"),
+        Path("/usr/share/fonts/truetype/dejavu"),
+        Path("/usr/share/fonts"),
+        Path("/System/Library/Fonts"),
+        Path("/System/Library/Fonts/Supplemental"),
+        Path("/Library/Fonts"),
+    ]
+    for nm in names:
+        for d in search_dirs:
+            p = d / nm
+            if p.is_file():
+                return str(p)
+    return None
+
+
+@lru_cache(maxsize=64)
+def _load_fallback_font(script_kind: str, px_size: int, bold: bool):
+    from PIL import ImageFont
+
+    path = _find_fallback_font(script_kind, bold=bold)
+    if path:
+        try:
+            return ImageFont.truetype(path, max(8, px_size))
+        except Exception:
+            pass
+    return _load_pil_font(px_size, bold=bold, italic=False)
+
+
+def _char_script(ch: str) -> str:
+    o = ord(ch)
+    if (0x3000 <= o <= 0x9FFF) or (0xF900 <= o <= 0xFAFF) or (0xFF00 <= o <= 0xFFEF):
+        return "cjk"
+    if (0x2190 <= o <= 0x22FF) or (0x25A0 <= o <= 0x25FF) or ch in ("•", "·", "‡", "†"):
+        return "math"
+    return "latin"
+
+
+def _split_text_by_script(txt: str) -> List[Tuple[str, str]]:
+    if not txt:
+        return []
+    out: List[Tuple[str, str]] = []
+    cur_k = _char_script(txt[0])
+    buf = [txt[0]]
+    for ch in txt[1:]:
+        k = _char_script(ch)
+        if k == cur_k:
+            buf.append(ch)
+        else:
+            out.append(("".join(buf), cur_k))
+            cur_k = k
+            buf = [ch]
+    out.append(("".join(buf), cur_k))
+    return out
+
+
 def _arrow_head_polygons(
     x1: float,
     y1: float,
@@ -181,7 +250,12 @@ def render_png(
             fill_c = _hex_to_rgba(item.fill, 255) if item.fill else None
             stroke_c = _hex_to_rgba(item.stroke, 255) if item.stroke else None
             sw = max(1, int(round(item.stroke_width * s)))
-            if item.dash and stroke_c and not fill_c:
+            if item.dash and stroke_c:
+                if fill_c:
+                    if rad > 0:
+                        draw.rounded_rectangle([x0, y0, x1, y1], radius=rad, fill=fill_c, outline=None)
+                    else:
+                        draw.rectangle([x0, y0, x1, y1], fill=fill_c, outline=None)
                 don, doff = item.dash[0] * s, item.dash[1] * s
                 for lp1, lp2 in [((x0, y0), (x1, y0)), ((x1, y0), (x1, y1)), ((x1, y1), (x0, y1)), ((x0, y1), (x0, y0))]:
                     _draw_dashed_line(draw, lp1, lp2, stroke_c, sw, don, doff)
@@ -375,10 +449,15 @@ def render_png(
                 for r in ln:
                     txt = symbol_ascii_to_unicode(r.text) if r.is_symbol else r.text
                     sz_px = int(round(r.size * s * (0.72 if r.script in ("sub", "super") else 1.0)))
-                    font = _load_pil_font(sz_px, bold=r.bold, italic=r.italic)
-                    rw = float(font.getlength(txt))
-                    segs.append((txt, font, r, rw))
-                    lw_px += rw
+                    for seg_txt, seg_kind in _split_text_by_script(txt):
+                        font = (
+                            _load_pil_font(sz_px, bold=r.bold, italic=r.italic)
+                            if seg_kind == "latin"
+                            else _load_fallback_font(seg_kind, sz_px, bold=r.bold)
+                        )
+                        rw = float(font.getlength(seg_txt))
+                        segs.append((seg_txt, font, r, rw))
+                        lw_px += rw
                 measured_lines.append((lw_px, segs))
 
             align_l = item.align.lower()
