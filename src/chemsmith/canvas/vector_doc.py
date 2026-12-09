@@ -585,20 +585,23 @@ def _sample_curved_arrow_points(arr: Dict[str, Any], n_pts: int = 24) -> Tuple[T
     """Sample parametric ellipse/arc points from CDXML curved arrow geometry."""
     tx, ty = arr["tail"]
     hx, hy = arr["head"]
-    if arr.get("center") is not None and arr.get("major_end") is not None and arr.get("minor_end") is not None and arr.get("angular_size") is not None:
+    if arr.get("center") is not None and arr.get("angular_size") is not None:
         cx, cy = arr["center"]
-        mx, my = arr["major_end"]
-        nx_a, ny_a = arr["minor_end"]
+        r_arc = math.hypot(tx - cx, ty - cy)
+        mx, my = arr["major_end"] if arr.get("major_end") is not None else (cx + r_arc, cy)
+        nx_a, ny_a = arr["minor_end"] if arr.get("minor_end") is not None else (cx, cy + r_arc)
         ax, ay = mx - cx, my - cy
         bx, by = nx_a - cx, ny_a - cy
         det = ax * by - ay * bx
         if abs(det) > 1e-6:
             t0 = math.atan2((-(tx - cx) * ay + (ty - cy) * ax) / det, ((tx - cx) * by - (ty - cy) * bx) / det)
             t1 = math.atan2((-(hx - cx) * ay + (hy - cy) * ax) / det, ((hx - cx) * by - (hy - cy) * bx) / det)
-            want = math.radians(abs(float(arr["angular_size"])))
+            ang_val = float(arr["angular_size"])
+            # ChemDraw negative AngularSize sweeps CW on screen (positive t when det > 0)
+            want_signed = math.radians(-ang_val if det > 0 else ang_val)
             d_pos = (t1 - t0) % (2.0 * math.pi)
             d_neg = d_pos - 2.0 * math.pi
-            dt = d_pos if abs(abs(d_pos) - want) <= abs(abs(d_neg) - want) else d_neg
+            dt = d_pos if abs(d_pos - want_signed) <= abs(d_neg - want_signed) else d_neg
             pts: List[Tuple[float, float]] = []
             for k in range(n_pts + 1):
                 t_s = t0 + dt * (k / float(n_pts))
@@ -828,6 +831,8 @@ def scene_to_vector_doc(scene: AssembledScene, pad: float = 18.0) -> VectorDoc:
 
     # 1. Frames (z bands mapped below molecules/captions)
     for fr in sorted(scene.frames, key=lambda f: int(f.get("z_layer", 1 if f.get("fill_solid") else 0))):
+        if fr.get("layout_only"):
+            continue
         z_l = int(fr.get("z_layer", 1 if fr.get("fill_solid") else 0))
         z_val = 2.0 if z_l <= -5 else (4.0 if z_l <= 0 else (6.0 if z_l == 1 else 62.0))
         col_f = _resolve_color_hex(int(fr.get("color_idx", 3)), ctable)
@@ -1612,12 +1617,14 @@ def _render_cdxml_page_into(
             dash_a = (4.5, 3.2) if "dashed" in lt_a else None
             hscale = max(0.75, float(child.attrib.get("HeadSize", "1000")) / 1000.0)
             if "AngularSize" in child.attrib and "Center3D" in child.attrib:
+                c_pt = _parse_xy_str(child.attrib.get("Center3D"))
+                r_arc = math.hypot(tail_pt[0] - c_pt[0], tail_pt[1] - c_pt[1])
                 arr_spec = {
                     "tail": tail_pt,
                     "head": head_pt,
-                    "center": _parse_xy_str(child.attrib.get("Center3D")),
-                    "major_end": _parse_xy_str(child.attrib.get("MajorAxisEnd3D")),
-                    "minor_end": _parse_xy_str(child.attrib.get("MinorAxisEnd3D")),
+                    "center": c_pt,
+                    "major_end": _parse_xy_str(child.attrib["MajorAxisEnd3D"]) if "MajorAxisEnd3D" in child.attrib else (c_pt[0] + r_arc, c_pt[1]),
+                    "minor_end": _parse_xy_str(child.attrib["MinorAxisEnd3D"]) if "MinorAxisEnd3D" in child.attrib else (c_pt[0], c_pt[1] + r_arc),
                     "angular_size": float(child.attrib["AngularSize"]),
                 }
                 pts_raw = _sample_curved_arrow_points(arr_spec)

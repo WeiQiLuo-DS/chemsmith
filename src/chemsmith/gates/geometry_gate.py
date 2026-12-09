@@ -9,7 +9,14 @@ from typing import Any, Dict, List, Optional, Set, Tuple
 
 from ..core.rich_text import estimate_spans_bbox
 from ..scaffolds.pyranose_chair import chair_exo_lobes
-from ..scaffolds.templates import CHAIR_1C4_REL, CHAIR_4C1_REL
+from ..scaffolds.templates import (
+    CHAIR_1C4_REL,
+    CHAIR_4C1_REL,
+    HALF_CHAIR_4H5_REL,
+    HALF_CHAIR_5H4_REL,
+    OXO_HALF_CHAIR_3H4_REL,
+    OXO_HALF_CHAIR_4H3_REL,
+)
 from .identity_gate import _collect_fragments, _find_simple_cycles, _parse_xy
 
 _NON_METAL_ELEMENTS = {1, 5, 6, 7, 8, 9, 14, 15, 16, 17, 34, 35, 53}
@@ -146,8 +153,12 @@ def _fit_chair_canonical(
         err = sum((cr * p[0] - sr * p[1] - q[0]) ** 2 + (sr * p[0] + cr * p[1] - q[1]) ** 2 for p, q in zip(obs_n, qn))
         return rot, err
 
-    rot4, err4 = _fit(CHAIR_4C1_REL)
-    rot1, err1 = _fit(CHAIR_1C4_REL)
+    is_endo_g = float(bmap.get((order[1], order[2]), {}).get("order", 1.0)) >= 2.0
+    is_oxo_g = (not is_endo_g) and float(bmap.get((order[0], order[1]), {}).get("order", 1.0)) >= 2.0
+    tpl_d = HALF_CHAIR_4H5_REL if is_endo_g else (OXO_HALF_CHAIR_4H3_REL if is_oxo_g else CHAIR_4C1_REL)
+    tpl_l = HALF_CHAIR_5H4_REL if is_endo_g else (OXO_HALF_CHAIR_3H4_REL if is_oxo_g else CHAIR_1C4_REL)
+    rot4, err4 = _fit(tpl_d)
+    rot1, err1 = _fit(tpl_l)
     is_1c4 = err1 < err4
     return order, is_1c4, is_xflip, (rot1 if is_1c4 else rot4), (cx, cy)
 
@@ -445,6 +456,10 @@ def _validate_geometry_page(
             elif ksort in chair_c23_up_bonds and 1.05 <= d_bl <= 1.28:
                 # Whitelisted chair axial-up / C5-down lengthened crossing bond
                 pass
+            elif bool(bd.get("cb")) and len(adj.get(u, ())) == 1 and len(adj.get(v, ())) == 1:
+                # Exempt CrossingBonds single-bond stubs (e.g. Markush PG stubs) from deviation warnings
+                if d_bl < 0.65 or d_bl > 1.55:
+                    errors.append({"code": "bond_length_out_of_bounds", "bond_id": bd["id"], "len_bl": round(d_bl, 3)})
             elif (
                 _is_metal_el(nodes[u]["element"])
                 or _is_metal_el(nodes[v]["element"])
@@ -468,9 +483,13 @@ def _validate_geometry_page(
                 sp2_ring_nodes.add(bd["b"])
                 sp2_ring_nodes.add(bd["e"])
 
+        bmap_g = {(b["b"], b["e"]): b for b in bonds} | {(b["e"], b["b"]): b for b in bonds}
         chair_axial_bonds: Set[Tuple[str, str]] = set()
         for order, is_1c4, is_xflip, rot_to_tpl, _ in fitted_chairs:
-            lobes_ref = chair_exo_lobes("1C4" if is_1c4 else "4C1", "default")
+            is_endo_g = float(bmap_g.get((order[1], order[2]), {}).get("order", 1.0)) >= 2.0
+            is_oxo_g = (not is_endo_g) and float(bmap_g.get((order[0], order[1]), {}).get("order", 1.0)) >= 2.0
+            conf_g = ("5H4" if is_1c4 else "4H5") if is_endo_g else (("3H4" if is_1c4 else "4H3") if is_oxo_g else ("1C4" if is_1c4 else "4C1"))
+            lobes_ref = chair_exo_lobes(conf_g, "default", glycal=is_endo_g, oxocarbenium=is_oxo_g)
             roles = ("O5", "C1", "C2", "C3", "C4", "C5")
             rset = set(order)
             for idx_r in range(1, 6):

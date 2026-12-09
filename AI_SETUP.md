@@ -99,10 +99,10 @@ python -m venv ~/.chemsmith-venv
 
 1. **确认结果**：ChemSmith 已安装通过自检，可生成 ChemDraw 可编辑 `.cdxml` 与高清 `.png` / `.svg`。
 2. **重启提示**：提醒用户**彻底关闭并重新打开一次 DSH**（如为 CLI 直调模式可直接出图）。
-3. **快速开始提问**（用 3 个简单选择题开启第一张图）：
-   - 想画哪类图（糖化学 / 卤素或氨基迁移 / 反应路线·条件表·催化循环 / 截图重绘）？
+3. **快速开始提问**（用户已给明结构或明确版式时走 **Fast-Lane 极速直出**；若用户只给了一句话大意，先调 `chem_catalog(section="playbooks", genre=...)` 用 2～3 个纯化学问题确认核心叙事，不要询问颜色/像素）：
+   - 想画哪类图（机理与催化循环 `mechanism` / 对照验证实验 `control_experiments` / 条件筛选对照表 `condition_screening` / 底物范围 `substrate_scope` / 糖化学或文献重绘）？
    - 打算怎么提供分子（ChemDraw `Edit -> Copy As -> SMILES` / 文献截图或手绘草图 / 现有 `.cdxml` / 中文描述）？
    - 偏好哪种期刊风格（`ACS` / `RSC` / `Angew`）？
 4. **科研核对提醒**：提醒用户出图后在 ChemDraw 中核对一次手性构型、箭头指向与产物结构。
 
-日常画图规则、扁平化 MCP 填空参数（`title` / `kind` / `style_pack` / `reactants` / `products` / `reagent` / `condition` / `yield`）与 10 个参考模板索引请见根目录 [`SKILL.md`](SKILL.md)，版本变更记录见 [`CHANGELOG.md`](CHANGELOG.md)。
+日常画图规则（含 Fast-Lane 与 Mentor 模式路由、顶刊 Playbooks、`BondIR.display`、`4H5` *endo*-glycal、`envelope_330`/`bicyclic_330`、`align_common_core`、`equal_width`/`equal_height`、`slide_frame.title`、`"retro"`/`"no_go"` 箭头）、扁平化 MCP 填空参数及 11 个参考模板索引（`01`～`11`，含 `examples/11_fe_cl_migration_cycle.yml`）请见根目录 [`SKILL.md`](SKILL.md)，版本变更记录见 [`CHANGELOG.md`](CHANGELOG.md)。

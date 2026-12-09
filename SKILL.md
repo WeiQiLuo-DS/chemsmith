@@ -15,12 +15,15 @@ retention: "none"
 
 ChemSmith converts `SMILES`, carbohydrate `sugar_spec`, `ChemIR`, or declarative YAML/JSON recipes into **verified** `.cdxml`, `.svg`, and `.png` figures via four converged MCP tools (`chem_draw`, `chem_verify`, `chem_read`, `chem_catalog`) or the `chemsmith` CLI.
 
-## 0. Interactive Coaching Protocol (For Non-CS Chemistry Users)
+## 0. Interactive Coaching Protocol (Fast-Lane vs Mentor Grill-Me Mode)
 
 Most ChemSmith users are synthetic or carbohydrate chemists with zero coding background. Whenever you draw figures for a user:
 - **Speak plain language**: Use clear chemistry terminology (`4C1` chair, `1,2`-orthoester, `[C···Br···C]‡`, SMILES), and **never** dump raw YAML/JSON configs or Python stack traces unless the user explicitly asks.
 - **Accept all 4 molecular input styles** seamlessly: (1) ChemDraw `Edit -> Copy As -> SMILES`, (2) paper screenshot / hand-drawn sketch photo, (3) existing `.cdxml` file via `chem_read`, or (4) plain-language description + standard protecting-group abbreviations.
-- **Follow the 4-step interactive loop on every request**:
+- **Route between Fast-Lane and Mentor Grill-Me Mode**:
+  - **Fast-Lane (Explicit Specs / Power Users -> 0 Extra Turns)**: When the user already provides specific structures/SMILES, reaction equations, `.cdxml`, or explicit layout choices (or asks to render directly), call `chem_draw` immediately without pausing to ask questions.
+  - **Mentor Grill-Me Mode (Vague 1-Line Requests -> Consult `playbooks` First)**: When the user gives a high-level 1-line request (e.g., *"help me draw a catalytic cycle / control experiment / optimization table / substrate scope"*), call `chem_catalog(section="playbooks", genre=...)` (`mechanism`, `control_experiments`, `condition_screening`, `substrate_scope`), ask **2–3 short plain-language chemical framing questions** (narrative tension, spectator abstraction `RO`/`PG`/`R` & `[TS]‡`, key evidence/comparison panels — **never** ask low-level color hex codes or pixel margins!), confirm stoichiometry/atom conservation, and render with restrained *JACS* `fg` black aesthetics and single-spot atom highlights (`highlight_peach`).
+- **Follow the 4-step interactive loop**:
   1. **Confirm chemistry first**: Summarize the intended substrate/product, key stereocenters (`alpha`/`beta`, `R`/`S`, `E`/`Z`), migration bond-forming/breaking pairs (e.g., `1,4-Br` or `Smiles [C...N...C]`), and style preset (`standard_acs` / `rsc` / `angew`) before or right alongside drafting so misunderstandings are caught early.
   2. **Reference gold templates & self-verify**: Inspect the closest matching working example in `examples/` before composing complex scenes, call `chem_draw` (or `chemsmith render` CLI fallback), and check `result["ok"] == True`. Resolve any Gate 1 / Gate 2 errors yourself before showing output.
   3. **Deliver visually with exact paths**: Show/inspect the `.png` preview and give exact file paths to both `.png` (for PPT/Word) and `.cdxml` (editable in ChemDraw); offer to copy files to the Desktop or open the output folder if helpful.
@@ -32,18 +35,19 @@ Most ChemSmith users are synthetic or carbohydrate chemists with zero coding bac
 - `examples/03_bicyclic_330_orbital.yml`: `[3.3.0]` bicyclic envelope + `orbital_2p` + `attack_arrow`
 - `examples/04_orthoester_oxocarbenium_eq.yml`: Dual colored cards + `equilibrium` (`⇌`) arrows
 - `examples/05_three_line_scope_balls.yml`: `three_line_scope` table + SNFG `Man` balls
-- `examples/06_catalytic_cycle.yml`: `catalytic_cycle` with tangential I/O arrows
+- `examples/06_catalytic_cycle.yml`: `catalytic_cycle` with tangential I/O arrows, restrained `section_navy`/`fg` palette & anomeric spot halo
 - `examples/07_condition_table.yml`: `condition_optimization` reaction + highlighted table
 - `examples/08_markush_pon_divergent.yml`: `divergent` route + Markush `(PO)n` bracket
 - `examples/09_halogen_migration.yml`: Halogen migration (`1,4-Br` partial-bond TS)
 - `examples/10_amino_migration_smiles.yml`: Amino migration / Smiles rearrangement (`[C...N...C]` TS)
+- `examples/11_fe_cl_migration_cycle.yml`: Visible-light Fe-catalyzed 1,2-Cl migration / diazidation cycle (`align_common_core` + isolated `Fe(III)–N3` box + spot `Cl` halo)
 
 ## 1. Converged MCP Tools (DSH / Claude / Cursor / Antigravity)
 
 > **Onboarding a coding/CLI beginner?** Follow [`AI_SETUP.md`](AI_SETUP.md) step-by-step and point the user to [`docs/BEGINNER_GUIDE_ZH.md`](docs/BEGINNER_GUIDE_ZH.md).
 
-1. `chem_catalog(section="all")`:
-   Discover available style presets (`standard_acs`, `rsc`, `angew`), `RingTemplate` projections (`chair_4C1`, `chair_1C4`, `half_chair_4H5`, `oxo_half_chair_4H3`, `furanose_haworth`, ...), superatom abbreviations (`OBn`, `OBz`, `OAc`, `OTf`, `Bpin`, `UDP`, ...), and scene layouts.
+1. `chem_catalog(section="all", genre="all")`:
+   Discover available style presets (`standard_acs`, `rsc`, `angew`), `RingTemplate` projections (`chair_4C1`, `chair_1C4`, `half_chair_4H5` *endo*-glycal, `oxo_half_chair_4H3`, `envelope_330` / `bicyclic_330`, `furanose_haworth`, ...), superatom abbreviations (`OBn`, `OBz`, `OAc`, `OTf`, `Bpin`, `UDP`, ...), scene layouts, and top-journal figure design `playbooks` (`section="playbooks"`, `genre="mechanism"|"control_experiments"|"condition_screening"|"substrate_scope"`).
 2. `chem_draw(...)`:
    Pass either a declarative `recipe` (path, YAML/JSON string, or dict), OR `smiles` / `sugar_spec` / `items` + `out_cdxml`, OR choice+fill-in-the-blank flat parameters (`title`, `subtitle`, `kind`, `style_pack`, `reactants`, `products`, `reagent`, `condition`, `yield`).
    - Unknown parameters are rejected with close-match typo hints and the allowed parameter list (`chem_draw` and `chem_verify`).
@@ -111,16 +115,16 @@ scene:
 
 ### Key `DisplayIntent` Presentation Knobs
 - `orientations.<match_id>`:
-  - `view`: `"default"` | `"x_flip"` | `"left_anomer"` | `"envelope_330"` | `"haworth"`
+  - `view`: `"default"` | `"x_flip"` | `"left_anomer"` | `"envelope_330"` | `"bicyclic_330"` | `"haworth"`
   - `conformer`: `"4C1"` | `"1C4"` | `"5C2"` | `"2C5"` | `"4H5"` | `"5H4"` | `"4H3"` | `"3H4"`
   - `anomeric_bond_style`: `"auto"` | `"stereo"` | `"plain"` | `"wavy"`
 - `face_toward`: `[{"from": "<atom_or_role>", "to": "<atom_or_role>"}]` pre-organizes flexible substituents toward a target site cleanly at `1.000 BL` without collisions.
 - `balls`: Replace an intact sugar/substituent subgraph with a shaded sphere (`label`, `color: "ball_pink"|"ball_blue"`, `cut_style: "R"|"wavy"`, `legend_symbol: "="|"≡"`, `legend_box: true|false`).
 - `highlights`: Highlight bonds or semantic atom sites (`semantic: "anomeric_h" | "quaternary_branch" | "group:<label>"`, or `style: "halo"`).
 - `annotations`: `orbital_2p`, `noesy`, `curved_arrow`, `steric_shield`, `attack_arrow`, `bracket` / `pair_bracket`, `pi_coord`, `electron_push`, `ring_circle`, `circled_charge` (`O5` `CirclePlus`/`CircleMinus`), `markush_pg` (`(OR)n—` across `C4-C3` with `CrossingBonds`).
-- `scene.arrows[].style`: `"solid"` | `"equilibrium"` (`⇌` dual opposing half-barbs) | `"dashed"` | `"retrosynthetic"` | `"hollow"` | `"no_go"` | `"continuum"`.
-- `scene.align` (`kind: reaction` / `divergent`): `"bbox_center"` (default) | `"ring_center"`; `scene.branch_style` (`kind: divergent`): `"fork"` | `"y_fork"` (symmetric orthogonal bus) | `"bracket"`; `scene.slide_frame`: `"ppt_16_9"` (`1281 x 715.5 pt` Shadow frame) or dict.
-- Rich text & CDXML: `{sym:->}` / `{sym:<-}` / `{sym:<->}` emit clean Symbol arrows in `.cdxml`; `style_pack` override `emit_radical_electron_graphics: false` avoids duplicate electron dots in desktop ChemDraw; `BondIR(..., double_position="Center"|"Left"|"Right")` controls non-ring double-bond alignment.
+- `scene.arrows[].style`: `"solid"` | `"equilibrium"` (`⇌` dual opposing half-barbs) | `"dashed"` | `"retrosynthetic"` (alias `"retro"`) | `"hollow"` | `"no_go"` (double-slashed failed/disfavored arrow) | `"continuum"`.
+- `scene.align` (`kind: reaction` / `divergent`): `"bbox_center"` (default) | `"ring_center"`; `scene.align_common_core: true` (auto-aligns shared cyclic MCS across `reaction` & `catalytic_cycle`); `scene.equal_width` / `scene.equal_height` (uniform `row`/`col` card dimensions); `scene.branch_style` (`kind: divergent`): `"fork"` | `"y_fork"` (symmetric orthogonal bus) | `"bracket"`; `scene.slide_frame`: `"ppt_16_9"` (`1281 x 715.5 pt` Shadow frame) or dict with `slide_frame.title`.
+- Rich text & CDXML: `{sym:->}` / `{sym:<-}` / `{sym:<->}` emit clean Symbol arrows in `.cdxml`; `style_pack` override `emit_radical_electron_graphics: false` avoids duplicate electron dots in desktop ChemDraw; `BondIR(..., display="wavy"|"wedge"|"hash"|"plain"|"bold")` and `BondIR(..., double_position="Center"|"Left"|"Right")` control bond display and non-ring double-bond alignment.
 
 ## 3. Practical Chemical Rules
 - Always keep real stereocenters `@`/`@@` and explicit alkene `E`/`Z` bonds (`/` `\`) in input SMILES whenever true chiral/geometric purity is intended (`anomeric_bond_style="wavy"` is reserved for explicitly racemic/anomeric mixtures).

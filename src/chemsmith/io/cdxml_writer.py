@@ -119,6 +119,8 @@ def scene_to_cdxml_text(scene: AssembledScene) -> str:
 
     # Emit outer frame first (lowest Z), then panel dividers, then white banner pill (higher Z than border!)
     for fr in sorted(scene.frames, key=lambda x: int(x.get("z_layer", 1 if x.get("fill_solid") else 0))):
+        if fr.get("layout_only"):
+            continue
         rtype = fr.get("rect_type", "")
         rtype_attr = f' RectangleType="{rtype}"' if rtype else ""
         shad_attr = f' ShadowSize="{int(fr["shadow_size"])}"' if fr.get("shadow_size") else ""
@@ -557,10 +559,11 @@ def scene_to_cdxml_text(scene: AssembledScene) -> str:
         lw_attr = f' LineWidth="{float(lw_v):.2f}"' if lw_v is not None else ""
         sp_attr = f' ArrowShaftSpacing="{int(arr["shaft_spacing"])}"' if arr.get("shaft_spacing") else ""
         curve_attrs = ""
-        if arr.get("angular_size") is not None and arr.get("center") is not None and arr.get("major_end") is not None and arr.get("minor_end") is not None:
+        if arr.get("angular_size") is not None and arr.get("center") is not None:
             cx_a, cy_a = arr["center"]
-            mx_a, my_a = arr["major_end"]
-            nx_a, my_mn = arr["minor_end"]
+            r_arc = ((tx - cx_a) ** 2 + (ty - cy_a) ** 2) ** 0.5
+            mx_a, my_a = arr["major_end"] if arr.get("major_end") is not None else (cx_a + r_arc, cy_a)
+            nx_a, my_mn = arr["minor_end"] if arr.get("minor_end") is not None else (cx_a, cy_a + r_arc)
             curve_attrs = (
                 f' Center3D="{sx(cx_a)} {sy(cy_a)} 0"'
                 f' MajorAxisEnd3D="{sx(mx_a)} {sy(my_a)} 0"'

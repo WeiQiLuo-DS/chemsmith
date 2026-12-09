@@ -112,7 +112,14 @@ def _auto_chem_subscripts(
             seg = sm.group(0)
             seg_off = base_off + sm.start()
             tail_after_seg = text[seg_off + len(seg):]
-            if not seg or seg[0].isdigit() or not any(ch.isdigit() for ch in seg):
+            has_digit = any(ch.isdigit() for ch in seg)
+            has_rf = "Rf" in seg
+            if not seg or seg[0].isdigit() or (not has_digit and not has_rf):
+                continue
+            if has_rf:
+                for rm in re.finditer(r"R(f)(?![a-z])", seg):
+                    sub_ranges.append((seg_off + rm.start(1), seg_off + rm.end(1)))
+            if not has_digit:
                 continue
             if _SKIP_CHEM_TOKENS.match(seg):
                 # Exception: N3 (azide) or N2 after '=' (CH=N2), or O2/N2 standalone gas (not O2-Ac / O2-lone-pair)
@@ -149,6 +156,7 @@ def _auto_chem_subscripts(
                     continue
                 sub_ranges.append((seg_off + d_s, seg_off + d_e))
 
+    sub_ranges.sort()
     pos = 0
     for s0, s1 in sub_ranges:
         if s0 > pos:

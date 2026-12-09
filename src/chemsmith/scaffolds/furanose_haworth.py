@@ -334,8 +334,9 @@ class FuranoseHaworthPlugin:
         options: Optional[Dict[str, Any]] = None,
     ) -> LockedSubgraph:
         options = options or {}
-        view = str(options.get("view", match.params.get("view", "default")))
-        if view == "envelope_330":
+        view = str(options.get("view", match.params.get("view", "default"))).lower()
+        conformer = str(options.get("conformer", match.params.get("conformer", ""))).lower()
+        if view in ("envelope_330", "bicyclic_330") or conformer in ("envelope_330", "bicyclic_330"):
             return self._layout_envelope_330(ir, match, bond_len, self._exo_up_map(ir, match), options=options)
 
         amap = match.atom_map
@@ -457,8 +458,8 @@ class FuranoseHaworthPlugin:
                         (-126.0 if vis_up else +126.0) if is_left else (-54.0 if vis_up else +54.0)
                     )
                     uv_n = (math.cos(ang_sp), math.sin(ang_sp))
-                elif role == "C1" and anom_style == "wavy" and len(nbs) == 1:
-                    # Canonical Haworth furanose C1 wavy substituent angle (-25 deg up-right, matching group PPTs)
+                elif role == "C1" and anom_style in ("wavy", "plain") and len(nbs) == 1:
+                    # Canonical Haworth furanose C1 wavy/plain substituent angle
                     ang_w = math.radians(-155.0 if is_left else -25.0)
                     uv_n = (math.cos(ang_w), math.sin(ang_w))
                     vis_up = None
@@ -466,8 +467,10 @@ class FuranoseHaworthPlugin:
                     uv_n = (0.0, -1.0 if vis_up else +1.0)
                 sxy = (cx + uv_n[0] * bond_len, cy + uv_n[1] * bond_len)
                 coords[nb] = sxy
-                if role == "C1" and (not is_dbl) and anom_style == "wavy" and len(nbs) == 1:
-                    bond_styles[(cid, nb)] = {"display": "Wavy", "b": cid, "e": nb}
+                exo_disp = ""
+                if role == "C1" and (not is_dbl) and anom_style in ("wavy", "plain") and len(nbs) == 1:
+                    exo_disp = "Wavy" if anom_style == "wavy" else ""
+                    bond_styles[(cid, nb)] = {"display": exo_disp, "b": cid, "e": nb}
                 cross_key = None
                 z_boost = 0
                 # Visually upward bonds from C2/C3 cross rear O4-C1 / O4-C4 respectively!
@@ -493,6 +496,7 @@ class FuranoseHaworthPlugin:
                         dir_vec=uv_n,
                         length_bl=1.0,
                         is_up=vis_up,
+                        display=exo_disp,
                         z_boost=z_boost,
                         crossing_bond_key=cross_key,
                     )
@@ -872,8 +876,8 @@ class FuranoseHaworthPlugin:
         def _c1_nb_sort_key(nid: str) -> Tuple[int, str]:
             el = ir.atom_by_id(nid).element
             if el in ("O", "N", "S", "F", "Cl", "Br"):
-                return (1, nid)
-            return (0, nid)
+                return (0, nid)
+            return (1, nid)
 
         if len(c1_nbs) >= 2 and (anom_style == "plain" or (anom_style == "auto" and not has_c1_tet)):
             c1_nbs_sorted = sorted(c1_nbs, key=_c1_nb_sort_key)
@@ -1114,21 +1118,33 @@ class FuranoseHaworthPlugin:
         has_c1_tet = (c1_st is not None) and (c1_st.value in ("R", "S"))
         c1_nbs = [n for n in ir.neighbor_ids(c1) if n not in ring_ids]
         is_oxo_c1 = b_ord_env.get((c1, o4), 1.0) >= 2.0 or ir.atom_by_id(o4).charge > 0 or ir.atom_by_id(c1).charge > 0 or ir.atom_by_id(c1).radical > 0
-        for idx_c1, nb in enumerate(c1_nbs):
-            is_planar = is_oxo_c1 or b_ord_env.get((c1, nb), 1.0) >= 2.0 or (len(c1_nbs) == 1 and not has_c1_tet)
-            if is_planar:
-                ang = 0.0 if len(c1_nbs) == 1 else (-35.0 if idx_c1 == 0 else +35.0)
+        c1_nbs_ordered = (
+            sorted(
+                c1_nbs,
+                key=lambda nid: (1 if ir.atom_by_id(nid).element in ("O", "N", "S", "F", "Cl", "Br") else 0, nid),
+            )
+            if len(c1_nbs) >= 2
+            else list(c1_nbs)
+        )
+        for idx_c1, nb in enumerate(c1_nbs_ordered):
+            is_dbl_c1 = b_ord_env.get((c1, nb), 1.0) >= 2.0
+            is_planar = is_oxo_c1 or is_dbl_c1 or (not has_c1_tet)
+            if anom_style == "wavy" and not is_dbl_c1:
+                ang = 0.0 if len(c1_nbs_ordered) == 1 else (+35.0 if ir.atom_by_id(nb).element in ("O", "N", "S") else -35.0)
                 is_u_val: Optional[bool] = None
+                disp_c1 = "Wavy" if (len(c1_nbs_ordered) == 1 or ir.atom_by_id(nb).element in ("O", "N", "S")) else ""
+            elif anom_style == "plain" or is_planar:
+                ang = 0.0 if len(c1_nbs_ordered) == 1 else (-35.0 if idx_c1 == 0 else +35.0)
+                is_u_val = None
                 disp_c1 = ""
             else:
                 is_u_val = exo_up.get(nb, False)
                 ang = -45.0 if is_u_val else +45.0
-                disp_c1 = "" if anom_style == "plain" else ("WedgeBegin" if is_u_val else "WedgedHashBegin")
+                disp_c1 = "WedgeBegin" if is_u_val else "WedgedHashBegin"
             uv = (math.cos(math.radians(ang)), math.sin(math.radians(ang)))
             sxy = (coords[c1][0] + uv[0] * bond_len, coords[c1][1] + uv[1] * bond_len)
             coords[nb] = sxy
-            if disp_c1:
-                bond_styles[(c1, nb)] = {"display": disp_c1, "b": c1, "e": nb}
+            bond_styles[(c1, nb)] = {"display": disp_c1, "b": c1, "e": nb}
             exocyclic_sites.append(
                 ExocyclicSite(core_atom_id=c1, sub_atom_id=nb, core_xy=coords[c1], sub_xy=sxy, dir_vec=uv, length_bl=1.0, is_up=is_u_val, display=disp_c1)
             )

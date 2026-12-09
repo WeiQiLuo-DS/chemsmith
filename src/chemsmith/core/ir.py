@@ -44,6 +44,9 @@ class AtomIR:
     role: Optional[str] = None
 
 
+_ALLOWED_BOND_DISPLAYS = frozenset({"wavy", "wedge", "hash", "plain", "bold"})
+
+
 @dataclass
 class BondIR:
     """Chemical or coordinative bond in ChemIR."""
@@ -54,6 +57,19 @@ class BondIR:
     kind: str = "covalent"  # covalent | dative | partial | hbond | ionic
     order: float = 1.0
     double_position: Optional[str] = None  # Center | Left | Right
+    display: Optional[str] = None  # None | wavy | wedge | hash | plain | bold
+
+    def __post_init__(self) -> None:
+        if self.display is not None:
+            norm = str(self.display).strip().lower()
+            if not norm:
+                self.display = None
+            else:
+                if norm not in _ALLOWED_BOND_DISPLAYS:
+                    raise ValueError(
+                        f"Invalid BondIR.display {self.display!r}; expected one of {sorted(_ALLOWED_BOND_DISPLAYS)} or None."
+                    )
+                self.display = norm
 
 
 @dataclass
@@ -152,6 +168,7 @@ _INTENT_ALLOWED_KEYS = frozenset({
     "highlights",
     "annotations",
     "face_toward",
+    "align_core",
     "scene",
 })
 
@@ -199,6 +216,7 @@ _OPT_TABLE_ALLOWED_KEYS = frozenset({
 
 _SCENE_ALLOWED_KEYS = frozenset({
     "kind", "titles", "subtitles", "per_row", "gap_bl", "col_gap_bl", "row_gap_bl", "align",
+    "align_common_core", "reference_mol", "equal_width", "equal_height",
     "per_molecule_intents", "card", "slide_header", "slide_frame",
     "arrows", "connectors", "items", "top_continuum", "optimization_table",
     "stem", "stem_mols", "branches", "branch_gap_bl", "branch_style", "arrow_span_bl",
@@ -210,6 +228,12 @@ _SCENE_ALLOWED_KEYS = frozenset({
     "title", "subtitle", "title_color", "size", "sections", "lines", "bullets",
     "line_spacing", "bg_color", "border_style", "border_color", "color",
 }) | _OPT_TABLE_ALLOWED_KEYS
+
+_SLIDE_FRAME_ALLOWED_KEYS = frozenset({
+    "preset", "title", "color", "title_color", "title_size", "shadow", "shadow_size",
+    "width_pt", "height_pt", "border", "border_color", "line_width", "pad_pt", "padding_bl",
+    "header_divider", "header_divider_y_pt",
+})
 
 _SUBBLOCK_ALLOWED_KEYS = frozenset({
     "mol_indices", "scene", "card", "balls", "highlights", "annotations", "face_toward", "children",
@@ -295,6 +319,13 @@ def normalize_and_validate_scene(scene_spec: Optional[Dict[str, Any]], *, path: 
             sc["subtitles"] = [str(raw_s)]
 
     reject_unknown_keys(sc, _SCENE_ALLOWED_KEYS, path)
+
+    if "slide_frame" in sc and sc["slide_frame"] is not None:
+        sf = sc["slide_frame"]
+        if isinstance(sf, dict):
+            reject_unknown_keys(sf, _SLIDE_FRAME_ALLOWED_KEYS, f"{path}.slide_frame")
+        elif not isinstance(sf, str):
+            raise ValueError(f"Field '{path}.slide_frame' must be a str or dict.")
 
     if "arrows" in sc:
         _validate_arrow_list(sc["arrows"], f"{path}.arrows", allow_kind=False)
@@ -437,6 +468,7 @@ class DisplayIntent:
     highlights: List[Dict[str, Any]] = field(default_factory=list)
     annotations: List[Dict[str, Any]] = field(default_factory=list)
     face_toward: List[Dict[str, Any]] = field(default_factory=list)
+    align_core: Optional[bool] = None
     scene: Dict[str, Any] = field(default_factory=lambda: {"kind": "single", "per_row": 4, "arrows": []})
 
     @classmethod
@@ -453,6 +485,7 @@ class DisplayIntent:
             highlights=list(clean.get("highlights", [])),
             annotations=list(clean.get("annotations", [])),
             face_toward=list(clean.get("face_toward", [])),
+            align_core=clean.get("align_core"),
             scene=dict(clean.get("scene", {"kind": "single", "per_row": 4, "arrows": []})),
         )
 

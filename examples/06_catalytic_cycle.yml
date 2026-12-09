@@ -24,12 +24,23 @@ scene:
   steps:
     - label: "SET / radical\naddition"
       in_mol: 2
-      in_label: "•CF3 addition"
-      color: accent_blue
+      in_label: "•CF_{3} addition"
+      in_color: fg
+      color: section_navy
     - label: "SET (-e^{-})\noxidation"
-      color: accent_purple
-    - label: "H2O trap"
+      color: section_navy
+    - label: "H_{2}O trap"
       out_mol: 3
       out_label: "- H^{+} / product"
-      color: accent_teal
+      out_color: fg
+      color: fg
+  per_molecule_intents:
+    - highlights:
+        - { atoms: ["a8"], style: "halo", color: "highlight_peach", radius_bl: 0.42 }
+    - highlights:
+        - { atoms: ["a8"], style: "halo", color: "highlight_peach", radius_bl: 0.42 }
+    - highlights:
+        - { atoms: ["a2"], style: "halo", color: "highlight_peach", radius_bl: 0.42 }
+    - highlights:
+        - { atoms: ["a8"], style: "halo", color: "highlight_peach", radius_bl: 0.42 }
   center_label: "Photoredox\nORPC Cycle"

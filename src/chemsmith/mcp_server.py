@@ -26,6 +26,7 @@ from .core.sugar_truth import compile_sugar_spec
 from .io import read_cdxml
 from .packs import load_packs
 from .pipeline import draw_from_ir, preview_file, verify_file
+from .playbooks import PLAYBOOK_GENRES, get_playbooks
 from .recipe import normalize_item_captions, render_recipe, resolve_item_ir
 from .scaffolds import RING_TEMPLATES
 
@@ -63,6 +64,22 @@ _CHEM_VERIFY_KEYS = frozenset({
     "sugar_spec",
     "ir",
     "emit_preview",
+})
+
+_CHEM_CATALOG_KEYS = frozenset({
+    "section",
+    "genre",
+    "include_user_packs",
+})
+
+_CHEM_CATALOG_SECTIONS = frozenset({
+    "all",
+    "styles",
+    "abbreviations",
+    "templates",
+    "scenes",
+    "packs",
+    "playbooks",
 })
 
 _SCENE_KIND_ENUM = [
@@ -308,7 +325,24 @@ def dispatch_tool(name: str, arguments: Optional[Dict[str, Any]] = None) -> Dict
         return _json_safe(read_cdxml(p))
 
     if name == "chem_catalog":
+        err = _check_unknown_mcp_params(args, _CHEM_CATALOG_KEYS, "chem_catalog")
+        if err is not None:
+            return err
         sec = str(args.get("section", "all")).lower()
+        if sec not in _CHEM_CATALOG_SECTIONS:
+            return {
+                "ok": False,
+                "error": (
+                    f"Unknown section '{sec}' for chem_catalog. "
+                    f"Allowed sections: {', '.join(sorted(_CHEM_CATALOG_SECTIONS))}"
+                ),
+            }
+        if sec == "playbooks":
+            try:
+                return {"ok": True, "playbooks": get_playbooks(str(args.get("genre", "all")))}
+            except ValueError as exc:
+                return {"ok": False, "error": str(exc)}
+
         bundle = load_packs(include_user_packs=bool(args.get("include_user_packs", True)))
         out: Dict[str, Any] = {"ok": True}
         if sec in ("all", "packs"):
@@ -342,6 +376,8 @@ def dispatch_tool(name: str, arguments: Optional[Dict[str, Any]] = None) -> Dict
             }
         if sec in ("all", "scenes"):
             out["scenes"] = _SCENE_CATALOG
+        if sec == "all":
+            out["playbook_genres"] = list(PLAYBOOK_GENRES)
         return out
 
     raise ValueError(f"Unknown ChemSmith MCP tool: {name!r}")
@@ -494,6 +530,7 @@ def selftest() -> Dict[str, Any]:
     with tempfile.TemporaryDirectory(prefix="chemsmith_mcp_test_") as tmp:
         cdxml_p = Path(tmp) / "selftest_glc.cdxml"
         cat_res = dispatch_tool("chem_catalog", {"section": "all"})
+        pb_res = dispatch_tool("chem_catalog", {"section": "playbooks", "genre": "all"})
         draw_res = dispatch_tool(
             "chem_draw",
             {
@@ -518,10 +555,18 @@ def selftest() -> Dict[str, Any]:
         )
         read_res = dispatch_tool("chem_read", {"cdxml_path": str(cdxml_p)})
 
-        tools_ok = bool(cat_res.get("ok") and draw_res.get("ok") and ver_res.get("ok") and read_res.get("ok"))
+        pb_ok = bool(
+            pb_res.get("ok")
+            and all(g in (pb_res.get("playbooks") or {}) for g in PLAYBOOK_GENRES)
+        )
+        tools_ok = bool(
+            cat_res.get("ok") and pb_ok and draw_res.get("ok") and ver_res.get("ok") and read_res.get("ok")
+        )
         out: Dict[str, Any] = {
             "ok": tools_ok,
             "catalog_styles": sorted((cat_res.get("styles") or {}).keys()),
+            "playbook_genres": list(cat_res.get("playbook_genres") or []),
+            "playbooks_ok": pb_ok,
             "draw_ok": draw_res.get("ok"),
             "verify_ok": ver_res.get("ok"),
             "read_mol_count": len(read_res.get("molecules", [])),
@@ -636,14 +681,23 @@ def create_server():
         ),
         Tool(
             name="chem_catalog",
-            description="List available ChemSmith styles, ring templates, superatom abbreviations, scene layouts, and packs.",
+            description=(
+                "List available ChemSmith styles, ring templates, superatom abbreviations, "
+                "scene layouts, packs, and literature figure design playbooks."
+            ),
             inputSchema={
                 "type": "object",
                 "properties": {
                     "section": {
                         "type": "string",
-                        "enum": ["all", "styles", "abbreviations", "templates", "scenes", "packs"],
+                        "enum": ["all", "styles", "abbreviations", "templates", "scenes", "packs", "playbooks"],
                         "default": "all",
+                    },
+                    "genre": {
+                        "type": "string",
+                        "enum": ["all", "mechanism", "control_experiments", "condition_screening", "substrate_scope"],
+                        "default": "all",
+                        "description": "Playbook genre filter when section='playbooks'",
                     },
                     "include_user_packs": {"type": "boolean", "default": True},
                 },

@@ -112,6 +112,8 @@ def build_arrow_dicts(
 ) -> List[Dict[str, Any]]:
     """Build 1 arrow (or 2 parallel opposing HalfLeft equilibrium shafts) for any connector spec."""
     a_style = str(conn.get("style", conn.get("arrow_style", "solid"))).lower()
+    if a_style == "retro":
+        a_style = "retrosynthetic"
     acol = _resolve_color_idx(conn.get("color", "fg"), style, default=3)
     lw = float(conn.get("line_width", 1.5))
 
@@ -175,12 +177,13 @@ def layout_row(
     al = (align or "center").lower()
     for bx in boxes:
         sb = bx.full_bbox(pad=0.0)
+        cb = bx.card_bbox()
         if al == "top":
-            dy = -sb[1]
+            dy = -cb[1]
         elif al == "bottom":
-            dy = -sb[3]
+            dy = -cb[3]
         else:
-            dy = -0.5 * (sb[1] + sb[3])
+            dy = -0.5 * (cb[1] + cb[3])
         bx.translate(cur_x - sb[0], dy)
         nb = bx.full_bbox(pad=0.0)
         out_bboxes.append(nb)
@@ -199,12 +202,13 @@ def layout_col(
     al = (align or "center").lower()
     for bx in boxes:
         sb = bx.full_bbox(pad=0.0)
+        cb = bx.card_bbox()
         if al == "left":
-            dx = -sb[0]
+            dx = -cb[0]
         elif al == "right":
-            dx = -sb[2]
+            dx = -cb[2]
         else:
-            dx = -0.5 * (sb[0] + sb[2])
+            dx = -0.5 * (cb[0] + cb[2])
         bx.translate(dx, cur_y - sb[1])
         nb = bx.full_bbox(pad=0.0)
         out_bboxes.append(nb)

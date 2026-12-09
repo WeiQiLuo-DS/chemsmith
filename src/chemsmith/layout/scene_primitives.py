@@ -88,10 +88,11 @@ def scene_bbox(scene: Any, style: Dict[str, Any], pad: float = 0.0) -> Tuple[flo
             if abs(det) > 1e-6:
                 t0 = math.atan2((-(arr["tail"][0] - cx) * ay + (arr["tail"][1] - cy) * ax) / det, ((arr["tail"][0] - cx) * by - (arr["tail"][1] - cy) * bx) / det)
                 t1 = math.atan2((-(arr["head"][0] - cx) * ay + (arr["head"][1] - cy) * ax) / det, ((arr["head"][0] - cx) * by - (arr["head"][1] - cy) * bx) / det)
-                want = math.radians(abs(float(arr["angular_size"])))
+                ang_val = float(arr["angular_size"])
+                want_signed = math.radians(-ang_val if det > 0 else ang_val)
                 d_pos = (t1 - t0) % (2.0 * math.pi)
                 d_neg = d_pos - 2.0 * math.pi
-                dt = d_pos if abs(abs(d_pos) - want) <= abs(abs(d_neg) - want) else d_neg
+                dt = d_pos if abs(d_pos - want_signed) <= abs(d_neg - want_signed) else d_neg
                 for k_s in range(1, 8):
                     t_s = t0 + dt * (k_s / 8.0)
                     xs.append(cx + ax * math.cos(t_s) + bx * math.sin(t_s))
@@ -360,6 +361,37 @@ def attach_markush_pg_crossing(
     return AssembledMolecule(ir=ir_stub, nodes=nodes_m, bonds=bonds_m)
 
 
+def _preattach_markush_pg(
+    asms: List[AssembledMolecule],
+    annotations: List[Dict[str, Any]],
+    style: Dict[str, Any],
+) -> None:
+    """Attach markush_pg crossing fragments into parent affiliated_assemblies before scene layout."""
+    if not annotations or not asms:
+        return
+    for ann in annotations:
+        if ann.get("kind") != "markush_pg":
+            continue
+        mi = int(ann.get("mol", 0))
+        if not (0 <= mi < len(asms)):
+            continue
+        mol = asms[mi]
+        bond_spec = tuple(ann.get("bond", ("C4", "C3")))
+        mpg_asm = attach_markush_pg_crossing(
+            mol,
+            style,
+            label=str(ann.get("label", "(OR)n")),
+            bond=(str(bond_spec[0]), str(bond_spec[1])) if len(bond_spec) >= 2 else ("C4", "C3"),
+            length_bl=float(ann.get("length_bl", 1.25)),
+            color_idx=_resolve_col(ann.get("color", "fg"), style, default=3),
+            side=str(ann.get("side", "left")),
+            dy_bl=float(ann.get("dy_bl", 0.0)),
+            tag=f"{mi}_{len(mol.affiliated_assemblies)}",
+        )
+        if mpg_asm is not None:
+            mol.affiliated_assemblies.append(mpg_asm)
+
+
 def _resolve_anchor_point(
     ref: Any,
     asms: List[Any],
@@ -415,24 +447,62 @@ def _resolve_anchor_point(
 
 
 def _mol_visual_bbox(mol: Any, pad: float, label_size: float) -> Tuple[float, float, float, float]:
-    """Compute molecule bbox expanded to cover protruding terminal heteroatom/custom labels."""
+    """Compute molecule bbox expanded to cover protruding terminal heteroatom/custom labels, radicals, and circled charges."""
     bx0, by0, bx1, by1 = mol.bbox(pad=0.0)
     nbrs_x: Dict[Any, List[float]] = {}
+    nbrs_ang: Dict[Any, List[float]] = {}
     bo_sum: Dict[Any, float] = {}
     for bd in getattr(mol, "bonds", []):
         u, v = bd["b"], bd["e"]
         ord_v = float(bd.get("order", 1.0))
         if u in mol.nodes and v in mol.nodes:
-            nbrs_x.setdefault(u, []).append(float(mol.nodes[v]["x"]))
-            nbrs_x.setdefault(v, []).append(float(mol.nodes[u]["x"]))
+            nu, nv = mol.nodes[u], mol.nodes[v]
+            nbrs_x.setdefault(u, []).append(float(nv["x"]))
+            nbrs_x.setdefault(v, []).append(float(nu["x"]))
+            nbrs_ang.setdefault(u, []).append(math.atan2(nv["y"] - nu["y"], nv["x"] - nu["x"]))
+            nbrs_ang.setdefault(v, []).append(math.atan2(nu["y"] - nv["y"], nu["x"] - nv["x"]))
         bo_sum[u] = bo_sum.get(u, 0.0) + ord_v
         bo_sum[v] = bo_sum.get(v, 0.0) + ord_v
 
     def_val = {5: 3, 7: 3, 8: 2, 9: 1, 14: 4, 15: 3, 16: 2, 17: 1, 35: 1, 53: 1}
     for nid, nd in getattr(mol, "nodes", {}).items():
+        x, y = float(nd["x"]), float(nd["y"])
+        for dx_c, dy_c, rad_pt in nd.get("_circled_charges", ()):
+            rc = float(rad_pt)
+            bx0 = min(bx0, x + float(dx_c) - rc)
+            bx1 = max(bx1, x + float(dx_c) + rc)
+            by0 = min(by0, y + float(dy_c) - rc)
+            by1 = max(by1, y + float(dy_c) + rc)
+
+        rad_v = int(nd.get("radical", 0) or 0)
+        if rad_v >= 1 and nd.get("node_type") != "Fragment":
+            n_angs = nbrs_ang.get(nid, [])
+            if not n_angs:
+                open_ang = -math.pi * 0.25
+            elif len(n_angs) == 1:
+                open_ang = n_angs[0] + math.pi
+            else:
+                s_angs = sorted(n_angs)
+                best_gap = -1.0
+                open_ang = 0.0
+                for idx_a in range(len(s_angs)):
+                    a_curr = s_angs[idx_a]
+                    a_next = s_angs[(idx_a + 1) % len(s_angs)] + (2.0 * math.pi if idx_a + 1 == len(s_angs) else 0.0)
+                    if (a_next - a_curr) > best_gap:
+                        best_gap = a_next - a_curr
+                        open_ang = a_curr + 0.5 * best_gap
+            has_lbl_r = bool(nd.get("custom_text") or nd.get("explicit_label") or int(nd.get("element", 6)) != 6)
+            dot_dist = (0.52 if has_lbl_r else 0.34) * 25.2
+            rx_d = x + dot_dist * math.cos(open_ang)
+            ry_d = y + dot_dist * math.sin(open_ang)
+            rad_pad = 0.35 * label_size + (2.1 if rad_v >= 2 else 0.0)
+            bx0 = min(bx0, rx_d - rad_pad)
+            bx1 = max(bx1, rx_d + rad_pad)
+            by0 = min(by0, ry_d - rad_pad, y - 0.35 * label_size)
+            by1 = max(by1, ry_d + rad_pad, y + 0.35 * label_size)
+
         if nd.get("fragment_data") or nd.get("suppress_label"):
             continue
-        x, y = float(nd["x"]), float(nd["y"])
         el = int(nd.get("element", 6))
         shown_lbl = nd.get("custom_text") or nd.get("explicit_label")
         if shown_lbl:
@@ -468,6 +538,13 @@ def _mol_visual_bbox(mol: Any, pad: float, label_size: float) -> Tuple[float, fl
                 bx1 = max(bx1, x + atom_hw)
             by0 = min(by0, y - 0.62 * label_size)
             by1 = max(by1, y + 0.55 * label_size)
+
+    for child in getattr(mol, "affiliated_assemblies", ()):
+        cx0, cy0, cx1, cy1 = _mol_visual_bbox(child, 0.0, label_size)
+        bx0 = min(bx0, cx0)
+        by0 = min(by0, cy0)
+        bx1 = max(bx1, cx1)
+        by1 = max(by1, cy1)
     return (bx0 - pad, by0 - pad, bx1 + pad, by1 + pad)
 
 
@@ -482,6 +559,22 @@ def apply_annotations(
     if not annotations:
         return
     asms = scene.molecules
+    # Pre-register circled_charge extents on target nodes so bracket/pair_bracket always enclose them cleanly
+    for ann in annotations:
+        if ann.get("kind") == "circled_charge":
+            mi = int(ann.get("mol", 0))
+            if 0 <= mi < len(asms):
+                mol = asms[mi]
+                aid = _find_atom_id(mol, str(ann.get("atom", "O5")))
+                if aid and aid in mol.nodes:
+                    nd = mol.nodes[aid]
+                    dx_c = float(ann.get("dx_bl", 0.45)) * bond_len
+                    dy_c = float(ann.get("dy_bl", -0.45)) * bond_len
+                    rad_pt = float(ann.get("radius", 10.5))
+                    cc_list = nd.setdefault("_circled_charges", [])
+                    entry_cc = (dx_c, dy_c, rad_pt)
+                    if entry_cc not in cc_list:
+                        cc_list.append(entry_cc)
     for ann in annotations:
         kind = ann.get("kind", "")
         col_i = _resolve_col(ann.get("color", "accent_blue"), style, default=4)
@@ -938,23 +1031,7 @@ def apply_annotations(
                     })
 
         elif kind == "markush_pg":
-            mi = int(ann.get("mol", 0))
-            if 0 <= mi < len(asms):
-                mol = asms[mi]
-                bond_spec = tuple(ann.get("bond", ("C4", "C3")))
-                mpg_asm = attach_markush_pg_crossing(
-                    mol,
-                    style,
-                    label=str(ann.get("label", "(OR)n")),
-                    bond=(str(bond_spec[0]), str(bond_spec[1])) if len(bond_spec) >= 2 else ("C4", "C3"),
-                    length_bl=float(ann.get("length_bl", 1.25)),
-                    color_idx=_resolve_col(ann.get("color", "fg"), style, default=3),
-                    side=str(ann.get("side", "left")),
-                    dy_bl=float(ann.get("dy_bl", 0.0)),
-                    tag=f"{mi}_{len(scene.molecules)}",
-                )
-                if mpg_asm is not None:
-                    scene.molecules.append(mpg_asm)
+            continue
 
 
 def build_optimization_table(
@@ -1246,6 +1323,18 @@ def wrap_card_around_scene(
     if c_style == "none":
         pass
     elif c_style == "dashed":
+        scene.frames.append({
+            "kind": "rect",
+            "x0": x0,
+            "y0": y0,
+            "x1": x1,
+            "y1": y1,
+            "color_idx": col_i,
+            "line_width": 0.0,
+            "z_layer": 0,
+            "rect_type": "Dashed",
+            "layout_only": True,
+        })
         for lp1, lp2 in [
             ((x0, y0), (x1, y0)),
             ((x1, y0), (x1, y1)),
@@ -1510,15 +1599,24 @@ def apply_slide_frame(
         shadow_size = int(frame_spec.get("shadow_size", 4))
         bcol = _resolve_col(frame_spec.get("border_color", frame_spec.get("color", "frame_slate")), style, default=14)
         lw_f = float(frame_spec.get("line_width", 1.6))
-        pad_pt = float(frame_spec.get("pad_pt", 36.0))
+        if "padding_bl" in frame_spec and frame_spec["padding_bl"] is not None:
+            pad_pt = float(frame_spec["padding_bl"]) * bond_len
+        else:
+            pad_pt = float(frame_spec.get("pad_pt", 36.0))
         hdr_div = bool(frame_spec.get("header_divider", False))
         hdr_div_y = frame_spec.get("header_divider_y_pt")
+        title = str(frame_spec.get("title") or "").strip()
+        title_col = _resolve_col(frame_spec.get("title_color", "slide_navy"), style, default=24)
+        title_sz = float(frame_spec.get("title_size", 18.0))
     else:
         target_w, target_h = 1281.0, 715.5
         border, shadow, shadow_size = True, True, 4
         bcol = _resolve_col("frame_slate", style, default=14)
         lw_f, pad_pt = 1.6, 36.0
         hdr_div, hdr_div_y = False, None
+        title = ""
+        title_col = _resolve_col("slide_navy", style, default=24)
+        title_sz = 18.0
 
     b = scene_bbox(scene, style, pad=0.0)
     cw = b[2] - b[0]
@@ -1534,7 +1632,44 @@ def apply_slide_frame(
     fx1 = fx0 + fw
     fy1 = fy0 + fh
 
-    if border:
+    if title:
+        if shadow:
+            scene.frames.insert(0, {
+                "kind": "rect",
+                "x0": fx0,
+                "y0": fy0,
+                "x1": fx1,
+                "y1": fy1,
+                "color_idx": bcol,
+                "line_width": 0.0,
+                "rect_type": "Shadow",
+                "shadow_size": shadow_size,
+                "z_layer": -10,
+            })
+        if border:
+            sp_t = parse_rich_text(title, default_size=title_sz, default_face=3, style=style)
+            tw_t, _ = estimate_spans_width_height(sp_t, default_size=title_sz)
+            gap_w = tw_t + 28.0
+            gap_l = max(fx0, cx - 0.5 * gap_w)
+            gap_r = min(fx1, cx + 0.5 * gap_w)
+            for lp1, lp2 in [
+                ((fx0, fy0), (gap_l, fy0)),
+                ((gap_r, fy0), (fx1, fy0)),
+                ((fx0, fy0), (fx0, fy1)),
+                ((fx1, fy0), (fx1, fy1)),
+                ((fx0, fy1), (fx1, fy1)),
+            ]:
+                scene.dividers.append({"p1": lp1, "p2": lp2, "color_idx": bcol, "line_width": lw_f})
+        scene.captions.append({
+            "text": title,
+            "x": cx,
+            "y": fy0 + 0.34 * title_sz,
+            "justification": "Center",
+            "color_idx": title_col,
+            "face": 3,
+            "size": title_sz,
+        })
+    elif border:
         scene.frames.insert(0, {
             "kind": "rect",
             "x0": fx0,
@@ -1686,11 +1821,46 @@ def layout_three_line_scope(
     return sc
 
 
+def _ray_box_exit_angles(
+    cx: float,
+    cy: float,
+    w: float,
+    h: float,
+    radius: float,
+    clearance: float = 14.0,
+) -> Tuple[float, float]:
+    """Compute exact (pad_ccw, pad_cw) exit angles on circle R around (0,0) for box at (cx, cy)."""
+    R = max(float(radius), 1.0)
+    hw = 0.5 * float(w) + clearance
+    hh = 0.5 * float(h) + clearance
+    a_deg = math.degrees(math.atan2(cy, cx))
+    pts: List[Tuple[float, float]] = []
+    for xe in (cx - hw, cx + hw):
+        if abs(xe) <= R:
+            sy = math.sqrt(max(0.0, R * R - xe * xe))
+            for yi in (-sy, sy):
+                if (cy - hh - 1e-6) <= yi <= (cy + hh + 1e-6):
+                    pts.append((xe, yi))
+    for ye in (cy - hh, cy + hh):
+        if abs(ye) <= R:
+            sx = math.sqrt(max(0.0, R * R - ye * ye))
+            for xi in (-sx, sx):
+                if (cx - hw - 1e-6) <= xi <= (cx + hw + 1e-6):
+                    pts.append((xi, ye))
+    if len(pts) < 2:
+        return (90.0, 90.0)
+    das = [(math.degrees(math.atan2(iy, ix)) - a_deg + 180.0) % 360.0 - 180.0 for ix, iy in pts]
+    pos_das = [da for da in das if da > 1e-6]
+    neg_das = [-da for da in das if da < -1e-6]
+    if not pos_das or not neg_das:
+        return (90.0, 90.0)
+    return (min(90.0, max(neg_das)), min(90.0, max(pos_das)))
+
+
 def _ray_box_exit_angle(cx: float, cy: float, w: float, h: float, radius: float) -> float:
     """Half-angle subtended on a circle of given radius by a rectangle centered at (cx, cy)."""
-    chord_approx = 0.5 * max(w, h) + 12.0
-    ratio = min(0.85, chord_approx / max(radius, 1.0))
-    return math.degrees(math.asin(ratio))
+    pad_ccw, pad_cw = _ray_box_exit_angles(cx, cy, w, h, radius, clearance=14.0)
+    return max(pad_ccw, pad_cw)
 
 
 def layout_catalytic_cycle(
@@ -1726,11 +1896,14 @@ def layout_catalytic_cycle(
             tsz = float(item.get("size", label_size + 0.5))
             sp = parse_rich_text(txt, default_size=tsz, default_face=int(item.get("face", 1)), style=style)
             tw, th = estimate_spans_width_height(sp, default_size=tsz)
-            pad_b = 0.45 * bond_len if item.get("box") else 0.25 * bond_len
-            bw = tw + 2.0 * pad_b
-            bh = th + 2.0 * pad_b
+            sub_tw, sub_th = 0.0, 0.0
             if item.get("subtitle"):
-                bh += 1.25 * label_size
+                sub_sz = max(10.5, label_size - 2.0)
+                sub_sp = parse_rich_text(str(item["subtitle"]), default_size=sub_sz, style=style)
+                sub_tw, sub_th = estimate_spans_width_height(sub_sp, default_size=sub_sz)
+            pad_b = 0.45 * bond_len if item.get("box") else 0.25 * bond_len
+            bw = max(tw, sub_tw) + (28.0 if item.get("box") else 2.0 * pad_b)
+            bh = th + 2.0 * pad_b + ((sub_th + 0.55 * label_size) if item.get("subtitle") else 0.0)
             node_entries.append({
                 "kind": "text",
                 "spec": item,
@@ -1742,6 +1915,7 @@ def layout_catalytic_cycle(
     if n_cyc < 2:
         return {"arrows": [], "captions": [], "frames": [], "dividers": []}
     diags = [math.hypot(ne["bbox"][2] - ne["bbox"][0], ne["bbox"][3] - ne["bbox"][1]) for ne in node_entries]
+    clockwise = bool(scene_spec.get("clockwise", True))
 
     r_req = float(scene_spec.get("radius_bl", 0.0)) * bond_len
     if r_req <= 1e-3:
@@ -1753,6 +1927,33 @@ def layout_catalytic_cycle(
             sin_half = max(0.18, math.sin(math.radians(0.5 * da)))
             needed = (0.5 * (diags[k] + diags[kn]) + 2.6 * bond_len) / (2.0 * sin_half)
             r_req = max(r_req, needed)
+
+    # Dynamically grow r_req until every step arc clears both endpoint boxes (+14 pt) by >= 22 deg
+    for _ in range(40):
+        all_ok = True
+        for k in range(n_cyc):
+            kn = (k + 1) % n_cyc
+            a0 = angles_deg[k]
+            a1 = angles_deg[kn]
+            sweep = ((a1 - a0) % 360.0) if clockwise else ((a0 - a1) % 360.0)
+            if sweep <= 1e-3:
+                sweep = 360.0 / n_cyc
+            b0_r = node_entries[k]["bbox"]
+            b1_r = node_entries[kn]["bbox"]
+            w0_r, h0_r = b0_r[2] - b0_r[0], b0_r[3] - b0_r[1]
+            w1_r, h1_r = b1_r[2] - b1_r[0], b1_r[3] - b1_r[1]
+            cx0_r, cy0_r = r_req * math.cos(math.radians(a0)), r_req * math.sin(math.radians(a0))
+            cx1_r, cy1_r = r_req * math.cos(math.radians(a1)), r_req * math.sin(math.radians(a1))
+            ccw0, cw0 = _ray_box_exit_angles(cx0_r, cy0_r, w0_r, h0_r, r_req, clearance=14.0)
+            ccw1, cw1 = _ray_box_exit_angles(cx1_r, cy1_r, w1_r, h1_r, r_req, clearance=14.0)
+            pad_a0 = cw0 if clockwise else ccw0
+            pad_a1 = ccw1 if clockwise else cw1
+            if pad_a0 + pad_a1 + 22.0 > sweep:
+                all_ok = False
+                break
+        if all_ok:
+            break
+        r_req += 0.35 * bond_len
 
     mol_centers: Dict[int, Tuple[float, float]] = {}
     node_bboxes: List[Tuple[float, float, float, float]] = []
@@ -1829,7 +2030,6 @@ def layout_catalytic_cycle(
                 })
 
     steps = list(scene_spec.get("steps", []))
-    clockwise = bool(scene_spec.get("clockwise", True))
     tangential_io_list = list(scene_spec.get("tangential_io", []))
     arc_spans: List[Tuple[float, float, float, float]] = []
 
@@ -1841,31 +2041,25 @@ def layout_catalytic_cycle(
         a0 = angles_deg[k]
         a1 = angles_deg[(k + 1) % n_cyc]
         step_spec = steps[k] if k < len(steps) else {}
-        acol = _resolve_col(step_spec.get("color", "accent_blue"), style, default=4)
+        acol = _resolve_col(step_spec.get("color", "fg"), style, default=3)
 
-        pad_a0 = _ray_box_exit_angle(c0[0], c0[1], b0[2] - b0[0], b0[3] - b0[1], r_req)
-        pad_a1 = _ray_box_exit_angle(c1[0], c1[1], b1[2] - b1[0], b1[3] - b1[1], r_req)
+        ccw0, cw0 = _ray_box_exit_angles(c0[0], c0[1], b0[2] - b0[0], b0[3] - b0[1], r_req, clearance=14.0)
+        ccw1, cw1 = _ray_box_exit_angles(c1[0], c1[1], b1[2] - b1[0], b1[3] - b1[1], r_req, clearance=14.0)
 
         if clockwise:
             sweep = (a1 - a0) % 360.0
             if sweep <= 1e-3:
                 sweep = 360.0 / n_cyc
-            s_deg = a0 + pad_a0
-            e_deg = a0 + sweep - pad_a1
-            if e_deg <= s_deg + 8.0:
-                s_deg = a0 + 0.25 * sweep
-                e_deg = a0 + 0.75 * sweep
+            s_deg = a0 + cw0
+            e_deg = a0 + sweep - ccw1
             ang_size = -(e_deg - s_deg)
             mid_deg = 0.5 * (s_deg + e_deg)
         else:
             sweep = (a0 - a1) % 360.0
             if sweep <= 1e-3:
                 sweep = 360.0 / n_cyc
-            s_deg = a0 - pad_a0
-            e_deg = a0 - sweep + pad_a1
-            if s_deg <= e_deg + 8.0:
-                s_deg = a0 - 0.25 * sweep
-                e_deg = a0 - 0.75 * sweep
+            s_deg = a0 - ccw0
+            e_deg = a0 - sweep + cw1
             ang_size = +(s_deg - e_deg)
             mid_deg = 0.5 * (s_deg + e_deg)
 
@@ -1912,31 +2106,32 @@ def layout_catalytic_cycle(
                     "kind": io_dir,
                     "label": step_spec.get(f"{io_dir}_label"),
                     "mol": step_spec.get(f"{io_dir}_mol"),
-                    "color": step_spec.get(f"{io_dir}_color", "accent_teal" if io_dir == "in" else "accent_orange"),
+                    "color": step_spec.get(f"{io_dir}_color", "fg"),
                     "offset_bl": step_spec.get(f"{io_dir}_offset_bl"),
                 })
 
     # Render tangential substrate_in / product_out curved arrows
     cw_sgn = 1.0 if clockwise else -1.0
+    r_io = r_req + 0.18 * bond_len
     for io_sp in tangential_io_list:
         sk = int(io_sp.get("step", 0))
         if not (0 <= sk < len(arc_spans)):
             continue
         _, _, mid_deg, _ = arc_spans[sk]
         io_kind = str(io_sp.get("kind", "in")).lower()
-        io_col = _resolve_col(io_sp.get("color", "accent_teal" if io_kind == "in" else "accent_orange"), style, default=7)
+        io_col = _resolve_col(io_sp.get("color", "fg"), style, default=3)
         kiss_deg = mid_deg + (-5.0 if io_kind == "in" else +5.0) * cw_sgn
         kiss_r = math.radians(kiss_deg)
         r_hat = (math.cos(kiss_r), math.sin(kiss_r))
         # Forward tangent along cycle direction
         t_hat = (-math.sin(kiss_r) * cw_sgn, math.cos(kiss_r) * cw_sgn)
-        kiss_pt = (r_req * r_hat[0], r_req * r_hat[1])
+        kiss_pt = (r_io * r_hat[0], r_io * r_hat[1])
         ext_rad = float(io_sp.get("offset_bl") or 2.2) * bond_len
         ext_tan = 1.75 * bond_len
         if io_kind == "in":
             ext_pt = (kiss_pt[0] + r_hat[0] * ext_rad - t_hat[0] * ext_tan, kiss_pt[1] + r_hat[1] * ext_rad - t_hat[1] * ext_tan)
             p_tail, p_head = ext_pt, kiss_pt
-            curv_io = +0.26 * cw_sgn
+            curv_io = -0.26 * cw_sgn
         else:
             ext_pt = (kiss_pt[0] + r_hat[0] * ext_rad + t_hat[0] * ext_tan, kiss_pt[1] + r_hat[1] * ext_rad + t_hat[1] * ext_tan)
             p_tail, p_head = kiss_pt, ext_pt
@@ -1998,14 +2193,18 @@ def layout_catalytic_cycle(
 
     # Optional center caption inside catalytic ring (e.g. "Cu(I)/Cu(II)" or "Au(I) Cycle")
     if scene_spec.get("center_label"):
+        c_txt = str(scene_spec["center_label"])
+        c_sz = float(scene_spec.get("center_size", label_size))
+        n_lines = max(1, len(c_txt.splitlines()))
+        line_h = 1.18 * c_sz
         captions.append({
-            "text": str(scene_spec["center_label"]),
+            "text": c_txt,
             "x": 0.0,
-            "y": 0.35 * label_size,
+            "y": 0.35 * c_sz - 0.5 * (n_lines - 1) * line_h,
             "justification": "Center",
             "color_idx": _resolve_col(scene_spec.get("center_color", "section_navy"), style, default=13),
             "face": 1,
-            "size": float(scene_spec.get("center_size", label_size)),
+            "size": c_sz,
         })
 
     # Optional side branches (e.g. competing dashed elimination pathway out of an intermediate)

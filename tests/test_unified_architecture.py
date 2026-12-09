@@ -126,10 +126,10 @@ class TestUnifiedArchitecture(unittest.TestCase):
                 self.assertTrue(Path(res["svg"]).is_file())
                 self.assertTrue(Path(res["png"]).is_file())
 
-    def test_all_ten_examples_render_cleanly(self) -> None:
+    def test_all_eleven_examples_render_cleanly(self) -> None:
         ex_dir = ROOT / "examples"
         ymls = sorted(ex_dir.glob("*.yml"))
-        self.assertEqual(len(ymls), 10)
+        self.assertEqual(len(ymls), 11)
         with tempfile.TemporaryDirectory() as tmp:
             for yml in ymls:
                 with self.subTest(example=yml.name):

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Set, Tuple
 
@@ -63,16 +64,21 @@ class AssembledMolecule:
     diagnostics: List[Dict[str, Any]] = field(default_factory=list)
     ball_stitch_info: Optional[Dict[str, Any]] = None
     energy_report: Optional[Dict[str, Any]] = None
+    affiliated_assemblies: List["AssembledMolecule"] = field(default_factory=list)
 
     def bbox(self, pad: float = 12.0) -> Tuple[float, float, float, float]:
         xs: List[float] = []
         ys: List[float] = []
         nbr_xs_map: Dict[str, List[float]] = {}
+        nbr_angs_map: Dict[str, List[float]] = {}
         for bd in self.bonds:
             b_id, e_id = bd["b"], bd["e"]
             if b_id in self.nodes and e_id in self.nodes:
-                nbr_xs_map.setdefault(b_id, []).append(float(self.nodes[e_id]["x"]))
-                nbr_xs_map.setdefault(e_id, []).append(float(self.nodes[b_id]["x"]))
+                nb_n, ne_n = self.nodes[b_id], self.nodes[e_id]
+                nbr_xs_map.setdefault(b_id, []).append(float(ne_n["x"]))
+                nbr_xs_map.setdefault(e_id, []).append(float(nb_n["x"]))
+                nbr_angs_map.setdefault(b_id, []).append(math.atan2(ne_n["y"] - nb_n["y"], ne_n["x"] - nb_n["x"]))
+                nbr_angs_map.setdefault(e_id, []).append(math.atan2(nb_n["y"] - ne_n["y"], nb_n["x"] - ne_n["x"]))
         for nid, n in self.nodes.items():
             xs.append(n["x"])
             ys.append(n["y"])
@@ -94,6 +100,30 @@ class AssembledMolecule:
                 else:
                     xs.extend([tx, tx + tw])
                 ys.extend([ty - 11.0, ty + 4.0])
+            rad_v = int(n.get("radical", 0) or 0)
+            if rad_v >= 1 and n.get("node_type") != "Fragment":
+                n_angs = nbr_angs_map.get(nid, [])
+                if not n_angs:
+                    open_ang = -math.pi * 0.25
+                elif len(n_angs) == 1:
+                    open_ang = n_angs[0] + math.pi
+                else:
+                    s_angs = sorted(n_angs)
+                    best_gap = -1.0
+                    open_ang = 0.0
+                    for idx_a in range(len(s_angs)):
+                        a_curr = s_angs[idx_a]
+                        a_next = s_angs[(idx_a + 1) % len(s_angs)] + (2.0 * math.pi if idx_a + 1 == len(s_angs) else 0.0)
+                        if (a_next - a_curr) > best_gap:
+                            best_gap = a_next - a_curr
+                            open_ang = a_curr + 0.5 * best_gap
+                has_lbl = bool(n.get("custom_text") or n.get("explicit_label") or int(n.get("element", 6)) != 6)
+                dot_dist = (0.52 if has_lbl else 0.34) * 25.2
+                rx = float(n["x"]) + dot_dist * math.cos(open_ang)
+                ry = float(n["y"]) + dot_dist * math.sin(open_ang)
+                rad_pad = 0.35 * 14.0 + (2.1 if rad_v >= 2 else 0.0)
+                xs.extend([rx - rad_pad, rx + rad_pad])
+                ys.extend([ry - rad_pad, ry + rad_pad])
         for sp in self.spheres:
             xs.extend([sp.cx - sp.radius, sp.cx + sp.radius])
             ys.extend([sp.cy - sp.radius, sp.cy + sp.radius])
@@ -106,6 +136,10 @@ class AssembledMolecule:
         for ln in self.extra_lines:
             xs.extend([ln["p1"][0], ln["p2"][0]])
             ys.extend([ln["p1"][1], ln["p2"][1]])
+        for child in self.affiliated_assemblies:
+            cx0, cy0, cx1, cy1 = child.bbox(pad=0.0)
+            xs.extend([cx0, cx1])
+            ys.extend([cy0, cy1])
         if not xs:
             return (0.0, 0.0, 100.0, 100.0)
         return (min(xs) - pad, min(ys) - pad, max(xs) + pad, max(ys) + pad)
@@ -140,6 +174,8 @@ class AssembledMolecule:
             for item in self.ball_stitch_info.get("balls", []):
                 # Legend node coordinates shifted in place since they live in self.nodes!
                 pass
+        for child in self.affiliated_assemblies:
+            child.translate(dx, dy)
 
 
 @dataclass

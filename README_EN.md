@@ -68,6 +68,15 @@ Supports carbohydrate chair/Haworth scaffolds, SNFG monosaccharide symbols, orbi
       <b>10 · Amino Migration (Smiles Rearrangement TS)</b>
     </td>
   </tr>
+  <tr>
+    <td align="center" width="50%">
+      <img src="examples/11_fe_cl_migration_cycle.png" alt="Visible-light Fe-catalyzed 1,2-Cl migration cycle" width="100%"/><br/>
+      <b>11 · Fe-Catalyzed 1,2-Cl Migration / Diazidation Cycle</b>
+    </td>
+    <td align="center" width="50%">
+      <sub>Query `chem_catalog(section="playbooks")` for JACS / Angew. Chem. design playbooks across `mechanism`, `control_experiments`, `condition_screening`, and `substrate_scope`.</sub>
+    </td>
+  </tr>
 </table>
 
 ---
@@ -150,14 +159,14 @@ assert result["ok"]
 - `chem_draw`: Render a recipe (YAML/JSON dict), SMILES, sugar spec, or flat choice+fill-in-the-blank parameters (`title`, `subtitle`, `kind`, `style_pack`, `reactants`, `products`, `reagent`, `condition`, `yield`) into `.cdxml`, `.svg`, `.png` (and optional `.cdx` when `CHEMSMITH_CDX_CMD` is configured) with dual-gate verification, strict unknown-parameter typo hints, and automatic `row` / `col` / `grid` layout for `items`.
 - `chem_verify`: Validate an existing `.cdxml` file against Gate 1 (DTD schema/attributes) and Gate 2 (geometry/collision/bond-length checks), with optional preview emission and strict parameter validation.
 - `chem_read`: Parse an existing `.cdxml` file into structured molecules and text elements for inspection or restyling.
-- `chem_catalog`: List installed style presets, ring templates, 12 scene kinds, and all 68 built-in abbreviations.
+- `chem_catalog`: List installed style presets, ring templates (`4H5` *endo*-glycal, `envelope_330` / `bicyclic_330`, etc.), 12 scene kinds, all 68 built-in abbreviations, and **literature figure design `playbooks`** (`section="playbooks"`, `genre="mechanism"|"control_experiments"|"condition_screening"|"substrate_scope"`) supporting Fast-Lane vs Mentor Grill-Me coaching.
 
 ---
 
 ## Architecture & Clean-Room Boundaries
 
 1. **Core (`chemsmith.core`)**: Style presets (`standard_acs`, `rsc`, `angew`), layout geometry constants, sugar branch attachment/conformer builder, and dual validation gates.
-2. **Scaffolds & Scene Layout (`chemsmith.scaffolds`, `chemsmith.layout`)**: RDKit/CoordGen conformer generation, 68-abbreviation expansion, `partial`/`hbond` cyclic transition-state dashed bonds, collision-free `SceneGraph` (with `row` / `col` / `grid` auto-layout), SNFG symbol placement, and electron-pushing curved arrows.
+2. **Scaffolds & Scene Layout (`chemsmith.scaffolds`, `chemsmith.layout`)**: RDKit/CoordGen conformer generation, 68-abbreviation expansion, `partial`/`hbond` cyclic transition-state dashed bonds, `BondIR.display` (`wavy`/`wedge`/`hash`/`plain`/`bold`), collision-free `SceneGraph` (with `row`/`col`/`grid` auto-layout, `align_common_core`, `equal_width`/`equal_height`, `slide_frame.title`, `"retro"` and `"no_go"` arrows), SNFG symbol placement, and electron-pushing curved arrows.
 3. **Unified Canvas (`chemsmith.canvas`)**: Single `VectorDoc` intermediate representation emitting both stdlib `.svg` and Pillow 2x-supersampled `.png` (directional bond trimming eliminates white halo artifacts over colored cards).
 4. **Strict CDXML I/O (`chemsmith.io`)**: Strict DTD-compliant `.cdxml` writer/reader with zero proprietary binaries or reverse-engineered dependencies. Optional `.cdx` export uses user-configured external command `CHEMSMITH_CDX_CMD`.
 

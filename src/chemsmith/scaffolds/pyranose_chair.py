@@ -649,6 +649,21 @@ class PyranoseChairPlugin:
         c4, c3, c2, c1, o5, c5 = amap["C4"], amap["C3"], amap["C2"], amap["C1"], amap["O5"], amap["C5"]
         ring_ids = {o5, c1, c2, c3, c4, c5}
         b_ord_map = {(b.a, b.b): b.order for b in ir.bonds} | {(b.b, b.a): b.order for b in ir.bonds}
+        bond_ir_map = {(b.a, b.b): b for b in ir.bonds} | {(b.b, b.a): b for b in ir.bonds}
+        defined_stereo_atoms: Set[str] = {
+            st.atoms[0]
+            for st in ir.stereo
+            if st.kind == "tetrahedral"
+            and st.atoms
+            and (st.value in ("R", "S") or st.params.get("parity") in ("CW", "CCW"))
+        }
+        _DISP_TO_CDXML = {
+            "wavy": "Wavy",
+            "wedge": "WedgeBegin",
+            "hash": "WedgedHashBegin",
+            "plain": "",
+            "bold": "Bold",
+        }
         is_endo_glycal = (match.params.get("glycal") == "endo_12") or (b_ord_map.get((c1, c2), 1.0) >= 2.0)
         is_oxocarbenium = (not is_endo_glycal) and (
             bool(match.params.get("oxocarbenium")) or (b_ord_map.get((c1, o5), 1.0) >= 2.0)
@@ -680,18 +695,22 @@ class PyranoseChairPlugin:
             bond_styles: Dict[Tuple[str, str], Dict[str, Any]] = {
                 (c4, c5): {"display": "WedgeBegin", "b": c4, "e": c5},
                 (c5, o5): {"display": "Bold", "b": c5, "e": o5},
-                (o5, c1): {"display": "" if is_oxocarbenium else "WedgeEnd", "b": o5, "e": c1},
-                (c1, c2): {"display": "", "b": c1, "e": c2},
+                (o5, c1): {"display": "" if (is_oxocarbenium or is_endo_glycal) else "WedgeEnd", "b": o5, "e": c1},
+                (c2, c1): (
+                    {"display": "", "b": c2, "e": c1, "double_position": "Right"}
+                    if is_endo_glycal
+                    else {"display": "", "b": c1, "e": c2}
+                ),
                 (c2, c3): {"display": "", "b": c2, "e": c3},
                 (c3, c4): {"display": "", "b": c3, "e": c4},
             }
             z_overrides: Dict[Tuple[str, str], int] = {(c5, o5): 10}
         elif is_endo_glycal:
-            # 4H5/5H4 endo-glycal C1=C2: planar sp2 C1=C2 -> omit WedgeEnd
+            # 4H5/5H4 endo-glycal C1=C2: planar sp2 C1=C2 -> plain line with inner double bond
             bond_styles = {
                 (c4, c3): {"display": "WedgeBegin", "b": c4, "e": c3},
                 (c3, c2): {"display": "Bold", "b": c3, "e": c2},
-                (c2, c1): {"display": "", "b": c2, "e": c1},
+                (c2, c1): {"display": "", "b": c2, "e": c1, "double_position": "Left"},
                 (c1, o5): {"display": "", "b": c1, "e": o5},
                 (o5, c5): {"display": "", "b": o5, "e": c5},
                 (c5, c4): {"display": "", "b": c5, "e": c4},
@@ -821,19 +840,52 @@ class PyranoseChairPlugin:
                     )
                     continue
 
+                b_ir = bond_ir_map.get((cid, nb))
+                b_disp_ir = (b_ir.display or "").strip().lower() if (b_ir and b_ir.display) else ""
+                has_stereo_at_c = cid in defined_stereo_atoms
                 is_up = exo_up_map.get(nb, False)
                 face_key = "up" if is_up else "down"
                 lobe_degs, len_bl, is_ax = lobes_table[role][face_key]
                 ang_deg = lobe_degs[0]
                 disp_exo = ""
-                if role == "C1" and anom_style == "wavy" and len(nbs) == 1:
+                set_bond_style_explicit = False
+                if b_disp_ir in _DISP_TO_CDXML:
+                    disp_exo = _DISP_TO_CDXML[b_disp_ir]
+                    set_bond_style_explicit = True
+                if not is_1c4 and len(nbs) == 1 and role == "C1" and (
+                    b_disp_ir == "wavy"
+                    or anom_style == "wavy"
+                    or (nb not in exo_up_map and not has_stereo_at_c and not b_disp_ir)
+                ):
+                    # Bisector between beta-equatorial and alpha-axial (+37.4 deg down-right on 4C1)
+                    ang_deg = -37.4 if is_xflip else +37.4
+                    len_bl = 1.0
+                    is_ax = False
+                    protected_tail_ids.add(nb)
+                    if b_disp_ir == "wavy" or anom_style == "wavy":
+                        disp_exo = "Wavy"
+                        set_bond_style_explicit = True
+                elif is_1c4 and len(nbs) == 1 and role == "C1" and (b_disp_ir == "wavy" or anom_style == "wavy"):
                     disp_exo = "Wavy"
-                    # Exact Cao Shen .cdx & Yu-group thesis wavy-bond angle (+37.4 deg down-right on 4C1):
-                    # angular bisector between beta-equatorial (-14.8 deg) and alpha-axial (+90.0 deg)!
+                    set_bond_style_explicit = True
                     ang_deg = 0.5 * (lobes_table["C1"]["up"][0][0] + lobes_table["C1"]["down"][0][0])
                     len_bl = 1.0
                     is_ax = False
                     protected_tail_ids.add(nb)
+                elif not is_1c4 and len(nbs) == 1 and role == "C2" and (
+                    b_disp_ir == "wavy"
+                    or (nb not in exo_up_map and not has_stereo_at_c)
+                ):
+                    # Point down-left below front bold C3-C2 instead of straight up into O5
+                    ang_deg = -125.0 if is_xflip else +125.0
+                    len_bl = 1.0
+                    is_ax = False
+                    protected_tail_ids.add(nb)
+                    if b_disp_ir == "wavy":
+                        disp_exo = "Wavy"
+                        set_bond_style_explicit = True
+                    elif not b_disp_ir:
+                        disp_exo = ""
                 cross_key = None
                 z_boost = 0
 
@@ -880,7 +932,7 @@ class PyranoseChairPlugin:
                 uv = _unit_vec(ang_deg)
                 sxy = (cxy[0] + uv[0] * len_bl * bond_len, cxy[1] + uv[1] * len_bl * bond_len)
                 coords[nb] = sxy
-                if disp_exo:
+                if disp_exo or set_bond_style_explicit:
                     bond_styles[(cid, nb)] = {"display": disp_exo, "b": cid, "e": nb}
 
                 exocyclic_sites.append(

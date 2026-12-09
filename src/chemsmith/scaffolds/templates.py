@@ -46,21 +46,21 @@ _CHAIR_1C4_COORDS: Dict[str, Tuple[float, float]] = {
 }
 
 _HALF_CHAIR_4H5_COORDS: Dict[str, Tuple[float, float]] = {
-    "O5": (+0.6500, -0.4500),
-    "C1": (+1.2200, +0.2500),
-    "C2": (+0.4200, +0.7200),
-    "C3": (-0.5800, +0.5200),
-    "C4": (-1.1800, -0.2500),
-    "C5": (-0.2800, -0.2200),
+    "C4": (-1.09533535, -0.57587705),
+    "C5": (-0.12940952, -0.31705801),
+    "O5": (+0.83651630, -0.57587705),
+    "C3": (-0.83651630, +0.39006782),
+    "C2": (+0.12940952, +0.64888685),
+    "C1": (+1.09533535, +0.39006782),
 }
 
 _HALF_CHAIR_5H4_COORDS: Dict[str, Tuple[float, float]] = {
-    "O5": (+0.6500, +0.4500),
-    "C1": (+1.2200, -0.2500),
-    "C2": (+0.4200, -0.7200),
-    "C3": (-0.5800, -0.5200),
-    "C4": (-1.1800, +0.2500),
-    "C5": (-0.2800, +0.2200),
+    "O5": (+0.28678822, -0.15075698),
+    "C1": (+1.25271404, -0.40957602),
+    "C2": (+0.67913761, +0.40957602),
+    "C3": (-0.28678822, +0.15075698),
+    "C4": (-1.25271404, +0.40957602),
+    "C5": (-0.67913761, -0.40957602),
 }
 
 _OXO_HALF_CHAIR_4H3_COORDS: Dict[str, Tuple[float, float]] = {
@@ -141,6 +141,7 @@ HALF_CHAIR_4H5 = RingTemplate(
     role_order=_PYR_ROLES,
     coords=_HALF_CHAIR_4H5_COORDS,
     bold_edges=(("C2", "C3"),),
+    wedge_edges=(("C3", "C4"),),
     notes="Endo-glycal C1=C2 4H5 half-chair",
 )
 HALF_CHAIR_5H4 = RingTemplate(
@@ -149,6 +150,7 @@ HALF_CHAIR_5H4 = RingTemplate(
     role_order=_PYR_ROLES,
     coords=_HALF_CHAIR_5H4_COORDS,
     bold_edges=(("C2", "C3"),),
+    wedge_edges=(("C3", "C4"),),
     notes="Endo-glycal C1=C2 5H4 half-chair",
 )
 HALF_CHAIR_4H5_XFLIP = RingTemplate(
@@ -174,6 +176,7 @@ OXO_HALF_CHAIR_4H3 = RingTemplate(
     role_order=_PYR_ROLES,
     coords=_OXO_HALF_CHAIR_4H3_COORDS,
     bold_edges=(("C2", "C3"),),
+    wedge_edges=(("C3", "C4"),),
     notes="Oxocarbenium C1=[O+]5 4H3 half-chair (preserves C2 axial-up parity)",
 )
 OXO_HALF_CHAIR_3H4 = RingTemplate(
@@ -182,6 +185,7 @@ OXO_HALF_CHAIR_3H4 = RingTemplate(
     role_order=_PYR_ROLES,
     coords=_OXO_HALF_CHAIR_3H4_COORDS,
     bold_edges=(("C2", "C3"),),
+    wedge_edges=(("C3", "C4"),),
     notes="Oxocarbenium C1=[O+]5 3H4 half-chair",
 )
 OXO_HALF_CHAIR_4H3_XFLIP = RingTemplate(

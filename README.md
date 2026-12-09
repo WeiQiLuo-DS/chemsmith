@@ -97,6 +97,16 @@
       <sub>支持 `[C...N...C]` 螺环过渡态与产率/构型反转标注</sub>
     </td>
   </tr>
+  <tr>
+    <td align="center" width="50%">
+      <img src="examples/11_fe_cl_migration_cycle.png" alt="可见光铁催化 1,2-Cl 迁移与叠氮化循环" width="100%"/><br/>
+      <b>11 · 铁催化 1,2-Cl 迁移 / 双叠氮化循环</b><br/>
+      <sub>核心骨架自动对齐（`align_common_core`）+ JACS 克制配色 + 迁移 Cl 单点高亮</sub>
+    </td>
+    <td align="center" width="50%">
+      <sub>更多配方与四大顶刊绘图设计规范（Playbooks：`mechanism` / `control_experiments` / `condition_screening` / `substrate_scope`）可通过 `chem_catalog(section="playbooks")` 直接调用。</sub>
+    </td>
+  </tr>
 </table>
 
 ---
@@ -287,7 +297,7 @@ python -X utf8 -m unittest discover -s tests -p "test_*.py" -v
   - `chem_draw`：将结构化 YAML/JSON 配方、SMILES、糖化学规格或扁平化填空参数（`title`、`kind`、`style_pack`、`reactants`、`products`、`reagent`、`condition`、`yield`）渲染为 `.cdxml` + `.svg` + `.png`（可选 `.cdx`）并执行双闸门质检；支持严格未知参数纠偏提示与 `row` / `col` / `grid` 自动子图排布。
   - `chem_verify`：校验已有 `.cdxml` 文件的 DTD 标签结构与立体几何合法性（Gate 1 + Gate 2），可选同步生成预览图。
   - `chem_read`：解析并读取已有 `.cdxml` 文件中的分子与文本对象，便于续画或风格改造。
-  - `chem_catalog`：列出已安装样式包（`standard_acs`、`rsc`、`angew` 等）、糖环模板、12 类场景布局与全部 68 个内置缩写。
+  - `chem_catalog`：列出已安装样式包（`standard_acs`、`rsc`、`angew` 等）、糖环模板（含 `4H5` *endo*-糖烯、双环 `envelope_330` / `bicyclic_330`）、12 类场景布局、全部 68 个内置缩写，以及 **`playbooks` 四类顶刊图形设计剧本**（`mechanism`、`control_experiments`、`condition_screening`、`substrate_scope`，配合 Fast-Lane 极速直出与 Mentor 提问梳理模式）。
   - `mcp --selftest` 自检同时包含 4 大工具全链路测试与真实 stdio JSON-RPC（`initialize` + `tools/list`）握手验证。
 - **CLI**（`render` 默认同时导出 `.cdxml`、`.svg` 与 `.png`，无需传 `--png`；如只需部分格式可加 `--no-svg` / `--no-png`）：
   ```bash
@@ -308,7 +318,7 @@ python -X utf8 -m unittest discover -s tests -p "test_*.py" -v
 ### 4. 四层纯净 MIT 架构
 
 1. **核心层 (`core/`)**：样式预设（ACS/RSC/Angew）、单位换算、双闸门（Gate 1 DTD/Schema + Gate 2 立体几何重叠/长度校验）。
-2. **分子与场景布局层 (`scaffolds/` & `layout/`)**：基于 RDKit / CoordGen 坐标生成、68 种可展开缩写、部分虚线键（`partial` / `hbond`）迁移过渡态、`SceneGraph` 无碰撞排布与弯箭头连接。
+2. **分子与场景布局层 (`scaffolds/` & `layout/`)**：基于 RDKit / CoordGen 坐标生成、68 种可展开缩写、部分虚线键（`partial` / `hbond`）迁移过渡态、`BondIR.display`（`wavy`/`wedge`/`hash`/`plain`/`bold`）、`SceneGraph` 无碰撞排布（支持 `align_common_core`、`equal_width`/`equal_height`、`slide_frame.title`、`"retro"` 逆合成箭头与 `"no_go"` 叉号箭头）与弯箭头连接。
 3. **统一矢量画布层 (`canvas/`)**：从单一 `VectorDoc` 中间表示同时导出纯标准库 `.svg` 与 Pillow 2 倍超采样 `.png`（含方向性键端避让裁剪，避免彩色卡片白框问题）；可选通过环境变量 `CHEMSMITH_CDX_CMD` 调用外部命令输出 `.cdx`。
 4. **严格 CDXML 读写与入口层 (`io/` & `mcp_server.py` & `cli.py`)**：严格生成与解析符合 ChemDraw DTD 规范的 `.cdxml`，不依赖任何专有逆向代码或第三方二进制库。
 

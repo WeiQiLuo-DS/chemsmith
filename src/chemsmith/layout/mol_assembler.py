@@ -890,6 +890,13 @@ def _assemble_core(
             cross_lookup.setdefault(k1, set()).add(k2)
             cross_lookup.setdefault(k2, set()).add(k1)
 
+    _BOND_DISPLAY_MAP = {
+        "wavy": "Wavy",
+        "wedge": "WedgeBegin",
+        "hash": "WedgedHashBegin",
+        "plain": "",
+        "bold": "Bold",
+    }
     bonds_out: List[Dict[str, Any]] = []
     for b in ir.bonds:
         if b.a not in nodes_out or b.b not in nodes_out:
@@ -899,8 +906,13 @@ def _assemble_core(
         bs = bond_styles.get(k_ab) or bond_styles.get(k_ba)
         b_node = bs["b"] if bs else b.a
         e_node = bs["e"] if bs else b.b
-        disp = bond_disp_ov.get(k_ab) or (bs["display"] if bs else "")
-        if not disp and b.kind in ("partial", "hbond"):
+        if k_ab in bond_disp_ov:
+            disp = bond_disp_ov[k_ab]
+        elif b.display is not None:
+            disp = _BOND_DISPLAY_MAP.get(str(b.display).strip().lower(), "")
+        else:
+            disp = bs["display"] if bs else ""
+        if not disp and b.display is None and b.kind in ("partial", "hbond"):
             disp = "Dash"
         col = bond_color_ov.get(k_ab, base_mol_col)
         ksort = tuple(sorted((b.a, b.b)))
