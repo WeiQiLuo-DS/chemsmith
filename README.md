@@ -30,7 +30,7 @@
 
 | ✅ 非常擅长（开箱即用，出图即达科研/汇报水准） | ⚠️ 暂不适合（建议换专用软件） |
 | :--- | :--- |
-| • **糖化学**：椅式构象（`4C1` / `1C4` / 二缩丙酮 `4C1`）、半椅、Haworth、SNFG 单糖球标（`Man` 等）、寡糖拼装、`1,2`-原酸酯 `⇌` 氧鎓离子<br/>• **迁移与重排机理**：**卤素迁移**（`[C···Br···C]‡` 等五元/三元虚线过渡态）、**氨基迁移 / Smiles 重排**（`[C···N···C]‡`）、氢原子转移 HAT（`[C···H···N]‡`）<br/>• **常见有机机理与汇报大图**：双环轨道 + 弯箭头、双色对比卡片、三行对齐底物范围（Scope）、催化循环、条件优化筛选表、Markush 括号<br/>• **标准排版**：内置 **72 种常用化学缩写**（`Ac`, `Bz`, `Bn`, `TBS`, `TIPS`, `TES`, `PMB`, `Boc`, `Fmoc`, `Tf`, `OTf`, `NHTs`, `Bpin`, `OMe` 等）与 `ACS` / `RSC` / `Angew` 期刊样式 | • 蛋白大分子晶体结构、表面静电势图（建议用 PyMOL / ChimeraX）<br/>• 极不规则的多核金属簇、三维空间晶体堆积图<br/>• 全自动化谱图解析（NMR/HRMS 请先解析完再报结构画图） |
+| • **通用有机合成、催化机理与组会/论文大图**：多步合成路线、逆合成双线箭头（`⇒` `retro`）、反应不发生双斜杠箭头（`↛` `no_go`）、催化循环与**公共母核自动锁定对齐**（`align_common_core`，中间体不再东倒西歪）、机理对照实验、条件优化筛选表（顶部自动生成总反应式）、三行对齐底物范围（Scope）、`16:9` 组会汇报嵌顶标题框（`ppt_16_9`）与多卡片自动等宽等高对齐<br/>• **迁移与重排过渡态机理**：卤素迁移（`[C···Br···C]‡` / `[C···Cl···C]‡` 等五元/三元虚线过渡态）、氨基迁移/Smiles 重排（`[C···N···C]‡`）、氢原子转移 HAT（`[C···H···N]‡`）、含磷化合物（如 `Ph2P(O)H` 开阔扇区显式 `P-H` 及大体积含磷侧链自动旋转避让）<br/>• **高阶立体化学与糖化学专长**：椅式构象（`4C1` / `1C4` / 二缩丙酮 `4C1` 双缩酮椅式）、`4H5` / `5H4` *endo*-糖烯严格等键长半椅、Haworth、`[3.3.0]` 双环轨道 + 弯箭头、环穿插 `(OR)n` Markush 保护基、SNFG 单糖球标、寡糖拼装、`1,2`-原酸酯 `⇌` 氧鎓离子<br/>• **72 种真化学缩写与 ChemDraw 原生互操作**：内置 **72 种标准保护基与基团缩写**（`Ac`, `Bz`, `Bn`, `TBS`, `TIPS`, `TES`, `OTES`, `OTIPS`, `PMB`, `Boc`, `Fmoc`, `Tf`, `OTf`, `NHTs`, `Bpin`, `OMe` 等）；导出严格 `.cdxml` 双击直开、真 Superatom 识别分子式、希腊字母自动映射 Symbol 字体不乱码、左侧 `BnO-`/`TESO-` 自动翻转、双闸门防撞字压键，且支持读入旧 `.cdxml` 一键切换 `ACS` / `RSC` / `Angew` 期刊样式 | • 蛋白大分子晶体结构、表面静电势图（建议用 PyMOL / ChimeraX）<br/>• 极不规则的多核金属簇、三维空间晶体堆积图<br/>• 全自动化谱图解析（NMR/HRMS 请先解析完再报结构画图） |
 
 ---
 
@@ -141,7 +141,7 @@
 1. 打开电脑上的 **DSH** → 进入设置里的 **「DSH 插件市场」** → 点右上角 **「刷新」**；
 2. 搜索 **`chemsmith`** → 点 **「安装」**；
 3. 弹窗提示将运行安装脚本（`install.ps1` / `install.sh` v2）时，点 **确认执行**：
-   - 脚本只做 4 件纯本地的事：在 `~/.dsh/chemsmith/venv` 新建独立 Python 环境（找不到系统 Python 时会自动复用 DSH 自带 Python 3.12）、安装 `chemsmith[all]`（含 `mcp>=1.0.0,<2.0.0` 兼容锁定，先 1.5 秒测速并在国内镜像自动设 `NO_PROXY="*"` 直连，180 秒总超时自动切源）、复制 `SKILL.md` 与示例配方到 `~/.dsh/`、并把 `chemsmith` 注册进 DSH 配置（不改系统 PATH、不上传任何数据）；
+   - 脚本只做 4 件纯本地的事：在 `~/.dsh/chemsmith/venv` 新建独立 Python 环境（找不到系统 Python 时会自动复用 DSH 自带 Python 3.12）、安装 `chemsmith[all]`（含 `mcp>=1.0.0,<2.0.0` 兼容锁定，先 1.5 秒测速并在国内镜像自动设 `NO_PROXY="*"` 直连，180 秒总超时自动切源）、同时复制 `SKILL.md` 与 `AI_SETUP.md` 到 `~/.dsh/skills/chemsmith/`（并复制示例配方至 `~/.dsh/chemsmith/examples/`）、并把 `chemsmith` 注册进 DSH 配置（不改系统 PATH、不上传任何数据）；
    - 如需卸载：Windows 运行 `powershell -NoProfile -ExecutionPolicy Bypass -File ~/.dsh/chemsmith/uninstall.ps1`，macOS/Linux 运行 `bash ~/.dsh/chemsmith/uninstall.sh` 即可清理干净。
 4. **装完彻底关掉并重新打开一次 DSH**，直接就能用中文让 AI 画图！
 
@@ -178,12 +178,21 @@
 
 ---
 
-### 第 3 步：直接抄的 8 个中期汇报 / 组会画图指令模板
+### 智能双模式作图：极速直出（Fast-Lane） vs. 顶刊导师引导（Grill-Me）
+
+不知道怎么写画图指令？直接按你手头的信息量开口即可，AI 会自动选择最省力的模式：
+
+- **结构条件全齐 → 极速直出（Fast-Lane）**：你已经提供了底物、条件、反应方向，AI 直接 0 追问生成 `.cdxml` / `.svg` / `.png`。
+- **只有一个模糊想法 → 顶刊导师引导（Grill-Me）**：如果你只说一句“帮我画个催化循环 / 自由基捕获对照实验 / 条件筛选表 / 底物范围”，AI 会调用内置 **4 大顶刊作图剧本**（*JACS* / *Angew. Chem.* / *Nat. Chem.*：**机理与催化循环、机理对照实验、条件优化表、底物范围**），用 **2～3 个纯化学问题**（不问任何代码、坐标或像素参数）帮你厘清核心亮点、旁观基团缩写与版面结构，再一步到位成图。
+
+---
+
+### 第 3 步：直接抄的 10 个组会 / 论文画图指令模板
 
 装好并重启 DSH 后，把下面任意一段改成你的分子和条件发给 AI 即可：
 
 <details open>
-<summary><b>点开查看：8 个最常用的科研画图指令（直接复制修改就能用）</b></summary>
+<summary><b>点开查看：10 个最常用的科研画图指令（直接复制修改就能用）</b></summary>
 
 1. **画单糖椅式/立构底物图**
    > 帮我用 ChemSmith 画一张 `α-D-吡喃葡萄糖` 的标准椅式构象（或按我下面从 ChemDraw 复制的 SMILES），1 位是 `-OTf`，2 位是 `-OBz`，用 ACS 风格导出 `.cdxml` 和 `.png`。
@@ -209,6 +218,12 @@
 8. **按期刊风格统一重绘旧图（ACS / RSC / Angew）**
    > 这是我以前自己画的老图（附件为 `.png` 或 `.cdxml`），请帮我用 ChemSmith 按 `ACS`（或 `RSC` / `Angew`）标准键长和字号重新排版重绘一遍，同时给出可编辑 `.cdxml` 和高清 `.png`。
 
+9. **画机理对照实验拼版（TEMPO 自由基捕获 + 交叉实验双色对照）**
+   > 帮我画一张机理对照实验双色对比卡片（`equal_width` / `equal_height` 等宽等高对齐）：左边浅蓝卡片画「TEMPO 自由基捕获实验」（底物 + `TEMPO (2.0 equiv)`，标准条件反应被抑制用 `no_go` `↛` 双斜杠箭头表示 `Trace` 产物，并列出捕获加合物）；右边浅绿卡片画「交叉实验」（等当量氘代/取代底物对照，标明无交叉产物或分子内迁移结论），按 `ACS` 风格导出 `.cdxml` 和 `.png`。
+
+10. **只有初步课题想法时，一句话触发顶刊导师引导**
+    > 我准备在组会 PPT 里放一张双功能催化自由基迁移的**催化循环**（或**机理对照实验**），现在只有大致思路还没排过版，请先用纯化学问题引导我理清骨架简化、催化剂盒子和主线信息，再帮我画出 *JACS* 风格大图。
+
 </details>
 
 ---
@@ -224,7 +239,7 @@
 > [!CAUTION]
 > **科研作图防错红线（画完务必亲眼看一遍）：**
 > AI 非常擅长把反应路线、过渡态虚线和排版画整齐，但复杂多手性中心的分子或新骨架仍有可能出现**手性楔形键画反、箭头起止原子偏移或取代基漏画**的情况。
-> **放进中期汇报 PPT 或投稿前，请务必用 ChemDraw 打开生成的 `.cdxml` 或放大检查 `.png`，由你自己最后核对确认结构与化学机理无误！**
+> **放进组会/汇报 PPT 或投稿前，请务必用 ChemDraw 打开生成的 `.cdxml` 或放大检查 `.png`，由你自己最后核对确认结构与化学机理无误！**
 
 ---
 
@@ -265,7 +280,7 @@ python -X utf8 -m unittest discover -s tests -p "test_*.py" -v
 
 ### 2. DSH 插件安装与通用 MCP 配置
 
-- **DSH 插件安装**（仓库内 [`dsh-bundle/`](dsh-bundle/README.md) 包含 `package.json`、`cordis.patch.yml`、`README.md`；Agent 技能说明 [`SKILL.md`](SKILL.md) 位于仓库根目录）：
+- **DSH 插件安装**（仓库内 [`dsh-bundle/`](dsh-bundle/README.md) 包含 `package.json`、`cordis.patch.yml`、`README.md`；一键脚本 `install.ps1` / `install.sh` 会同时将 [`SKILL.md`](SKILL.md) 与 [`AI_SETUP.md`](AI_SETUP.md) 复制到 `~/.dsh/skills/chemsmith/`）：
   ```bash
   dsh plugin add "github:WeiQiLuo-DS/chemsmith#path:dsh-bundle"
   # 或在已克隆仓库根目录执行本地安装：

@@ -1,6 +1,6 @@
 ---
 name: chemsmith
-description: Clean-room chemistry vector drawing engine for publication-grade stereochemistry, carbohydrates (chairs, Haworth, half-chairs, oxocarbeniums, [3.3.0] envelopes), reaction schemes, catalytic cycles, and substrate scope grids exporting strict DTD CDXML, SVG, and PNG.
+description: Clean-room chemistry vector drawing engine for publication-grade general organic reaction schemes, mechanisms, catalytic cycles, condition screening tables, and substrate scopes alongside stereochemical and carbohydrate scaffolds (chairs, Haworth, half-chairs, oxocarbeniums, [3.3.0] envelopes), exporting strict DTD CDXML, SVG, and PNG.
 cloud: false
 network: []
 offline_mode: true
@@ -50,7 +50,7 @@ Most ChemSmith users are synthetic or carbohydrate chemists with zero coding bac
    Discover available style presets (`standard_acs`, `rsc`, `angew`), `RingTemplate` projections (`chair_4C1`, `chair_1C4`, `half_chair_4H5` *endo*-glycal, `oxo_half_chair_4H3`, `envelope_330` / `bicyclic_330`, `furanose_haworth`, ...), superatom abbreviations (`OBn`, `OBz`, `OAc`, `OTf`, `Bpin`, `UDP`, ...), scene layouts, and top-journal figure design `playbooks` (`section="playbooks"`, `genre="mechanism"|"control_experiments"|"condition_screening"|"substrate_scope"`).
 2. `chem_draw(...)`:
    Pass either a declarative `recipe` (path, YAML/JSON string, or dict), OR `smiles` / `sugar_spec` / `items` + `out_cdxml`, OR choice+fill-in-the-blank flat parameters (`title`, `subtitle`, `kind`, `style_pack`, `reactants`, `products`, `reagent`, `condition`, `yield`).
-   - Unknown parameters are rejected with close-match typo hints and the allowed parameter list (`chem_draw` and `chem_verify`).
+   - Unknown parameters are rejected with close-match typo hints and the allowed parameter list (`chem_draw`, `chem_verify`, and `chem_catalog`).
    - Top-level `kind` (`row`, `col`, `grid`, etc.) and `style_pack` (`standard_acs`, `rsc`, `angew`, `acs_1996`, `angewandte_compact`, `ppt_16_9`) work without wrapping into nested `intent.scene`; `row` / `col` / `grid` automatically arrange `items` even when `children` / `blocks` are omitted.
    - Runs **Gate 1** (independent disk re-read verifying formula, connectivity, and R/S + E/Z CIP stereo parity) and **Gate 2** (bond lengths, non-bonded clearances, label collisions, crossing-bond Z-order, zero raw Unicode Greek, zero non-DTD `GenericName`), then exports `.cdxml`, `.svg`, and `.png`.
 3. `chem_verify(...)`:
@@ -95,7 +95,7 @@ items:
   - sugar_spec: { sugar: alpha-D-Glcp, subs: { C1: OMe } }
   - sugar_spec: { sugar: beta-D-Glcp, subs: { C1: OMe } }
 scene:
-  kind: row                # row | col | grid | scope_grid | divergent | composite | three_line_scope | condition_optimization | catalytic_cycle | panel_grid | text_card
+  kind: row                # single | reaction | row | col | grid | scope_grid | divergent | composite | three_line_scope | condition_optimization | catalytic_cycle | panel_grid | text_card
   gap_bl: 2.2
   titles: ["α-D-Glcp-OMe", "β-D-Glcp-OMe"]
   subtitles: ["axial C1-OMe", "equatorial C1-OMe"]

@@ -95,6 +95,7 @@ _SCENE_KIND_ENUM = [
     "col",
     "grid",
     "composite",
+    "text_card",
 ]
 
 _STYLE_PACK_ENUM = [
@@ -115,6 +116,7 @@ _SCENE_CATALOG = [
     {"kind": "row", "description": "Composable horizontal row of nested child scenes"},
     {"kind": "col", "description": "Composable vertical column of nested child scenes"},
     {"kind": "grid", "description": "Composable N-column grid with uniform or row_col cell sizing"},
+    {"kind": "scope_grid", "description": "Multi-column substrate scope card grid with uniform row/column cell sizing and yield headers"},
     {"kind": "three_line_scope", "description": "Publication-grade 3-line substrate scope table"},
     {"kind": "condition_optimization", "description": "Reaction condition screening table with highlighted optimal row"},
     {"kind": "catalytic_cycle", "description": "Circular catalytic cycle with curved electron/turnover arcs and tangential I/O arrows"},

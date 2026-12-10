@@ -1,8 +1,8 @@
 {
   "name": "chemsmith",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": false,
-  "description": "Clean-room chemistry vector drawing engine for DeepSeek Harness: publication-grade stereochemistry, carbohydrate chairs/Haworth, reaction schemes, CDXML, SVG, and PNG.",
+  "description": "Clean-room chemistry vector drawing engine for DeepSeek Harness: general organic reaction schemes, mechanisms, catalytic cycles, condition screening tables, and substrate scopes alongside stereochemical and carbohydrate scaffolds, with strict dual-gate CDXML, SVG, and PNG export.",
   "type": "module",
   "license": "MIT",
   "keywords": ["dsh-plugin", "deepseek-harness", "chemistry", "cdxml", "svg", "rdkit", "carbohydrates", "mcp", "ai4s"],

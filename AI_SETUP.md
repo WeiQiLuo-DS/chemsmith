@@ -38,7 +38,7 @@ cd chemsmith
 1. 自动查找系统 Python 3.10+ 或 DSH 桌面端自带的 Python 3.12（`~/.dsh/dsh-runtimes/`）；
 2. 校验 DSH profile 目录，并在 `~/.dsh/chemsmith/venv` 建立隔离虚拟环境；
 3. 检测是否已预装依赖（已具备则 `--no-deps` 秒装）；否则由安装器 v2 先做 **1.5 秒镜像测速**，并在访问清华源/阿里云源时设置 `NO_PROXY="*"` 彻底绕过系统代理直连（回退官方 PyPI），每步 `--prefer-binary --timeout 20 --retries 1` 且带 **180 秒总超时自动切源** 安装 `.[all]`（含 `mcp>=1.0.0,<2.0.0` 兼容锁定）；
-4. 复制 [`SKILL.md`](SKILL.md) 至 `~/.dsh/skills/chemsmith/`、示例配方至 `~/.dsh/chemsmith/examples/`；
+4. 复制 [`SKILL.md`](SKILL.md) 与 [`AI_SETUP.md`](AI_SETUP.md) 至 `~/.dsh/skills/chemsmith/`、示例配方至 `~/.dsh/chemsmith/examples/`；
 5. 自动将 `chemsmith` MCP 条目幂等写入 DSH profile 的 `cordis.patch.yml`，并跑完 `packs` 与 `mcp --selftest`（含 4 大工具全链路自检 + 真实 stdio JSON-RPC `initialize`/`tools/list` 握手验证）。
 
 ---

@@ -6,6 +6,8 @@
 
 ## 方式 A：命令行快速安装
 
+> **完整安装提示**：如果你希望同时将 [`SKILL.md`](../SKILL.md) 与 [`AI_SETUP.md`](../AI_SETUP.md) 一并部署到 `~/.dsh/skills/chemsmith/` 并自动复用 DSH 自带 Python 3.12，推荐直接运行仓库根目录的 [`install.ps1`](../install.ps1)（Windows）或 [`install.sh`](../install.sh)（macOS/Linux）。下面命令仅适合手动挂载 `dsh-bundle`：
+
 ```bash
 pip install "chemsmith[all] @ git+https://github.com/WeiQiLuo-DS/chemsmith.git"
 dsh plugin add "github:WeiQiLuo-DS/chemsmith#path:dsh-bundle"
@@ -35,7 +37,7 @@ dsh plugin add "github:WeiQiLuo-DS/chemsmith#path:dsh-bundle"
 
 把下面这句话复制发给电脑端 DSH：
 
-> 请帮我安装 ChemSmith 化学绘图插件：项目地址是 `https://github.com/WeiQiLuo-DS/chemsmith`，请按仓库里的 `AI_SETUP.md` 用 `.[all]` 安装到独立虚拟环境、通过 `dsh plugin add ./dsh-bundle` 挂载（并配置好 `CHEMSMITH_MCP_COMMAND`），自检通过后带我画第一张图。
+> 请帮我安装 ChemSmith 化学作图插件（`https://github.com/WeiQiLuo-DS/chemsmith`）：请按仓库里的 `AI_SETUP.md` 和 `SKILL.md` 优先运行根目录一键脚本 `install.ps1`（Mac/Linux 运行 `install.sh`）复用 DSH 自带 Python 完成安装、部署技能文档并跑通 `chemsmith mcp --selftest`，自检通过后带我画第一张图。
 
 挂载成功后，模型侧即可直接调用：
 - `mcp__chemsmith__chem_draw`（绘制 `.cdxml` / `.svg` / `.png` 并自动过化学结构与几何碰撞质检）

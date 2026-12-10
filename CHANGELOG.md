@@ -4,32 +4,52 @@ All notable changes to **ChemSmith** are documented in this file.
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-10
+
 ### Added
-- **Choice+Fill-in-the-Blank Flat MCP Parameters (`chem_draw`)**: Added top-level `title`, `subtitle`, `kind`, `style_pack`, `reactants`, `products`, `reagent`, `condition`, and `yield` parameters so conversational AI models can draw single molecules or multi-component reaction schemes without nesting `intent.scene`.
-- **Strict MCP Parameter Validation**: Added close-match typo suggestions and explicit allowed-parameter error messages on `chem_draw` and `chem_verify` (`_check_unknown_mcp_params`).
-- **Auto-Layout for `row` / `col` / `grid` Scenes**: `assemble_scene` now automatically builds child blocks from top-level `items`, `titles`, and `subtitles` when `children`/`blocks` are omitted.
-- **Live MCP Stdio Handshake in `--selftest`**: `chemsmith mcp --selftest` now launches `python -m chemsmith mcp` over stdio and verifies real JSON-RPC `initialize` and `tools/list` responses (`mcp_ok: true`) alongside end-to-end `chem_catalog`, `chem_draw`, `chem_verify`, and `chem_read` checks.
-- **Literature Figure Design Playbooks (`src/chemsmith/playbooks.py`, `chem_catalog`)**: Added structured top-journal (*JACS* / *Angew. Chem.* / *Nat. Chem.*) playbooks (`mechanism`, `control_experiments`, `condition_screening`, `substrate_scope`) exposed via `chem_catalog(section="playbooks", genre=...)` (with strict `chem_catalog` parameter validation and `selftest` coverage) and documented Fast-Lane vs Mentor Grill-Me routing in `SKILL.md` (zero interception on `chem_draw`).
-- **Presentation & Stereochemical Controls**: Added `BondIR.display` (`wavy` / `wedge` / `hash` / `plain` / `bold`), `4H5` *endo*-glycal & `envelope_330` / `bicyclic_330` scaffolds, `align_common_core` across `reaction` and `catalytic_cycle`, uniform `equal_width` / `equal_height` card sizing, `slide_frame.title`, and `"retro"` / `"no_go"` arrow styles.
-- **New Example (`examples/11_fe_cl_migration_cycle.yml`)**: Added visible-light Fe-catalyzed 1,2-Cl migration / diazidation catalytic cycle showcasing `align_common_core`, isolated `Fe(III)–N3` catalyst box, restrained `section_navy`/`fg` styling, and single-spot `highlight_peach` halo on the migrating `Cl` center.
-- **Regression Suites**: Added `tests/test_developer_bug_report_regressions.py` and expanded `tests/test_audit_and_midterm_regressions.py` and `tests/test_unified_architecture.py`.
+- **Literature Figure Design Playbooks & Dual-Mode Coaching (`src/chemsmith/playbooks.py`, `SKILL.md`)**:
+  - Added structured top-journal (*JACS* / *Angew. Chem.* / *Nat. Chem.*) playbooks for `mechanism`, `control_experiments`, `condition_screening`, and `substrate_scope`, exposed via `chem_catalog(section="playbooks", genre=...)`.
+  - Documented Fast-Lane (immediate zero-interception rendering for explicit specs) vs. Mentor Grill-Me coaching (2–3 plain-language chemical framing questions before drafting) in `SKILL.md`.
+- **Flat Choice+Fill-in-the-Blank MCP API (`src/chemsmith/mcp_server.py`)**:
+  - Added top-level `title`, `subtitle`, `kind`, `style_pack`, `reactants`, `products`, `reagent`, `condition`, and `yield` parameters to `chem_draw` so models can render molecules and reactions without nesting `intent.scene`.
+  - Added automatic `row` / `col` / `grid` layout construction from top-level `items`, `titles`, and `subtitles` when `children` or `blocks` are omitted.
+  - Added interactive line-by-line JSON-RPC stdio `initialize` + `tools/list` verification to `chemsmith mcp --selftest` (`mcp_ok: true`), avoiding Linux pipe EOF races.
+- **Common-Core MCS Alignment & Publication Layout Primitives (`src/chemsmith/layout/core_align.py`, `scene_layout.py`, `scene_primitives.py`)**:
+  - Added `align_common_core` rigid rotation/reflection alignment across `reaction` and `catalytic_cycle` scenes for shared cyclic MCS subgraphs (`>= 5` atoms and `>= 50%` heavy-atom overlap).
+  - Added wide catalyst-box non-crossing cycle arcs, tangential I/O ramps, automatic top reaction scheme row in `condition_optimization`, dynamic multi-line row height in `scope_grid`, and 5-segment split-top border support for `slide_frame.title`.
+  - Added `composite` flush nested cards, uniform `equal_width` / `equal_height` sizing (including `"dashed"` `layout_only` frames), and `"retro"` (`⇒`) / `"no_go"` (`↛` with multi-line X-slash clearance) reaction arrows.
+- **Stereochemical Scaffolds, Ring-Piercing Markush Groups & Organophosphorus/Fluorinated Chemistry**:
+  - Added pre-layout `affiliated_assemblies` slot reservation and `CrossingBonds` support for ring-piercing `markush_pg` (`(OR)n`) and encompassing `bracket` annotations.
+  - Added exact `1.000 BL` `4H5` and `5H4` *endo*-glycal half-chair templates with inner `C1=C2` double bonds, `[3.3.0]` bicyclic/envelope furanose conformers (`envelope_330` / `bicyclic_330`), and quaternary furanose `anomeric_bond_style="plain"`.
+  - Added `BondIR.display` (`wavy` / `wedge` / `hash` / `plain` / `bold`), 2-deoxy-2-`Rf` dual wavy geometry, and stoichiometric chemical subscripts (`Rf`, `CH2Rf`, `N3`).
+  - Added open-sector explicit `P-H` rendering on `>=3`-coordinate `PH` centers (`Ph2P(O)H`) and acyclic hinge rotamer/achiral-slot relaxation (`_relax_stitched_rotamers`) for bulky `C1(OH)(CH2P(=O)Ph2)` substituents.
+  - Added `examples/11_fe_cl_migration_cycle.*` showcasing a visible-light Fe-catalyzed 1,2-Cl migration / diazidation catalytic cycle with `align_common_core`, isolated `Fe(III)–N3` catalyst box, and single-spot `highlight_peach` halo.
+- **Expanded Automated Test Suite**:
+  - Added `tests/test_developer_bug_report_regressions.py`, `tests/test_fig1_9_and_playbooks.py`, `tests/test_step1_refinements.py`, `tests/test_audit_and_midterm_regressions.py`, and `tests/test_unified_architecture.py`.
 
 ### Changed
-- **Refreshed Catalytic Cycle Example**: Updated `examples/06_catalytic_cycle.{yml,cdxml,svg,png}` to use restrained *JACS* `section_navy`/`fg` styling and spot `highlight_peach` halo on the reactive anomeric C1 center.
-- **Installer v2 (`install.ps1`, `install.sh`, `uninstall.ps1`, `scripts/dsh_install_helper.py`)**:
-  - Added `1.5s` mirror latency probing (`tuna`, `aliyun`, `pypi`), `NO_PROXY="*"` / `no_proxy="*"` proxy-bypass for domestic mirrors (bypassing Windows system registry proxies), `--prefer-binary --timeout 20 --retries 1`, and a `180s` per-mirror wall-clock timeout before switching mirrors.
-  - Pinned `mcp>=1.0.0,<2.0.0` in `pyproject.toml` (`[project.optional-dependencies] mcp` and `all`) and `scripts/dsh_install_helper.py`.
-  - Updated `dsh-bundle/cordis.patch.yml` argument splitting to preserve quoted paths in `CHEMSMITH_MCP_ARGS`.
-- **Silyl Protecting-Group Abbreviations (`72` total)**: Added `OTIPS` (priority `91`), `OTES` (priority `86`), `TIPS` (priority `79`), and `TES` (priority `73`) to `src/chemsmith/assets/standard/abbreviations.json`.
-- **Subblock `orientations` & Sequential Scaffold Mapping**: Added `"orientations"` support and validation on `composite` / `divergent` subblocks (`_SUBBLOCK_ALLOWED_KEYS`, `_validate_orientations` in `src/chemsmith/core/ir.py`) and deterministic cross-molecule `fur_1`/`fur_2`/`fur_3` & `pyr_1`/`pyr_2` sequential and molecule-prefixed mapping in `src/chemsmith/layout/scene_layout.py`, plus `anomeric_h` and non-scaffold `rotate_deg` support in `src/chemsmith/layout/mol_assembler.py`.
-- **Bis-cis-1,3-Dioxolane `4C1` Pyranose Support**: Updated `src/chemsmith/core/sugar_truth.py` (`C1` acetal attachment & stereo lookup) and `src/chemsmith/scaffolds/pyranose_chair.py` (clean `1,3-dioxolane` distinction + `pref_dir` acetal placement & `C6`/methyl clearance) so `1,2:3,4-di-O-isopropylidene-α-D-Galp` / `α-D-Allp` stay on `4C1` chairs while keeping non-dioxolane / Topiramate Mills fallback.
-- **Phosphane-Oxide & Label-Bond Clearance**: Added open-sector explicit `P-H` emission on `>=3`-coordinate `PH` centers (`Ph2P(O)H`), acyclic hinge rotamer/achiral-slot sampling (`_relax_stitched_rotamers`) for furanose `C1(OH)(CH2P(=O)Ph2)`, angular-gap `h_on_left` + directional `_trim_seg` in `src/chemsmith/canvas/vector_doc.py`, and strengthened multi-character label (`OH`/`HO`/`NH`/`PH`/superatoms) vs non-incident bond collision checks in `src/chemsmith/gates/geometry_gate.py`.
-- **Documentation Sync**: Updated `README.md`, `README_EN.md`, `AI_SETUP.md`, `SKILL.md`, and `CHANGELOG.md` for `72` built-in abbreviations, subblock `orientations`, sequential scaffold mapping, and diacetonide `4C1` chair support.
-- **Refreshed Examples**: Regenerated `examples/05_three_line_scope_balls.*` and `examples/07_condition_table.{cdxml,svg,png}`.
+- **MCP Parameter Validation & Scene Catalog Parity (`src/chemsmith/mcp_server.py`)**:
+  - Enforced strict unknown-parameter rejection with close-match typo hints across `chem_draw`, `chem_verify`, and `chem_catalog`, and synchronized `_SCENE_KIND_ENUM` and `_SCENE_CATALOG` across all 13 scene kinds (`single`, `reaction`, `divergent`, `scope_grid`, `three_line_scope`, `condition_optimization`, `catalytic_cycle`, `panel_grid`, `row`, `col`, `grid`, `composite`, `text_card`).
+- **Expanded Superatom Abbreviations (`72` total)**:
+  - Added `OTIPS` (priority `91`), `OTES` (priority `86`), `TIPS` (priority `79`), and `TES` (priority `73`) to `src/chemsmith/assets/standard/abbreviations.json`.
+- **Subblock `orientations` & Sequential Scaffold Mapping (`src/chemsmith/core/ir.py`, `layout/scene_layout.py`, `layout/mol_assembler.py`)**:
+  - Added `"orientations"` support and validation on `composite` / `divergent` subblocks, deterministic sequential `fur_1`/`fur_2`/`fur_3` & `pyr_1`/`pyr_2` and molecule-prefixed scaffold mapping, `anomeric_h` highlights, and non-scaffold `rotate_deg`.
+- **Bis-cis-1,3-Dioxolane `4C1` Pyranose Retention (`src/chemsmith/core/sugar_truth.py`, `scaffolds/pyranose_chair.py`)**:
+  - Retained `4C1` chairs with `C6`/gem-methyl clearance for `1,2:3,4-di-O-isopropylidene-α-D-Galp` and `α-D-Allp` while preserving Topiramate Mills fallback.
+- **Installer v2 & Cross-Platform Portability (`install.ps1`, `install.sh`, `uninstall.ps1`, `scripts/dsh_install_helper.py`, `dsh-bundle/cordis.patch.yml`)**:
+  - Added `1.5s` mirror latency probing (`tuna`, `aliyun`, `pypi`), `NO_PROXY="*"` / `no_proxy="*"` domestic mirror proxy bypass, `180s` per-mirror wall-clock timeout, `mcp>=1.0.0,<2.0.0` dependency pin, quoted path preservation in `dsh-bundle/cordis.patch.yml`, portable `pwsh` / POSIX `bin/python` venv path resolution, and installation of both `SKILL.md` and `AI_SETUP.md` into `~/.dsh/skills/chemsmith/`.
+- **Refreshed Examples & Documentation**:
+  - Refreshed `examples/05_three_line_scope_balls.*`, `examples/06_catalytic_cycle.*`, and `examples/07_condition_table.{cdxml,svg,png}` and synchronized `README.md`, `README_EN.md`, `AI_SETUP.md`, `SKILL.md`, `CONTRIBUTING.md`, and `dsh-bundle/package.json`.
 
 ### Fixed
-- **Sugar Branch Attachment & CDXML Roundtrip**: Fixed `_attach_smiles_branch_3d` stereochemistry/aromaticity/180-degree proper-rotation handling and `O`-prefixed substituent lookup in `src/chemsmith/core/sugar_truth.py`, along with `cdxml_reader.py` / `cdxml_writer.py`, `identity_gate.py`, `geometry_gate.py`, `mol_assembler.py`, `scene_primitives.py`, `vector_doc.py`, `pipeline.py`, `recipe.py`, and `render/external.py` edge cases.
+- **Gate 1 & Gate 2 Verification & Label-Bond Clearance (`src/chemsmith/gates/`, `canvas/vector_doc.py`)**:
+  - Strengthened Gate 2 collision checks for multi-character labels (`OH`/`HO`/`NH`/`PH`/superatoms) vs. non-incident bonds using angular-gap `h_on_left` placement and directional `_trim_seg` clearance.
+  - Added Gate 1 bond-order and radical-spin tamper detection.
+- **CDXML Roundtrip, VectorDoc & External Export (`src/chemsmith/io/`, `core/sugar_truth.py`, `render/external.py`)**:
+  - Fixed explicit-H, H-bond dimer, and multipage `.cdxml` roundtrip and `VectorDoc` emission edge cases.
+  - Fixed `_attach_smiles_branch_3d` stereochemistry, aromaticity, 180-degree proper rotation, and `O`-prefixed substituent lookup in `src/chemsmith/core/sugar_truth.py`.
+  - Fixed `uninstall.ps1` to preserve `SKILL.md` on unregister failure and added missing-output detection for external `.cdx` rendering in `render/external.py`.
 
-## [0.1.0] - Initial Release
+## [0.1.0] - 2026-12-09 (Initial Release)
 - Clean-room MIT conversational chemistry drawing engine exporting strict DTD `.cdxml`, `.svg`, and 2x-supersampled `.png` from unified `VectorDoc`.
 - Built-in carbohydrate templates (`4C1`, `1C4`, half-chairs, Haworth, `[3.3.0]` envelopes), 68 expandable abbreviations, cyclic partial-bond transition states, dual-gate verification (Gate 1 + Gate 2), and DSH Plugin Marketplace support.

@@ -11,7 +11,11 @@
 - **Native editable `.cdxml` files** that open cleanly in ChemDraw;
 - **Crisp `.svg` vector graphics and 2x-supersampled `.png` previews** rendered from one unified `VectorDoc` intermediate representation using Python stdlib SVG + Pillow.
 
-Supports carbohydrate chair/Haworth scaffolds (including bis-cis-1,3-dioxolane `4C1` chairs), SNFG monosaccharide symbols, orbital/curved electron-pushing arrows, dual-color mechanism cards, multi-line scope layouts, catalytic cycles, condition optimization tables, Markush brackets, **halogen migration (`[C···Br···C]‡`)**, **amino migration / Smiles rearrangement (`[C···N···C]‡`)** partial-bond cyclic transition states, **72 built-in protecting-group/reagent abbreviations** (including `OTIPS`, `OTES`, `TIPS`, `TES`), and `standard_acs` / `rsc` / `angew` journal presets.
+Designed around general organic synthesis and publication-ready figure workflows first, and specialized stereochemical scaffolds second:
+- **General Organic Synthesis, Catalytic Cycles & Publication Figures**: multi-step routes, retrosynthetic (`⇒` `"retro"`) and non-occurring (`↛` `"no_go"`) arrows, catalytic cycles with **MCS common-core alignment** (`align_common_core`), dual-color mechanism/control-experiment cards (`equal_width`/`equal_height`), condition optimization tables (auto-generating the header reaction scheme), 3-line substrate scopes (`row`/`col`/`grid`), and `16:9` slide title frames (`ppt_16_9` / `slide_frame.title`).
+- **Migration & Rearrangement Transition States**: halogen migration (`[C···Br···C]‡` / `[C···Cl···C]‡` 5-/3-membered partial-bond transition states), amino migration / Smiles rearrangement (`[C···N···C]‡`), hydrogen atom transfer HAT (`[C···H···N]‡`), and bulky phosphorus ligands (`Ph2P(O)H` explicit `P-H` in open sector).
+- **Advanced Stereochemistry & Carbohydrate Scaffolds**: `4C1`/`1C4`/bis-acetonide `4C1` chairs, strict equal-bond-length `4H5`/`5H4` *endo*-glycal half-chairs, Haworth projections, `[3.3.0]` bicyclic orbitals + curved arrows, ring-crossing `(OR)n` Markush brackets, SNFG monosaccharide symbols, oligosaccharide assembly, and `1,2`-orthoester `⇌` oxocarbenium equilibrium cards.
+- **72 Built-in Superatom Abbreviations & Native ChemDraw Interop**: 72 standard protecting groups and reagents (`Ac`, `Bz`, `Bn`, `TBS`, `TIPS`, `TES`, `OTES`, `OTIPS`, `PMB`, `Boc`, `Fmoc`, `Tf`, `OTf`, `NHTs`, `Bpin`, `OMe`, etc.), strict DTD `.cdxml` export with true Superatom molecular formulas, Symbol-font Greek mapping, auto-flipped left-hand `BnO-`/`TESO-`, dual-gate collision/geometry verification, and `standard_acs` / `rsc` / `angew` journal presets.
 
 ---
 
@@ -81,14 +85,85 @@ Supports carbohydrate chair/Haworth scaffolds (including bis-cis-1,3-dioxolane `
 
 ---
 
-## Quickstart
+## Zero-Coding Beginner & Desktop AI Guide
+
+### Prerequisites & 100% Local Privacy
+
+| Requirement | What You Need | Beginner Notes |
+| :--- | :--- | :--- |
+| **1. Desktop OS** | Windows, macOS, or Linux computer | Mobile phones / tablets cannot run local plugins or save `.cdxml` files. |
+| **2. Desktop AI Workbench** | **DeepSeek Harness (DSH) Desktop** (recommended)<br/>or Claude Code / Cursor / Windsurf / Codex / Antigravity | Browser web chats and mobile chat apps do **not** support local MCP plugins or file output. |
+| **3. Python or ChemDraw?** | **Zero coding & zero ChemDraw required** | No Python skills needed; exports crisp `.png` and `.svg` directly without ChemDraw. If you have ChemDraw, double-click the `.cdxml` anytime for manual tweaks. |
+
+> **Free & 100% Local Privacy**: ChemSmith is MIT-licensed and free. All molecular coordinate generation, layout, and `.cdxml` / `.svg` / `.png` rendering run **100% locally on your computer**—unpublished molecules and routes never touch any external drawing server.
+
+### What ChemSmith Excels At vs. When to Use 3D Tools
+
+| Excels At (Publication & Presentation Ready) | Use Dedicated 3D / Spectral Tools Instead |
+| :--- | :--- |
+| • **General Organic Synthesis, Catalytic Cycles & Large Figures**: multi-step routes, `retro` (`⇒`) and `no_go` (`↛`) arrows, catalytic cycles with **MCS common-core alignment** (`align_common_core`), control-experiment cards, condition optimization tables, 3-line substrate scopes, `16:9` slide title frames (`ppt_16_9`), and `equal_width`/`equal_height` card grids<br/>• **Migration & Rearrangement Transition States**: halogen migration (`[C···Br···C]‡` / `[C···Cl···C]‡`), amino migration / Smiles rearrangement (`[C···N···C]‡`), HAT (`[C···H···N]‡`), and phosphorus ligands (`Ph2P(O)H` explicit `P-H` in open sector)<br/>• **Advanced Stereochemistry & Carbohydrates**: `4C1` / `1C4` / bis-acetonide `4C1` chairs, equal-bond-length `4H5` / `5H4` *endo*-glycals, Haworth, `[3.3.0]` bicyclic orbitals + curved arrows, `(OR)n` Markush brackets, SNFG monosaccharide balls, oligosaccharides, and `1,2`-orthoester `⇌` oxocarbenium cards<br/>• **72 Superatom Abbreviations & Native ChemDraw Interop**: 72 standard protecting groups (`Ac`, `Bz`, `Bn`, `TBS`, `TIPS`, `TES`, `OTES`, `OTIPS`, `PMB`, `Boc`, `Fmoc`, `Tf`, `OTf`, `NHTs`, `Bpin`, `OMe`, etc.), true Superatom formulas, Symbol-font Greek letters, auto-flipped left-side groups, dual-gate collision checks, and `standard_acs` / `rsc` / `angew` presets | • Protein macromolecule crystal structures & electrostatic potential surfaces (use PyMOL / ChimeraX)<br/>• Highly irregular polynuclear metal clusters or 3D crystal packing<br/>• Automated NMR/HRMS structure elucidation (assign spectra first, then draw) |
+
+### One-Sentence Desktop AI Install
+
+Open your desktop AI client (such as **DSH Desktop**) and paste:
+
+```text
+Please install ChemSmith (https://github.com/WeiQiLuo-DS/chemsmith) following AI_SETUP.md: run install.ps1 (or install.sh on macOS/Linux) in the repo root, reuse DSH's bundled Python if available, run the self-tests, and then help me draw my first figure.
+```
+
+- **What to expect**: Confirm any prompt asking permission to run the local setup script. Installer v2 probes mirror latency in `1.5 s`, forces `NO_PROXY="*"` for domestic mirrors to bypass VPN system proxies, switches mirrors automatically after a `180 s` timeout if needed, and installs `RDKit` + `Pillow` + `PyYAML` + `mcp` in 1–5 minutes.
+- **Important**: Once self-tests pass, **completely close and reopen your desktop AI app** so the MCP tools load cleanly.
+
+### Dual-Mode Workflow: Fast-Lane vs. Mentor Grill-Me
+
+- **Full structures & conditions provided → Fast-Lane**: Give your substrates, reagents, and layout request, and AI renders `.cdxml` / `.svg` / `.png` immediately with zero follow-up questions.
+- **Only a rough idea → Mentor Grill-Me**: If you only state a high-level goal (e.g., *"draw a catalytic cycle / radical trapping control experiment / condition table / substrate scope"*), AI calls `chem_catalog(section="playbooks")` across **4 top-journal design playbooks** (*JACS* / *Angew. Chem.* / *Nat. Chem.*: `mechanism`, `control_experiments`, `condition_screening`, `substrate_scope`) and asks **2–3 pure chemistry questions** (never code, coordinates, or pixel sizes) to lock down the key message, bystander abbreviations, and layout before rendering.
+
+### 4 Effortless Ways to Provide Molecules
+
+1. **ChemDraw `Copy As -> SMILES` (Most Accurate)**: Draw or select your structure in ChemDraw -> `Edit -> Copy As -> SMILES` -> paste into chat.
+2. **Literature Screenshot or Whiteboard Photo (Fastest)**: Drag in a paper figure, old slide image, or hand-drawn sketch and ask AI to redraw it cleanly in `ACS` / `RSC` / `Angew` style.
+3. **Existing `.cdxml` Reference**: Attach a group `.cdxml` file so AI can preserve or restyle existing molecules and layouts.
+4. **Plain Text / IUPAC + Standard Abbreviations**: Describe scaffolds and protecting groups directly (e.g., `alpha-D-glucopyranose with 1-OTf and 2-OBz` or `1,4-Br migration via 5-membered [C...Br...C] transition state`).
+
+### Copy-Paste Prompt Templates
+
+<details>
+<summary><b>Click to expand: Ready-to-use prompts (including Control Experiments & Mentor Grill-Me)</b></summary>
+
+1. **Catalytic Cycle with Common-Core Alignment**
+   > Draw a 4-step clockwise catalytic cycle in `standard_acs` style with `align_common_core` enabled so the shared substrate core stays locked in orientation across intermediates, plus incoming substrate and outgoing product arrows. Export `.cdxml` and `.png`.
+2. **Halogen Migration / Smiles Rearrangement TS**
+   > Draw a 1,4-bromine migration scheme: reactant on the left, a 5-membered `[C...Br...C]` partial-bond cyclic transition state with electron-pushing curved arrows in the middle, and the rearranged product on the right with conditions and yield.
+3. **Control Experiments (TEMPO Trapping + Crossover Dual Cards)**
+   > Draw a dual-color control-experiment comparison panel (`equal_width` and `equal_height`): left light-blue card for TEMPO radical trapping (`TEMPO (2.0 equiv)`, reaction suppressed shown with a `"no_go"` `↛` arrow and `Trace` label, plus the trapped adduct); right light-green card for the crossover control showing no intermolecular crossover product. Export `standard_acs` `.cdxml` and `.png`.
+4. **Condition Screening Table**
+   > Put the reaction scheme at the top and a 5-row condition optimization table underneath (`Entry`, `Catalyst`, `Solvent`, `Temp`, `Yield`), highlighting the optimal entry.
+5. **Mentor Grill-Me Mode (From a Rough Idea Only)**
+   > I want to put a **catalytic cycle** (or **mechanistic control experiment**) for a dual-catalytic radical migration in my group-meeting slides, and I only have a rough idea so far. Please ask me 2–3 pure chemistry questions first (using the top-journal playbooks) to clarify core simplification, catalyst box, and key takeaway, then draw a *JACS*-style figure.
+
+</details>
+
+> [!CAUTION]
+> **Always Verify Stereochemistry Before Presenting or Submitting:**
+> AI excels at clean layouts, dashed transition states, and journal styling, but complex multi-stereocenter molecules or new scaffolds can still suffer from inverted wedges/hashes, shifted curved-arrow endpoints, or omitted substituents. **Always open the generated `.cdxml` in ChemDraw or zoom in on the `.png` to verify stereocenters, arrow directions, stoichiometry, and conditions yourself before using it in slides or manuscripts.**
+
+### Troubleshooting FAQ
+
+- **AI responded with ASCII/text boxes instead of drawing**: 90% of the time you forgot to **restart DSH / your desktop AI client** after installation. Close it completely and reopen it; if needed, ask AI to check `python -X utf8 -m chemsmith mcp --selftest` per `AI_SETUP.md`.
+- **VPN / proxy stalls `pip` on mirror downloads**: Installer v2 automatically probes mirrors in `1.5 s`, sets `NO_PROXY="*"` for domestic mirrors, and switches mirrors after `180 s`. If GitHub cloning is slow, download the repo ZIP (`<> Code -> Download ZIP`), unzip it, and tell AI to run `install.ps1` / `install.sh` inside the unzipped folder.
+- **No ChemDraw installed?**: No problem—`.png` and `.svg` work everywhere without ChemDraw, and anyone with ChemDraw can open your `.cdxml` later.
+
+---
+
+## Developer & CLI Quickstart
 
 ### 1. One-Click Install via DSH Plugin Marketplace (Recommended)
 
 In **DeepSeek Harness (DSH) → Settings → Plugin Marketplace**, search **`chemsmith`** and click **Install**. Confirm the one-time setup script ([`install.ps1`](install.ps1) on Windows, [`install.sh`](install.sh) on macOS/Linux — installer v2), which:
 1. Finds Python 3.10+ (reusing DSH Desktop's bundled Python runtime automatically if no system Python is installed) and creates an isolated venv at `~/.dsh/chemsmith/venv`.
 2. Installs `chemsmith[all]` (`rdkit`, `PyYAML`, `Pillow`, `mcp>=1.0.0,<2.0.0`) using a 1.5 s mirror latency probe, `NO_PROXY="*"` direct bypass for domestic mirrors (tuna/aliyun), and a 180 s wall-clock timeout fallback across mirrors.
-3. Copies [`SKILL.md`](SKILL.md) to `~/.dsh/skills/chemsmith/` and example recipes to `~/.dsh/chemsmith/examples/`.
+3. Copies both [`SKILL.md`](SKILL.md) and [`AI_SETUP.md`](AI_SETUP.md) to `~/.dsh/skills/chemsmith/` and example recipes to `~/.dsh/chemsmith/examples/`.
 4. Registers the `chemsmith` MCP server cleanly inside your DSH profile `cordis.patch.yml` and runs `packs` + `mcp --selftest` (including a live stdio JSON-RPC `initialize` + `tools/list` handshake).
 
 Restart DSH Desktop once after installation. To uninstall cleanly anytime, run `~/.dsh/chemsmith/uninstall.ps1` (Windows) or `bash ~/.dsh/chemsmith/uninstall.sh` (macOS/Linux).
@@ -136,7 +211,7 @@ python -X utf8 -m unittest discover -s tests -p "test_*.py" -v
   }
   ```
 
-### 3. CLI & Python API
+### 4. CLI & Python API
 
 `chemsmith render` writes `.cdxml`, `.svg`, and `.png` by default (pass `--no-svg` / `--no-png` to suppress either).
 
@@ -154,7 +229,7 @@ result = render_recipe(recipe_dict, out_cdxml="out/scheme.cdxml", emit_svg=True,
 assert result["ok"]
 ```
 
-### 4. MCP Tools
+### 5. MCP Tools
 
 - `chem_draw`: Render a recipe (YAML/JSON dict), SMILES, sugar spec, or flat choice+fill-in-the-blank parameters (`title`, `subtitle`, `kind`, `style_pack`, `reactants`, `products`, `reagent`, `condition`, `yield`) into `.cdxml`, `.svg`, `.png` (and optional `.cdx` when `CHEMSMITH_CDX_CMD` is configured) with dual-gate verification, strict unknown-parameter typo hints, and automatic `row` / `col` / `grid` layout for `items`.
 - `chem_verify`: Validate an existing `.cdxml` file against Gate 1 (DTD schema/attributes) and Gate 2 (geometry/collision/bond-length checks), with optional preview emission and strict parameter validation.
@@ -165,8 +240,8 @@ assert result["ok"]
 
 ## Architecture & Clean-Room Boundaries
 
-1. **Core (`chemsmith.core`)**: Style presets (`standard_acs`, `rsc`, `angew`), layout geometry constants, sugar branch attachment/conformer builder, and dual validation gates.
-2. **Scaffolds & Scene Layout (`chemsmith.scaffolds`, `chemsmith.layout`)**: RDKit/CoordGen conformer generation, 72-abbreviation expansion, `partial`/`hbond` cyclic transition-state dashed bonds, `BondIR.display` (`wavy`/`wedge`/`hash`/`plain`/`bold`), collision-free `SceneGraph` (with `row`/`col`/`grid` auto-layout, subblock-level `orientations` & sequential `fur_1`/`fur_2`/`pyr_1` cross-molecule mapping, `align_common_core`, `equal_width`/`equal_height`, `slide_frame.title`, `"retro"` and `"no_go"` arrows), SNFG symbol placement, and electron-pushing curved arrows.
+1. **Scaffolds & Scene Layout (`chemsmith.scaffolds`, `chemsmith.layout`)**: Collision-free `SceneGraph` (supporting general organic reaction schemes, catalytic cycles with `align_common_core`, control-experiment & condition tables, `row`/`col`/`grid` substrate scopes, `slide_frame.title`, `"retro"` and `"no_go"` arrows, `equal_width`/`equal_height`), RDKit/CoordGen conformers, `partial`/`hbond` cyclic transition-state dashed bonds, 72-abbreviation expansion, `BondIR.display` (`wavy`/`wedge`/`hash`/`plain`/`bold`), subblock-level `orientations` & sequential `fur_1`/`fur_2`/`pyr_1` cross-molecule mapping, SNFG symbol placement, and electron-pushing curved arrows.
+2. **Core (`chemsmith.core`)**: Style presets (`standard_acs`, `rsc`, `angew`), layout geometry constants, sugar branch attachment/conformer builder, and dual validation gates (Gate 1 DTD/Schema + Gate 2 geometry/collision).
 3. **Unified Canvas (`chemsmith.canvas`)**: Single `VectorDoc` intermediate representation emitting both stdlib `.svg` and Pillow 2x-supersampled `.png` (directional bond trimming eliminates white halo artifacts over colored cards).
 4. **Strict CDXML I/O (`chemsmith.io`)**: Strict DTD-compliant `.cdxml` writer/reader with zero proprietary binaries or reverse-engineered dependencies. Optional `.cdx` export uses user-configured external command `CHEMSMITH_CDX_CMD`.
 

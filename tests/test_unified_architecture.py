@@ -15,11 +15,12 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT / "src") not in sys.path:
     sys.path.insert(0, str(ROOT / "src"))
 
+import chemsmith
 from chemsmith.canvas import VArrow, VectorDoc, cdxml_to_vector_doc, scene_to_vector_doc
 from chemsmith.cli import main as cli_main
 from chemsmith.core import DisplayIntent, compile_sugar_spec, ir_from_smiles
 from chemsmith.layout import Box, AssembledScene, assemble_scene, layout_col, layout_grid, layout_row, merge_boxes
-from chemsmith.mcp_server import dispatch_tool
+from chemsmith.mcp_server import _SCENE_CATALOG, _SCENE_KIND_ENUM, dispatch_tool
 from chemsmith.packs import load_packs
 from chemsmith.pipeline import draw_from_ir, preview_file, verify_file
 from chemsmith.recipe import render_recipe
@@ -140,7 +141,7 @@ class TestUnifiedArchitecture(unittest.TestCase):
                     self.assertTrue(Path(res["png"]).is_file())
 
     def test_partial_bond_transition_state_and_organic_migrations(self) -> None:
-        """Cyclic partial-bond transition states ([C...Br...C] and [C...N...C]) & 60 abbrs render cleanly."""
+        """Cyclic partial-bond transition states ([C...Br...C] and [C...N...C]) & 72+ abbrs render cleanly."""
         ts_br = ChemIR(
             atoms=[AtomIR("c1", "C"), AtomIR("c2", "C"), AtomIR("c3", "C"), AtomIR("c4", "C"), AtomIR("br", "Br", radical=1)],
             bonds=[
@@ -238,6 +239,7 @@ class TestUnifiedArchitecture(unittest.TestCase):
                     self.assertNotIn(" --out", line, f"invalid --out flag on preview in {rel}: {line}")
 
         readme = (ROOT / "README.md").read_text(encoding="utf-8")
+        readme_en = (ROOT / "README_EN.md").read_text(encoding="utf-8")
         self.assertIn("AI_SETUP.md", readme)
         self.assertIn("SKILL.md", readme)
         for rel in ("README.md", "README_EN.md", "AI_SETUP.md"):
@@ -246,6 +248,30 @@ class TestUnifiedArchitecture(unittest.TestCase):
                 self.assertNotIn(forbidden_prompt, doc_txt, f"prompt-injection phrasing {forbidden_prompt!r} in {rel}")
         for png_name in sorted((ROOT / "examples").glob("*.png")):
             self.assertIn(f"examples/{png_name.name}", readme)
+            self.assertIn(f"examples/{png_name.name}", readme_en)
+
+        # Version & changelog parity across package metadata and DSH bundle
+        pyproject_txt = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
+        ver_match = re.search(r'(?m)^version\s*=\s*"([^"]+)"', pyproject_txt)
+        self.assertIsNotNone(ver_match, "version missing in pyproject.toml")
+        pkg_meta = json.loads((ROOT / "dsh-bundle" / "package.json").read_text(encoding="utf-8"))
+        self.assertEqual(ver_match.group(1), chemsmith.__version__)
+        self.assertEqual(pkg_meta["version"], chemsmith.__version__)
+        self.assertEqual(chemsmith.__version__, "0.2.0")
+        changelog_txt = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+        self.assertIn(f"## [{chemsmith.__version__}]", changelog_txt)
+
+        # Dynamic abbreviation count sync across user/agent docs
+        abbr_rows = json.loads((ROOT / "src" / "chemsmith" / "assets" / "standard" / "abbreviations.json").read_text(encoding="utf-8"))
+        abbr_count = len(abbr_rows)
+        for rel in ("README.md", "README_EN.md", "AI_SETUP.md", "SKILL.md", "docs/BEGINNER_GUIDE_ZH.md"):
+            doc_txt = (ROOT / rel).read_text(encoding="utf-8")
+            self.assertIn(str(abbr_count), doc_txt, f"expected abbr count {abbr_count} in {rel}")
+            for stale in ("60 个标准缩写", "68 built-in", "68 种"):
+                self.assertNotIn(stale, doc_txt, f"stale count {stale!r} in {rel}")
+
+        # MCP scene kind enum / catalog parity
+        self.assertEqual(set(_SCENE_KIND_ENUM), {d["kind"] for d in _SCENE_CATALOG})
 
     def test_one_click_install_scripts_and_sandbox_roundtrip(self) -> None:
         import os
@@ -337,6 +363,15 @@ class TestUnifiedArchitecture(unittest.TestCase):
                 self.assertEqual(res.returncode, 0, f"install.ps1 run {run_idx + 1} failed:\n{res.stdout}\n{res.stderr}")
 
             self.assertTrue((dsh_home / "skills" / "chemsmith" / "SKILL.md").is_file())
+            self.assertEqual(
+                (dsh_home / "skills" / "chemsmith" / "SKILL.md").read_bytes(),
+                (ROOT / "SKILL.md").read_bytes(),
+            )
+            self.assertTrue((dsh_home / "skills" / "chemsmith" / "AI_SETUP.md").is_file())
+            self.assertEqual(
+                (dsh_home / "skills" / "chemsmith" / "AI_SETUP.md").read_bytes(),
+                (ROOT / "AI_SETUP.md").read_bytes(),
+            )
             self.assertTrue((dsh_home / "chemsmith" / "examples" / "09_halogen_migration.yml").is_file())
             self.assertTrue((dsh_home / "chemsmith" / "uninstall.ps1").is_file())
 
