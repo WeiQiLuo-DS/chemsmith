@@ -371,8 +371,11 @@ def render_png(
                         draw.polygon(poly, fill=col)
 
         elif isinstance(item, VArc):
-            if len(item.points) >= 2:
-                pts_a = [(px(x), py(y)) for x, y in item.points]
+            from ..canvas.vector_doc import compute_circular_arc_draw
+            arc_geom = compute_circular_arc_draw(item)
+            src_pts = arc_geom["poly_pts"] if arc_geom is not None else item.points
+            if len(src_pts) >= 2:
+                pts_a = [(px(x), py(y)) for x, y in src_pts]
                 col = _hex_to_rgba(item.stroke, 255)
                 sw = max(1, int(round(item.width * s)))
                 if item.dash:
@@ -382,7 +385,11 @@ def render_png(
                 else:
                     draw.line(pts_a, fill=col, width=sw, joint="curve")
                 if item.head_style:
-                    p_prev, p_end = pts_a[-2], pts_a[-1]
+                    if arc_geom is not None:
+                        tp, hp = arc_geom["tan_prev"], arc_geom["head_pt"]
+                        p_prev, p_end = (px(tp[0]), py(tp[1])), (px(hp[0]), py(hp[1]))
+                    else:
+                        p_prev, p_end = pts_a[-2], pts_a[-1]
                     for poly in _arrow_head_polygons(p_prev[0], p_prev[1], p_end[0], p_end[1], item.head_style, item.head_size * s, item.head_width * s):
                         draw.polygon(poly, fill=col)
 

@@ -148,6 +148,11 @@ def build_arrow_dicts(
         "head_type": conn.get("type", "Full"),
         "line_width": lw,
     }
+    is_no_go = (
+        a_style in ("no_go", "no_go_cross")
+        or bool(conn.get("failed"))
+        or bool(conn.get("cross"))
+    )
     if a_style == "dashed":
         arr_d["line_type"] = "Dashed"
     elif a_style == "retrosynthetic":
@@ -160,8 +165,9 @@ def build_arrow_dicts(
         arr_d["tail_type"] = "Full"
         arr_d["head_type"] = "Full"
         arr_d["line_width"] = float(conn.get("line_width", 1.8))
-    elif a_style == "no_go":
-        arr_d["line_type"] = "Dashed" if conn.get("dashed", False) else ""
+    if is_no_go:
+        arr_d["no_go"] = "Cross"
+        arr_d["line_type"] = "Dashed" if conn.get("dashed", False) else arr_d.get("line_type", "")
         arr_d["slash_lines"] = make_no_go_slashes(tail_pt, head_pt)
     return [arr_d]
 

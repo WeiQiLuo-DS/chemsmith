@@ -968,8 +968,11 @@ def _assemble_core(
                 pass
         return sorted(found)
 
+    suppress_halos = bool(style.get("suppress_spot_halos")) and not bool((intent.scene or {}).get("allow_halos", False))
     for hl in highlights:
         if hl.get("style") == "halo":
+            if suppress_halos:
+                continue
             col_i = _resolve_color_idx(hl.get("color", "highlight_peach"), style, default=12)
             rad = float(hl.get("radius_bl", 0.34)) * bond_len
             halo_targets: List[str] = []

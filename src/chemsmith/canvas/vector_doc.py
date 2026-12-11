@@ -24,7 +24,7 @@ from ..core.rich_text import (
     resolve_atom_label_layout,
 )
 from ..layout.models import AssembledMolecule, AssembledScene
-from ..layout.scene_primitives import scene_bbox
+from ..layout.scene_primitives import make_no_go_slashes, scene_bbox
 
 
 @dataclass(frozen=True)
@@ -121,6 +121,12 @@ class VArc:
     head_size: float = 6.5
     head_width: float = 3.8
     z: float = 0.0
+    cx: Optional[float] = None
+    cy: Optional[float] = None
+    radius: Optional[float] = None
+    angular_size: Optional[float] = None
+    tail_xy: Optional[Tuple[float, float]] = None
+    head_xy: Optional[Tuple[float, float]] = None
 
 
 @dataclass(frozen=True)
@@ -587,7 +593,7 @@ def _bg_fill_at(x: float, y: float, items: List[VItem], default_bg: str) -> str:
     return default_bg
 
 
-def _sample_curved_arrow_points(arr: Dict[str, Any], n_pts: int = 24) -> Tuple[Tuple[float, float], ...]:
+def _sample_curved_arrow_points(arr: Dict[str, Any], n_pts: int = 72) -> Tuple[Tuple[float, float], ...]:
     """Sample parametric ellipse/arc points from CDXML curved arrow geometry."""
     tx, ty = arr["tail"]
     hx, hy = arr["head"]
@@ -614,6 +620,130 @@ def _sample_curved_arrow_points(arr: Dict[str, Any], n_pts: int = 24) -> Tuple[T
                 pts.append((cx + ax * math.cos(t_s) + bx * math.sin(t_s), cy + ay * math.cos(t_s) + by * math.sin(t_s)))
             return tuple(pts)
     return ((tx, ty), (hx, hy))
+
+
+def compute_circular_arc_draw(item: VArc) -> Optional[Dict[str, Any]]:
+    """Compute exact SVG arc parameters, trimmed endpoint, 72-pt polyline, and analytical Head3D tangent."""
+    if (
+        item.cx is None
+        or item.cy is None
+        or item.radius is None
+        or item.angular_size is None
+        or item.tail_xy is None
+        or item.head_xy is None
+    ):
+        return None
+    r = float(item.radius)
+    if r <= 1e-4:
+        return None
+    cx, cy = float(item.cx), float(item.cy)
+    tx, ty = float(item.tail_xy[0]), float(item.tail_xy[1])
+    hx, hy = float(item.head_xy[0]), float(item.head_xy[1])
+    ang_deg = float(item.angular_size)
+    if abs(ang_deg) < 1e-4:
+        return None
+
+    is_cw = ang_deg < 0.0
+    sweep_rad_ref = math.radians(abs(ang_deg))
+    theta0 = math.atan2(ty - cy, tx - cx)
+    theta1 = math.atan2(hy - cy, hx - cx)
+
+    # Exact circle tangent at Head3D in screen y-down coordinates
+    if is_cw:
+        utx, uty = -math.sin(theta1), math.cos(theta1)
+        exact_sweep = (theta1 - theta0) % (2.0 * math.pi)
+    else:
+        utx, uty = math.sin(theta1), -math.cos(theta1)
+        exact_sweep = (theta0 - theta1) % (2.0 * math.pi)
+    if exact_sweep < 1e-6 and sweep_rad_ref > 1.0:
+        exact_sweep = 2.0 * math.pi
+
+    trim_len = (0.65 * float(item.head_size)) if item.head_style else 0.0
+    d_alpha = (trim_len / r) if (trim_len > 0.0 and r * exact_sweep > trim_len + 1.0) else 0.0
+    eff_sweep = max(1e-4, exact_sweep - d_alpha)
+    signed_eff = eff_sweep if is_cw else -eff_sweep
+    theta_trim = theta0 + signed_eff
+    x_trim = cx + r * math.cos(theta_trim)
+    y_trim = cy + r * math.sin(theta_trim)
+
+    n_poly = 72
+    poly_pts = tuple(
+        (
+            cx + r * math.cos(theta0 + signed_eff * (k / float(n_poly))),
+            cy + r * math.sin(theta0 + signed_eff * (k / float(n_poly))),
+        )
+        for k in range(n_poly + 1)
+    )
+    return {
+        "tx": tx,
+        "ty": ty,
+        "r": r,
+        "large_arc": 1 if eff_sweep > math.pi else 0,
+        "sweep_flag": 1 if is_cw else 0,
+        "x_trim": x_trim,
+        "y_trim": y_trim,
+        "tan_prev": (hx - utx * 10.0, hy - uty * 10.0),
+        "head_pt": (hx, hy),
+        "poly_pts": poly_pts,
+    }
+
+
+def _build_varc_from_spec(
+    arr_spec: Dict[str, Any],
+    sx,
+    sy,
+    *,
+    stroke: str,
+    width: float,
+    dash: Optional[Tuple[float, float]],
+    head_style: str,
+    head_size: float,
+    head_width: float,
+    z: float,
+) -> VArc:
+    pts_raw = _sample_curved_arrow_points(arr_spec, n_pts=72)
+    pts_s = tuple((sx(px), sy(py)) for px, py in pts_raw)
+    tx, ty = arr_spec["tail"]
+    hx, hy = arr_spec["head"]
+    cx_w, cy_w = arr_spec["center"]
+    r_tail = math.hypot(tx - cx_w, ty - cy_w)
+    r_head = math.hypot(hx - cx_w, hy - cy_w)
+    mx, my = arr_spec["major_end"] if arr_spec.get("major_end") is not None else (cx_w + r_tail, cy_w)
+    nx_a, ny_a = arr_spec["minor_end"] if arr_spec.get("minor_end") is not None else (cx_w, cy_w + r_tail)
+    r_maj = math.hypot(mx - cx_w, my - cy_w)
+    r_min = math.hypot(nx_a - cx_w, ny_a - cy_w)
+    is_circle = (
+        r_tail > 1e-4
+        and abs(r_maj - r_min) <= 1.5
+        and abs(r_tail - r_head) <= max(2.0, 0.03 * r_tail)
+    )
+    if is_circle:
+        return VArc(
+            points=pts_s,
+            stroke=stroke,
+            width=width,
+            dash=dash,
+            head_style=head_style,
+            head_size=head_size,
+            head_width=head_width,
+            z=z,
+            cx=sx(cx_w),
+            cy=sy(cy_w),
+            radius=0.5 * (r_tail + r_head),
+            angular_size=float(arr_spec["angular_size"]),
+            tail_xy=(sx(tx), sy(ty)),
+            head_xy=(sx(hx), sy(hy)),
+        )
+    return VArc(
+        points=pts_s,
+        stroke=stroke,
+        width=width,
+        dash=dash,
+        head_style=head_style,
+        head_size=head_size,
+        head_width=head_width,
+        z=z,
+    )
 
 
 def _compute_double_side_hint(
@@ -822,7 +952,16 @@ def scene_to_vector_doc(scene: AssembledScene, pad: float = 18.0) -> VectorDoc:
     ctable = _color_table_from_style(style)
     bg_hex = ctable.get(2, "#FFFFFF")
 
-    min_x, min_y, max_x, max_y = scene_bbox(scene, style, pad=pad)
+    scene_meta = getattr(scene, "meta", {}) or {}
+    has_slide_frame = bool(scene_meta.get("has_slide_frame"))
+    tight_canvas = bool(scene_meta.get("tight_canvas", style.get("tight_canvas", False))) and not has_slide_frame
+    if tight_canvas:
+        pad_pt = float(scene_meta.get("canvas_pad_pt", style.get("canvas_pad_pt", 14.0)))
+        eff_pad = max(6.0, pad_pt - 6.0)
+    else:
+        eff_pad = pad
+
+    min_x, min_y, max_x, max_y = scene_bbox(scene, style, pad=eff_pad)
     ox, oy = min_x, min_y
     doc_w = max(80.0, max_x - min_x)
     doc_h = max(60.0, max_y - min_y)
@@ -1305,11 +1444,11 @@ def scene_to_vector_doc(scene: AssembledScene, pad: float = 18.0) -> VectorDoc:
         h_wid = 4.2 * hscale
 
         if arr.get("angular_size") is not None and arr.get("center") is not None:
-            pts_raw = _sample_curved_arrow_points(arr)
-            pts_s = tuple((sx(px), sy(py)) for px, py in pts_raw)
             items.append(
-                VArc(
-                    points=pts_s,
+                _build_varc_from_spec(
+                    arr,
+                    sx,
+                    sy,
                     stroke=acol,
                     width=lw_a,
                     dash=dash_a,
@@ -1471,6 +1610,8 @@ def _render_cdxml_page_into(
     raw_xs: List[float] = []
     raw_ys: List[float] = []
     for elem in page.iter():
+        if elem is page:
+            continue
         if "p" in elem.attrib:
             px, py = _parse_xy_str(elem.attrib["p"])
             raw_xs.append(px)
@@ -1652,12 +1793,18 @@ def _render_cdxml_page_into(
                     "minor_end": _parse_xy_str(child.attrib["MinorAxisEnd3D"]) if "MinorAxisEnd3D" in child.attrib else (c_pt[0], c_pt[1] + r_arc),
                     "angular_size": float(child.attrib["AngularSize"]),
                 }
-                pts_raw = _sample_curved_arrow_points(arr_spec)
                 items.append(
-                    VArc(
-                        points=tuple((sx(px), sy(py)) for px, py in pts_raw),
-                        stroke=col_c, width=lw_a, dash=dash_a, head_style=ht,
-                        head_size=7.5 * 0.88 * hscale, head_width=4.2 * 0.88 * hscale, z=50.0,
+                    _build_varc_from_spec(
+                        arr_spec,
+                        sx,
+                        sy,
+                        stroke=col_c,
+                        width=lw_a,
+                        dash=dash_a,
+                        head_style=ht,
+                        head_size=7.5 * 0.88 * hscale,
+                        head_width=4.2 * 0.88 * hscale,
+                        z=50.0,
                     )
                 )
             else:
@@ -1669,6 +1816,11 @@ def _render_cdxml_page_into(
                         shaft_spacing=float(child.attrib.get("ArrowShaftSpacing", "0")), z=50.0,
                     )
                 )
+            if child.attrib.get("NoGo", "").strip().lower() == "cross":
+                for sp1, sp2 in make_no_go_slashes(tail_pt, head_pt):
+                    items.append(
+                        VLine(sx(sp1[0]), sy(sp1[1]), sx(sp2[0]), sy(sp2[1]), stroke=col_c, width=max(1.8, lw_a), z=51.0)
+                    )
 
         elif child.tag == "t":
             lines_t, just_t, tx, ty = _parse_t(child)

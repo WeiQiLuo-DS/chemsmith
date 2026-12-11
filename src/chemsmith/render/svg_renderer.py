@@ -21,6 +21,7 @@ from ..canvas.vector_doc import (
     VTextRun,
     VWavy,
     VectorDoc,
+    compute_circular_arc_draw,
 )
 from ..core.rich_text import symbol_ascii_to_unicode
 
@@ -202,9 +203,27 @@ def render_svg_text(vdoc: VectorDoc) -> str:
                         parts.append(f'<polygon points="{pts_p}" fill="{escape(item.stroke)}"/>')
 
         elif isinstance(item, VArc):
-            if len(item.points) >= 2:
+            arc_geom = compute_circular_arc_draw(item)
+            dash_a = f' stroke-dasharray="{item.dash[0]:.1f},{item.dash[1]:.1f}"' if item.dash else ""
+            if arc_geom is not None:
+                d_arc = (
+                    f'M {arc_geom["tx"]:.2f} {arc_geom["ty"]:.2f} '
+                    f'A {arc_geom["r"]:.2f} {arc_geom["r"]:.2f} 0 '
+                    f'{arc_geom["large_arc"]} {arc_geom["sweep_flag"]} '
+                    f'{arc_geom["x_trim"]:.2f} {arc_geom["y_trim"]:.2f}'
+                )
+                parts.append(
+                    f'<path d="{d_arc}" fill="none" stroke="{escape(item.stroke)}" '
+                    f'stroke-width="{item.width:.2f}" stroke-linecap="butt"{dash_a}/>'
+                )
+                if item.head_style:
+                    p_prev = arc_geom["tan_prev"]
+                    p_end = arc_geom["head_pt"]
+                    for poly in _arrow_head_polygons(p_prev[0], p_prev[1], p_end[0], p_end[1], item.head_style, item.head_size, item.head_width):
+                        pts_p = " ".join(f"{px:.2f},{py:.2f}" for px, py in poly)
+                        parts.append(f'<polygon points="{pts_p}" fill="{escape(item.stroke)}"/>')
+            elif len(item.points) >= 2:
                 pts_a = " ".join(f"{px:.2f},{py:.2f}" for px, py in item.points)
-                dash_a = f' stroke-dasharray="{item.dash[0]:.1f},{item.dash[1]:.1f}"' if item.dash else ""
                 parts.append(
                     f'<polyline points="{pts_a}" fill="none" stroke="{escape(item.stroke)}" '
                     f'stroke-width="{item.width:.2f}" stroke-linecap="round" stroke-linejoin="round"{dash_a}/>'

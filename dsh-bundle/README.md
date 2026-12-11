@@ -9,8 +9,8 @@
 > **完整安装提示**：如果你希望同时将 [`SKILL.md`](../SKILL.md) 与 [`AI_SETUP.md`](../AI_SETUP.md) 一并部署到 `~/.dsh/skills/chemsmith/` 并自动复用 DSH 自带 Python 3.12，推荐直接运行仓库根目录的 [`install.ps1`](../install.ps1)（Windows）或 [`install.sh`](../install.sh)（macOS/Linux）。下面命令仅适合手动挂载 `dsh-bundle`：
 
 ```bash
-pip install "chemsmith[all] @ git+https://github.com/WeiQiLuo-DS/chemsmith.git"
-dsh plugin add "github:WeiQiLuo-DS/chemsmith#path:dsh-bundle"
+pip install "chemsmith[all] @ git+https://github.com/WeiQiLuo-HIAS/chemsmith.git"
+dsh plugin add "github:WeiQiLuo-HIAS/chemsmith#path:dsh-bundle"
 # 或在本地克隆仓库根目录运行：
 # pip install -e ".[all]" && dsh plugin add "./dsh-bundle"
 ```
@@ -37,10 +37,15 @@ dsh plugin add "github:WeiQiLuo-DS/chemsmith#path:dsh-bundle"
 
 把下面这句话复制发给电脑端 DSH：
 
-> 请帮我安装 ChemSmith 化学作图插件（`https://github.com/WeiQiLuo-DS/chemsmith`）：请按仓库里的 `AI_SETUP.md` 和 `SKILL.md` 优先运行根目录一键脚本 `install.ps1`（Mac/Linux 运行 `install.sh`）复用 DSH 自带 Python 完成安装、部署技能文档并跑通 `chemsmith mcp --selftest`，自检通过后带我画第一张图。
+> 请帮我安装 ChemSmith 化学作图插件（`https://github.com/WeiQiLuo-HIAS/chemsmith`）：请按仓库里的 `AI_SETUP.md` 和 `SKILL.md` 优先运行根目录一键脚本 `install.ps1`（Mac/Linux 运行 `install.sh`）复用 DSH 自带 Python 完成安装、部署技能文档并跑通 `chemsmith mcp --selftest`，自检通过后带我画第一张图。
 
 挂载成功后，模型侧即可直接调用：
-- `mcp__chemsmith__chem_draw`（绘制 `.cdxml` / `.svg` / `.png` 并自动过化学结构与几何碰撞质检）
+- `mcp__chemsmith__chem_draw`（绘制 `.cdxml` / `.svg` / `.png` 并自动过化学结构与几何碰撞质检，支持 `standard_acs` / `rsc` / `angew` / `thesis_clean` 预设）
 - `mcp__chemsmith__chem_verify`（校验结构或已有 `.cdxml`）
 - `mcp__chemsmith__chem_read`（从 `.cdxml` 反读结构、SMILES 与化学式）
-- `mcp__chemsmith__chem_catalog`（查看支持的期刊样式、糖环模板、缩写与排版场景）
+- `mcp__chemsmith__chem_catalog`（查看支持的期刊样式、糖环模板、72 个标准缩写与排版场景）
+
+## 与 `dsh-exoskeleton`（DSH 外骨骼工作台 / `workbench-v2`）可选联动
+
+- ChemSmith 在单窗口 DSH 下可 100% 独立运行；
+- 当本机同时安装有 `dsh-exoskeleton`（存在 `~/.dsh/workbench-v2`，参见 [在线文档](https://weiqiluo-hias.github.io/dsh-exoskeleton/)）时，`install.ps1` / `install.sh` 会自动将 [`chemsmith-exoskeleton.mjs`](chemsmith-exoskeleton.mjs) 部署为 `~/.dsh/workbench-v2/parts/chemsmith.mjs`，注册 `worker.chem` 化学画师工位与 `wb_chem_verify` 双阀/灯箱预览工具；卸载时由 `uninstall.ps1` / `uninstall.sh` 一并清理。

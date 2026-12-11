@@ -6,7 +6,7 @@
 > 2. **手机版 DeepSeek App / 网页版 `chat.deepseek.com` ❌ 不能用**：聊天软件网页/手机版没有插件权限，也没法把 `.cdxml` 文件保存到你的电脑里。
 > 3. **✅ 正确用法**：ChemSmith 是一个**免费开源、纯本地运行**的化学作图插件，装在**电脑版 DeepSeek Harness（DSH）桌面端**（或 Cursor / Claude Code / Windsurf / Codex / Antigravity）里，用大白话直接指挥 AI 出图。
 > 4. **如果你现在正用手机看这一页**：长按复制下面的仓库网址 → 发到微信**「文件传输助手」** → 回电脑打开 **DSH** → 把这串网址发给 AI 并说一句 **「帮我装」**，AI 就会自动接管完成安装并手把手带你画第一张图：
->    `https://github.com/WeiQiLuo-DS/chemsmith`
+>    `https://github.com/WeiQiLuo-HIAS/chemsmith`
 
 [English (README_EN.md)](README_EN.md) · [安装说明 (AI_SETUP.md)](AI_SETUP.md) · [纯小白避坑详细指南 (docs/BEGINNER_GUIDE_ZH.md)](docs/BEGINNER_GUIDE_ZH.md) · [Agent 绘图规范 (SKILL.md)](SKILL.md) · [更新日志 (CHANGELOG.md)](CHANGELOG.md)
 
@@ -30,7 +30,7 @@
 
 | ✅ 非常擅长（开箱即用，出图即达科研/汇报水准） | ⚠️ 暂不适合（建议换专用软件） |
 | :--- | :--- |
-| • **通用有机合成、催化机理与组会/论文大图**：多步合成路线、逆合成双线箭头（`⇒` `retro`）、反应不发生双斜杠箭头（`↛` `no_go`）、催化循环与**公共母核自动锁定对齐**（`align_common_core`，中间体不再东倒西歪）、机理对照实验、条件优化筛选表（顶部自动生成总反应式）、三行对齐底物范围（Scope）、`16:9` 组会汇报嵌顶标题框（`ppt_16_9`）与多卡片自动等宽等高对齐<br/>• **迁移与重排过渡态机理**：卤素迁移（`[C···Br···C]‡` / `[C···Cl···C]‡` 等五元/三元虚线过渡态）、氨基迁移/Smiles 重排（`[C···N···C]‡`）、氢原子转移 HAT（`[C···H···N]‡`）、含磷化合物（如 `Ph2P(O)H` 开阔扇区显式 `P-H` 及大体积含磷侧链自动旋转避让）<br/>• **高阶立体化学与糖化学专长**：椅式构象（`4C1` / `1C4` / 二缩丙酮 `4C1` 双缩酮椅式）、`4H5` / `5H4` *endo*-糖烯严格等键长半椅、Haworth、`[3.3.0]` 双环轨道 + 弯箭头、环穿插 `(OR)n` Markush 保护基、SNFG 单糖球标、寡糖拼装、`1,2`-原酸酯 `⇌` 氧鎓离子<br/>• **72 种真化学缩写与 ChemDraw 原生互操作**：内置 **72 种标准保护基与基团缩写**（`Ac`, `Bz`, `Bn`, `TBS`, `TIPS`, `TES`, `OTES`, `OTIPS`, `PMB`, `Boc`, `Fmoc`, `Tf`, `OTf`, `NHTs`, `Bpin`, `OMe` 等）；导出严格 `.cdxml` 双击直开、真 Superatom 识别分子式、希腊字母自动映射 Symbol 字体不乱码、左侧 `BnO-`/`TESO-` 自动翻转、双闸门防撞字压键，且支持读入旧 `.cdxml` 一键切换 `ACS` / `RSC` / `Angew` 期刊样式 | • 蛋白大分子晶体结构、表面静电势图（建议用 PyMOL / ChimeraX）<br/>• 极不规则的多核金属簇、三维空间晶体堆积图<br/>• 全自动化谱图解析（NMR/HRMS 请先解析完再报结构画图） |
+| • **通用有机合成、催化机理与组会/论文大图**：多步合成路线、逆合成双线箭头（`⇒` `retro`）、反应不发生双斜杠箭头（`↛` `no_go` / `NoGo="Cross"`）、催化循环与**公共母核自动锁定对齐**（`align_common_core`，中间体不再东倒西歪）、机理对照实验、条件优化筛选表（顶部自动生成总反应式）、三行对齐底物范围（Scope）、`16:9` 组会汇报嵌顶标题框（`ppt_16_9`）与多卡片自动等宽等高对齐<br/>• **学术论文 / 毕业论文 Word 紧致无框版式（`thesis_clean`）**：纯 Arial 字体（零 `Times New Roman`）、紧致按内容裁剪画布（无 `540x720` 海报留白）、纯黑白三线条件筛选表（仅最优产率格 `#004080` 加粗高亮）、`max_width_pt` 自动折行续箭多步合成路线、极简底物范围（顶部总反应式 + 圆角波浪断键 `G =` 图例框 + 虚线分隔失败底物与左对齐脚注）、紧致圆弧催化循环（`clean_arc`）<br/>• **迁移与重排过渡态机理**：卤素迁移（`[C···Br···C]‡` / `[C···Cl···C]‡` 等五元/三元虚线过渡态）、氨基迁移/Smiles 重排（`[C···N···C]‡`）、氢原子转移 HAT（`[C···H···N]‡`）、含磷化合物（如 `Ph2P(O)H` 开阔扇区显式 `P-H` 及大体积含磷侧链自动旋转避让）<br/>• **高阶立体化学与糖化学专长**：椅式构象（`4C1` / `1C4` / 二缩丙酮 `4C1` 双缩酮椅式）、`4H5` / `5H4` *endo*-糖烯严格等键长半椅、Haworth、`[3.3.0]` 双环轨道 + 弯箭头、环穿插 `(OR)n` Markush 保护基、SNFG 单糖球标、寡糖拼装、`1,2`-原酸酯 `⇌` 氧鎓离子<br/>• **72 种真化学缩写与 ChemDraw 原生互操作**：内置 **72 种标准保护基与基团缩写**（`Ac`, `Bz`, `Bn`, `TBS`, `TIPS`, `TES`, `OTES`, `OTIPS`, `PMB`, `Boc`, `Fmoc`, `Tf`, `OTf`, `NHTs`, `Bpin`, `OMe` 等）；导出严格 `.cdxml` 双击直开、真 Superatom 识别分子式、希腊字母自动映射 Symbol 字体不乱码、左侧 `BnO-`/`TESO-` 自动翻转、双闸门防撞字压键，且支持读入旧 `.cdxml` 一键切换 `ACS` / `RSC` / `Angew` / `thesis_clean` 期刊论文样式 | • 蛋白大分子晶体结构、表面静电势图（建议用 PyMOL / ChimeraX）<br/>• 极不规则的多核金属簇、三维空间晶体堆积图<br/>• 全自动化谱图解析（NMR/HRMS 请先解析完再报结构画图） |
 
 ---
 
@@ -113,7 +113,7 @@
 
 ## 真实使用长什么样？（5 句对话就能出一张图）
 
-> **你**：请帮我安装 `https://github.com/WeiQiLuo-DS/chemsmith`
+> **你**：请帮我安装 `https://github.com/WeiQiLuo-HIAS/chemsmith`
 >
 > **AI**：好的！我需要下载化学作图工具，中途电脑弹窗请点「允许/同意」，大约 1～3 分钟……（自动装完并通过 3 项自检）✅ 已经装好啦！**请先把 DSH 关掉重开一次。** 回来后选一下你想画哪类图：① 糖化学 ② 卤素/氨基迁移 ③ 反应/条件表/催化循环 ④ 文献重绘？
 >
@@ -151,11 +151,11 @@
 
 - **极简一句话版**：
   ```text
-  请帮我安装 https://github.com/WeiQiLuo-DS/chemsmith ：克隆后直接运行根目录的 install.ps1（Mac/Linux 运行 install.sh），复用 DSH 自带 Python 即可，不要重新下载 Python；装好后告诉我怎么画第一张图。
+  请帮我安装 https://github.com/WeiQiLuo-HIAS/chemsmith ：克隆后直接运行根目录的 install.ps1（Mac/Linux 运行 install.sh），复用 DSH 自带 Python 即可，不要重新下载 Python；装好后告诉我怎么画第一张图。
   ```
 - **完整版（推荐）**：
   ```text
-  请帮我安装 ChemSmith 化学作图插件（https://github.com/WeiQiLuo-DS/chemsmith）：
+  请帮我安装 ChemSmith 化学作图插件（https://github.com/WeiQiLuo-HIAS/chemsmith）：
   请查看仓库里的 AI_SETUP.md，优先直接运行根目录一键脚本 install.ps1（Mac/Linux 运行 install.sh）并复用 DSH 自带 Python 3.12。自检通过后用大白话告诉我结果，并带我画第一张图。
   ```
 
@@ -265,7 +265,7 @@
 需要 **Python 3.10+**，核心及可选全量依赖（`rdkit`、`PyYAML`、`Pillow`、`mcp`）位于 `[project.optional-dependencies] all`。
 
 ```bash
-git clone https://github.com/WeiQiLuo-DS/chemsmith.git
+git clone https://github.com/WeiQiLuo-HIAS/chemsmith.git
 cd chemsmith
 pip install -e ".[all]"
 ```
@@ -282,7 +282,7 @@ python -X utf8 -m unittest discover -s tests -p "test_*.py" -v
 
 - **DSH 插件安装**（仓库内 [`dsh-bundle/`](dsh-bundle/README.md) 包含 `package.json`、`cordis.patch.yml`、`README.md`；一键脚本 `install.ps1` / `install.sh` 会同时将 [`SKILL.md`](SKILL.md) 与 [`AI_SETUP.md`](AI_SETUP.md) 复制到 `~/.dsh/skills/chemsmith/`）：
   ```bash
-  dsh plugin add "github:WeiQiLuo-DS/chemsmith#path:dsh-bundle"
+  dsh plugin add "github:WeiQiLuo-HIAS/chemsmith#path:dsh-bundle"
   # 或在已克隆仓库根目录执行本地安装：
   dsh plugin add "./dsh-bundle"
   ```
@@ -312,7 +312,7 @@ python -X utf8 -m unittest discover -s tests -p "test_*.py" -v
   - `chem_draw`：将结构化 YAML/JSON 配方、SMILES、糖化学规格或扁平化填空参数（`title`、`kind`、`style_pack`、`reactants`、`products`、`reagent`、`condition`、`yield`）渲染为 `.cdxml` + `.svg` + `.png`（可选 `.cdx`）并执行双闸门质检；支持严格未知参数纠偏提示与 `row` / `col` / `grid` 自动子图排布。
   - `chem_verify`：校验已有 `.cdxml` 文件的 DTD 标签结构与立体几何合法性（Gate 1 + Gate 2），可选同步生成预览图。
   - `chem_read`：解析并读取已有 `.cdxml` 文件中的分子与文本对象，便于续画或风格改造。
-  - `chem_catalog`：列出已安装样式包（`standard_acs`、`rsc`、`angew` 等）、糖环模板（含 `4H5` *endo*-糖烯、双环 `envelope_330` / `bicyclic_330`）、12 类场景布局、全部 72 个内置缩写，以及 **`playbooks` 四类顶刊图形设计剧本**（`mechanism`、`control_experiments`、`condition_screening`、`substrate_scope`，配合 Fast-Lane 极速直出与 Mentor 提问梳理模式）。
+  - `chem_catalog`：列出已安装样式包（`standard_acs`、`rsc`、`angew`、`thesis_clean` 等）、糖环模板（含 `4H5` *endo*-糖烯、双环 `envelope_330` / `bicyclic_330`）、12 类场景布局、全部 72 个内置缩写，以及 **`playbooks` 四类顶刊图形设计剧本**（`mechanism`、`control_experiments`、`condition_screening`、`substrate_scope`，配合 Fast-Lane 极速直出与 Mentor 提问梳理模式）。
   - `mcp --selftest` 自检同时包含 4 大工具全链路测试与真实 stdio JSON-RPC（`initialize` + `tools/list`）握手验证。
 - **CLI**（`render` 默认同时导出 `.cdxml`、`.svg` 与 `.png`，无需传 `--png`；如只需部分格式可加 `--no-svg` / `--no-png`）：
   ```bash
@@ -343,3 +343,13 @@ python -X utf8 -m unittest discover -s tests -p "test_*.py" -v
 - ChemDraw® 为 Revvity Signals Software, Inc. 的注册商标；ChemSmith 与 Revvity 无任何官方关联，本仓库仅面向公开文本文件格式 `.cdxml` 实现互操作。
 
 </details>
+
+---
+
+## 🧩 开源生态联动（Ecosystem）
+
+- **100% 独立运行（单窗口 DSH / MCP 开箱即用）**：ChemSmith 不依赖任何额外插件即可在单窗口 DeepSeek Harness（DSH）、Cursor、Claude Code 等客户端中独立完成结构生成、排版与双闸门质检。
+- **与 [`dsh-exoskeleton`](https://github.com/WeiQiLuo-HIAS/dsh-exoskeleton)（DSH 外骨骼工作台 / DSH-Exo，`workbench-v2`，[在线文档](https://weiqiluo-hias.github.io/dsh-exoskeleton/)）零配置磁吸联动**：如果本机同时安装了 **`dsh-exoskeleton`**（`https://github.com/WeiQiLuo-HIAS/dsh-exoskeleton`，即 `~/.dsh/workbench-v2` 目录已存在），一键安装脚本会自动将 [`dsh-bundle/chemsmith-exoskeleton.mjs`](dsh-bundle/chemsmith-exoskeleton.mjs) 挂载至 `workbench-v2/parts/chemsmith.mjs`，零手动配置激活：
+  - 注册 **`worker.chem`**（化学画师）角色工位与对应 MCP 工具权限；
+  - 提供 **`wb_chem_verify`** 工具，直接串联 ChemSmith 双闸门黑盒质检（Gate 1 + Gate 2）、多模态 `.png` 图面审视与 `/preview` 沙盘配图灯箱切换；
+  - 卸载时通过 `uninstall.ps1` / `uninstall.sh` 一并安全清理，若未安装 `dsh-exoskeleton` 则不会创建 `workbench-v2` 目录。

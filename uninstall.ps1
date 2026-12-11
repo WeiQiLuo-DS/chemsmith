@@ -161,6 +161,11 @@ if (Test-Path $SkillDir) {
     Remove-Item -Recurse -Force $SkillDir
     Write-Output "[chemsmith] Removed $SkillDir"
 }
+$ExoBridgeDst = Join-Segments $DshHome @("workbench-v2", "parts", "chemsmith.mjs")
+if (Test-Path -Path $ExoBridgeDst -PathType Leaf) {
+    Remove-Item -Force $ExoBridgeDst
+    Write-Output "[chemsmith] Removed $ExoBridgeDst"
+}
 if (Test-Path $InstallRoot) {
     Remove-Item -Recurse -Force $InstallRoot
     Write-Output "[chemsmith] Removed $InstallRoot"

@@ -14,12 +14,12 @@
 | **电脑版 DeepSeek Harness（DSH）** | ✅ **强烈推荐** | DSH 是安装在电脑上的桌面端 AI 工作台（注意：**它不是手机 DeepSeek App**）。装好 ChemSmith 后，AI 就能直接在你电脑本地帮你出图。 |
 | **电脑版 Cursor / Claude Code / Windsurf / Codex / Antigravity** | ✅ **支持** | 支持 MCP 工具的电脑端 AI 软件都能接入，用起来一样简单。 |
 
-如果你现在是用手机刷到仓库链接：`https://github.com/WeiQiLuo-DS/chemsmith`
+如果你现在是用手机刷到仓库链接：`https://github.com/WeiQiLuo-HIAS/chemsmith`
 1. 在微信里长按这段链接，发给自己的**「文件传输助手」**；
 2. 回到电脑打开 **DSH 桌面端**（有两种安装方式）：
    - **方法 A（最省事）**：在 DSH **设置 → DSH 插件市场** 点「刷新」搜 `chemsmith` 点 **「安装」**，弹窗确认即可一键装好（脚本会自动找 Python 或复用 DSH 自带 Python 3.12，在 `~/.dsh/chemsmith/` 完成安装；以后不想用了运行 `~/.dsh/chemsmith/uninstall.ps1` 或 `uninstall.sh` 即可卸载）；
    - **方法 B（通用）**：如果插件市场暂时没搜到，直接在 DSH 对话框里把链接和下面这句话发给 AI：
-     > **请帮我安装 ChemSmith 化学作图插件，项目地址是 https://github.com/WeiQiLuo-DS/chemsmith ，请按里面的 `AI_SETUP.md` 和 `SKILL.md` 帮我完成安装和自检，并带我画第一张图。**
+     > **请帮我安装 ChemSmith 化学作图插件，项目地址是 https://github.com/WeiQiLuo-HIAS/chemsmith ，请按里面的 `AI_SETUP.md` 和 `SKILL.md` 帮我完成安装和自检，并带我画第一张图。**
 
 ---
 

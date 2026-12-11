@@ -89,6 +89,9 @@ _SKIP_CHEM_TOKENS = re.compile(
 )
 
 _CHEM_TOKEN_RE = re.compile(r"[A-Za-z0-9()=\u00b7*\-]+")
+_NMR_ISOTOPE_RE = re.compile(
+    r"(?<![A-Za-z0-9])(19(?=F\s+NMR\b)|13(?=C\s+NMR\b)|[12](?=H\s+NMR\b)|31(?=P\s+NMR\b)|15(?=N\s+NMR\b))"
+)
 
 
 def _auto_chem_subscripts(
@@ -99,11 +102,14 @@ def _auto_chem_subscripts(
     color_idx: int,
     symbol_font_id: int,
 ) -> List[Dict[str, Any]]:
-    """Detect stoichiometric formula subscripts cleanly without mangling locants (C1*, O5), sp2, SN2, pH7, 4C1, or 5a."""
+    """Detect stoichiometric formula subscripts and NMR isotope superscripts without mangling locants."""
     if not text:
         return []
     out: List[Dict[str, Any]] = []
-    sub_ranges: List[Tuple[int, int]] = []
+    script_ranges: List[Tuple[int, int, int]] = []  # (start, end, face_flag: 32=sub, 64=super)
+
+    for nm in _NMR_ISOTOPE_RE.finditer(text):
+        script_ranges.append((nm.start(1), nm.end(1), 64))
 
     for tm in _CHEM_TOKEN_RE.finditer(text):
         tok_raw = tm.group(0)
@@ -119,7 +125,7 @@ def _auto_chem_subscripts(
                 continue
             if has_rf:
                 for rm in re.finditer(r"R(f)(?![a-z])", seg):
-                    sub_ranges.append((seg_off + rm.start(1), seg_off + rm.end(1)))
+                    script_ranges.append((seg_off + rm.start(1), seg_off + rm.end(1), 32))
             if not has_digit:
                 continue
             if _SKIP_CHEM_TOKENS.match(seg):
@@ -155,18 +161,20 @@ def _auto_chem_subscripts(
                 # Must be followed by end, upper, ')', 'pin', or '*'
                 if after_d and not (after_d[0].isupper() or after_d[0] in (")", "*", "·", "\u00b7") or after_d.startswith("pin")):
                     continue
-                sub_ranges.append((seg_off + d_s, seg_off + d_e))
+                script_ranges.append((seg_off + d_s, seg_off + d_e, 32))
 
-    sub_ranges.sort()
+    script_ranges.sort()
     pos = 0
-    for s0, s1 in sub_ranges:
+    for s0, s1, sflag in script_ranges:
+        if s0 < pos:
+            continue
         if s0 > pos:
             out.extend(_split_greek(text[pos:s0], font_id, size, face, color_idx, symbol_font_id))
         out.append({
             "text": text[s0:s1],
             "font": font_id,
             "size": size,
-            "face": face | 32,
+            "face": face | sflag,
             "color_idx": color_idx,
         })
         pos = s1

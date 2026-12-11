@@ -3,7 +3,7 @@
 [中文零基础主说明 (README.md)](README.md) · [AI Auto-Setup Instructions (AI_SETUP.md)](AI_SETUP.md) · [Beginner Guide ZH (docs/BEGINNER_GUIDE_ZH.md)](docs/BEGINNER_GUIDE_ZH.md) · [Agent Skill (SKILL.md)](SKILL.md) · [Changelog (CHANGELOG.md)](CHANGELOG.md)
 
 > [!IMPORTANT]
-> **Desktop AI Plugin (Not a Mobile/Web Chat App):** ChemSmith runs locally on your computer inside desktop AI workbenches (**DeepSeek Harness / DSH**, **Claude Code**, **Cursor**, **Windsurf**, **Codex**, or **Antigravity**). Mobile chat apps and browser web chats cannot install plugins or write editable `.cdxml` files to disk. Open [https://github.com/WeiQiLuo-DS/chemsmith](https://github.com/WeiQiLuo-DS/chemsmith) inside your desktop AI client and paste the link to let your AI install and walk you through everything.
+> **Desktop AI Plugin (Not a Mobile/Web Chat App):** ChemSmith runs locally on your computer inside desktop AI workbenches (**DeepSeek Harness / DSH**, **Claude Code**, **Cursor**, **Windsurf**, **Codex**, or **Antigravity**). Mobile chat apps and browser web chats cannot install plugins or write editable `.cdxml` files to disk. Open [https://github.com/WeiQiLuo-HIAS/chemsmith](https://github.com/WeiQiLuo-HIAS/chemsmith) inside your desktop AI client and paste the link to let your AI install and walk you through everything.
 
 > 💡 **For Desktop AI Assistants (DSH / Cursor / Claude Code / Codex / Antigravity):** See [`AI_SETUP.md`](AI_SETUP.md) for setup and [`SKILL.md`](SKILL.md) for figure generation guidelines. Mobile/web chat sessions without local shell/file access cannot install plugins directly.
 
@@ -12,10 +12,11 @@
 - **Crisp `.svg` vector graphics and 2x-supersampled `.png` previews** rendered from one unified `VectorDoc` intermediate representation using Python stdlib SVG + Pillow.
 
 Designed around general organic synthesis and publication-ready figure workflows first, and specialized stereochemical scaffolds second:
-- **General Organic Synthesis, Catalytic Cycles & Publication Figures**: multi-step routes, retrosynthetic (`⇒` `"retro"`) and non-occurring (`↛` `"no_go"`) arrows, catalytic cycles with **MCS common-core alignment** (`align_common_core`), dual-color mechanism/control-experiment cards (`equal_width`/`equal_height`), condition optimization tables (auto-generating the header reaction scheme), 3-line substrate scopes (`row`/`col`/`grid`), and `16:9` slide title frames (`ppt_16_9` / `slide_frame.title`).
+- **General Organic Synthesis, Catalytic Cycles & Publication Figures**: multi-step routes, retrosynthetic (`⇒` `"retro"`) and non-occurring (`↛` `"no_go"` / `NoGo="Cross"`) arrows, catalytic cycles with **MCS common-core alignment** (`align_common_core`), dual-color mechanism/control-experiment cards (`equal_width`/`equal_height`), condition optimization tables (auto-generating the header reaction scheme), 3-line substrate scopes (`row`/`col`/`grid`), and `16:9` slide title frames (`ppt_16_9` / `slide_frame.title`).
+- **Academic Word / Thesis Tight Borderless Layout (`thesis_clean`)**: pure Arial `<fonttable>` (zero `Times New Roman`), tight content-cropped canvas (`DrawingSpace="pages"`, no `540x720` poster padding), pure B&W 3-line screening tables (bold `#004080` highlight restricted to the optimal yield cell), `max_width_pt` multi-row wrapped synthesis routes with leading continuation arrows, minimalist scope grids (`top_reaction`, rounded wavy-bond `G =` legend box, dashed unsuccessful row, left-aligned footnote), and compact circular-arc catalytic cycles (`clean_arc`).
 - **Migration & Rearrangement Transition States**: halogen migration (`[C···Br···C]‡` / `[C···Cl···C]‡` 5-/3-membered partial-bond transition states), amino migration / Smiles rearrangement (`[C···N···C]‡`), hydrogen atom transfer HAT (`[C···H···N]‡`), and bulky phosphorus ligands (`Ph2P(O)H` explicit `P-H` in open sector).
 - **Advanced Stereochemistry & Carbohydrate Scaffolds**: `4C1`/`1C4`/bis-acetonide `4C1` chairs, strict equal-bond-length `4H5`/`5H4` *endo*-glycal half-chairs, Haworth projections, `[3.3.0]` bicyclic orbitals + curved arrows, ring-crossing `(OR)n` Markush brackets, SNFG monosaccharide symbols, oligosaccharide assembly, and `1,2`-orthoester `⇌` oxocarbenium equilibrium cards.
-- **72 Built-in Superatom Abbreviations & Native ChemDraw Interop**: 72 standard protecting groups and reagents (`Ac`, `Bz`, `Bn`, `TBS`, `TIPS`, `TES`, `OTES`, `OTIPS`, `PMB`, `Boc`, `Fmoc`, `Tf`, `OTf`, `NHTs`, `Bpin`, `OMe`, etc.), strict DTD `.cdxml` export with true Superatom molecular formulas, Symbol-font Greek mapping, auto-flipped left-hand `BnO-`/`TESO-`, dual-gate collision/geometry verification, and `standard_acs` / `rsc` / `angew` journal presets.
+- **72 Built-in Superatom Abbreviations & Native ChemDraw Interop**: 72 standard protecting groups and reagents (`Ac`, `Bz`, `Bn`, `TBS`, `TIPS`, `TES`, `OTES`, `OTIPS`, `PMB`, `Boc`, `Fmoc`, `Tf`, `OTf`, `NHTs`, `Bpin`, `OMe`, etc.), strict DTD `.cdxml` export with true Superatom molecular formulas, Symbol-font Greek mapping, auto-flipped left-hand `BnO-`/`TESO-`, dual-gate collision/geometry verification, and `standard_acs` / `rsc` / `angew` / `thesis_clean` presets.
 
 ---
 
@@ -108,7 +109,7 @@ Designed around general organic synthesis and publication-ready figure workflows
 Open your desktop AI client (such as **DSH Desktop**) and paste:
 
 ```text
-Please install ChemSmith (https://github.com/WeiQiLuo-DS/chemsmith) following AI_SETUP.md: run install.ps1 (or install.sh on macOS/Linux) in the repo root, reuse DSH's bundled Python if available, run the self-tests, and then help me draw my first figure.
+Please install ChemSmith (https://github.com/WeiQiLuo-HIAS/chemsmith) following AI_SETUP.md: run install.ps1 (or install.sh on macOS/Linux) in the repo root, reuse DSH's bundled Python if available, run the self-tests, and then help me draw my first figure.
 ```
 
 - **What to expect**: Confirm any prompt asking permission to run the local setup script. Installer v2 probes mirror latency in `1.5 s`, forces `NO_PROXY="*"` for domestic mirrors to bypass VPN system proxies, switches mirrors automatically after a `180 s` timeout if needed, and installs `RDKit` + `Pillow` + `PyYAML` + `mcp` in 1–5 minutes.
@@ -173,7 +174,7 @@ Restart DSH Desktop once after installation. To uninstall cleanly anytime, run `
 Requires **Python 3.10+**. Installing `.[all]` pulls in `rdkit`, `PyYAML`, `Pillow`, and `mcp`.
 
 ```bash
-git clone https://github.com/WeiQiLuo-DS/chemsmith.git
+git clone https://github.com/WeiQiLuo-HIAS/chemsmith.git
 cd chemsmith
 pip install -e ".[all]"
 ```
@@ -190,7 +191,7 @@ python -X utf8 -m unittest discover -s tests -p "test_*.py" -v
 
 - **DSH Plugin Bundle** ([`dsh-bundle/README.md`](dsh-bundle/README.md)):
   ```bash
-  dsh plugin add "github:WeiQiLuo-DS/chemsmith#path:dsh-bundle"
+  dsh plugin add "github:WeiQiLuo-HIAS/chemsmith#path:dsh-bundle"
   # or from a local clone:
   dsh plugin add "./dsh-bundle"
   ```
@@ -234,16 +235,26 @@ assert result["ok"]
 - `chem_draw`: Render a recipe (YAML/JSON dict), SMILES, sugar spec, or flat choice+fill-in-the-blank parameters (`title`, `subtitle`, `kind`, `style_pack`, `reactants`, `products`, `reagent`, `condition`, `yield`) into `.cdxml`, `.svg`, `.png` (and optional `.cdx` when `CHEMSMITH_CDX_CMD` is configured) with dual-gate verification, strict unknown-parameter typo hints, and automatic `row` / `col` / `grid` layout for `items`.
 - `chem_verify`: Validate an existing `.cdxml` file against Gate 1 (DTD schema/attributes) and Gate 2 (geometry/collision/bond-length checks), with optional preview emission and strict parameter validation.
 - `chem_read`: Parse an existing `.cdxml` file into structured molecules and text elements for inspection or restyling.
-- `chem_catalog`: List installed style presets, ring templates (`4H5` *endo*-glycal, `envelope_330` / `bicyclic_330`, etc.), 12 scene kinds, all 72 built-in abbreviations, and **literature figure design `playbooks`** (`section="playbooks"`, `genre="mechanism"|"control_experiments"|"condition_screening"|"substrate_scope"`) supporting Fast-Lane vs Mentor Grill-Me coaching.
+- `chem_catalog`: List installed style presets (`standard_acs`, `rsc`, `angew`, `thesis_clean`), ring templates (`4H5` *endo*-glycal, `envelope_330` / `bicyclic_330`, etc.), 12 scene kinds, all 72 built-in abbreviations, and **literature figure design `playbooks`** (`section="playbooks"`, `genre="mechanism"|"control_experiments"|"condition_screening"|"substrate_scope"`) supporting Fast-Lane vs Mentor Grill-Me coaching.
 
 ---
 
 ## Architecture & Clean-Room Boundaries
 
-1. **Scaffolds & Scene Layout (`chemsmith.scaffolds`, `chemsmith.layout`)**: Collision-free `SceneGraph` (supporting general organic reaction schemes, catalytic cycles with `align_common_core`, control-experiment & condition tables, `row`/`col`/`grid` substrate scopes, `slide_frame.title`, `"retro"` and `"no_go"` arrows, `equal_width`/`equal_height`), RDKit/CoordGen conformers, `partial`/`hbond` cyclic transition-state dashed bonds, 72-abbreviation expansion, `BondIR.display` (`wavy`/`wedge`/`hash`/`plain`/`bold`), subblock-level `orientations` & sequential `fur_1`/`fur_2`/`pyr_1` cross-molecule mapping, SNFG symbol placement, and electron-pushing curved arrows.
-2. **Core (`chemsmith.core`)**: Style presets (`standard_acs`, `rsc`, `angew`), layout geometry constants, sugar branch attachment/conformer builder, and dual validation gates (Gate 1 DTD/Schema + Gate 2 geometry/collision).
+1. **Scaffolds & Scene Layout (`chemsmith.scaffolds`, `chemsmith.layout`)**: Collision-free `SceneGraph` (supporting general organic reaction schemes, catalytic cycles with `align_common_core` and `clean_arc`, control-experiment & 3-line condition tables, `row`/`col`/`grid`/minimalist substrate scopes, wrapped multi-row routes, `slide_frame.title`, `"retro"` and `"no_go"` arrows, `equal_width`/`equal_height`), RDKit/CoordGen conformers, `partial`/`hbond` cyclic transition-state dashed bonds, 72-abbreviation expansion, `BondIR.display` (`wavy`/`wedge`/`hash`/`plain`/`bold`), subblock-level `orientations` & sequential `fur_1`/`fur_2`/`pyr_1` cross-molecule mapping, SNFG symbol placement, and electron-pushing curved arrows.
+2. **Core (`chemsmith.core`)**: Style presets (`standard_acs`, `rsc`, `angew`, `thesis_clean`), layout geometry constants, sugar branch attachment/conformer builder, and dual validation gates (Gate 1 DTD/Schema + Gate 2 geometry/collision & arc consistency).
 3. **Unified Canvas (`chemsmith.canvas`)**: Single `VectorDoc` intermediate representation emitting both stdlib `.svg` and Pillow 2x-supersampled `.png` (directional bond trimming eliminates white halo artifacts over colored cards).
 4. **Strict CDXML I/O (`chemsmith.io`)**: Strict DTD-compliant `.cdxml` writer/reader with zero proprietary binaries or reverse-engineered dependencies. Optional `.cdx` export uses user-configured external command `CHEMSMITH_CDX_CMD`.
+
+---
+
+## Ecosystem Integration
+
+- **100% Standalone Operation**: ChemSmith works completely standalone in single-window **DeepSeek Harness (DSH)**, Cursor, Claude Code, Codex, and Antigravity sessions with no external plugins required.
+- **Zero-Config Drop-In Bridge for [`dsh-exoskeleton`](https://github.com/WeiQiLuo-HIAS/dsh-exoskeleton) (DSH Exoskeleton Workbench / DSH-Exo, `workbench-v2`, [docs](https://weiqiluo-hias.github.io/dsh-exoskeleton/))**: When **`dsh-exoskeleton`** (`https://github.com/WeiQiLuo-HIAS/dsh-exoskeleton`, `~/.dsh/workbench-v2`) is present on the host, `install.ps1` / `install.sh` automatically mounts [`dsh-bundle/chemsmith-exoskeleton.mjs`](dsh-bundle/chemsmith-exoskeleton.mjs) to `workbench-v2/parts/chemsmith.mjs`, enabling:
+  - the **`worker.chem`** role with scoped ChemSmith MCP permissions;
+  - the **`wb_chem_verify`** tool for dual-gate black-box verification (Gate 1 + Gate 2), multimodal `.png` inspection, and `/preview` lightbox mounting;
+  - clean removal via `uninstall.ps1` / `uninstall.sh` (without touching `workbench-v2` if `dsh-exoskeleton` is not installed).
 
 ---
 

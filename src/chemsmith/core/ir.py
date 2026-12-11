@@ -157,6 +157,9 @@ class ChemIR:
 _STYLE_PACK_ALIASES: Dict[str, str] = {
     "acs_1996": "standard_acs",
     "angewandte_compact": "angew",
+    "thesis_clean": "thesis_clean",
+    "academic_thesis": "thesis_clean",
+    "manuscript_clean": "thesis_clean",
 }
 
 _INTENT_ALLOWED_KEYS = frozenset({
@@ -190,6 +193,8 @@ _ARROW_ALLOWED_KEYS = frozenset({
     "dashed",
     "shaft_spacing",
     "equilibrium_gap_pt",
+    "failed",
+    "cross",
 })
 
 _CONNECTOR_ALLOWED_KEYS = _ARROW_ALLOWED_KEYS | frozenset({"kind"})
@@ -212,6 +217,13 @@ _OPT_TABLE_ALLOWED_KEYS = frozenset({
     "cell_size",
     "header_size",
     "title_size",
+    "table_style",
+    "highlight_yield_rows",
+    "yield_col",
+    "best_yield_color",
+    "col_align",
+    "show_title",
+    "table_width_pt",
 })
 
 _SCENE_ALLOWED_KEYS = frozenset({
@@ -227,6 +239,12 @@ _SCENE_ALLOWED_KEYS = frozenset({
     "tangential_io", "center_label", "center_color", "center_size", "side_branches",
     "title", "subtitle", "title_color", "size", "sections", "lines", "bullets",
     "line_spacing", "bg_color", "border_style", "border_color", "color",
+    "tight_canvas", "canvas_pad_pt", "max_width_pt", "allow_halos",
+    "wrap_after", "continuation_arrow", "failed", "cross",
+    "scope_style", "top_reaction", "header_reaction", "show_divider", "divider_label",
+    "legend", "legend_box", "unsuccessful_items", "unsuccessful",
+    "unsuccessful_titles", "unsuccessful_subtitles", "show_bottom_rule",
+    "cycle_style",
 }) | _OPT_TABLE_ALLOWED_KEYS
 
 _SLIDE_FRAME_ALLOWED_KEYS = frozenset({
@@ -286,6 +304,105 @@ def normalize_style_pack_value(raw: Optional[str], scene: Optional[Dict[str, Any
             scene["slide_frame"] = "ppt_16_9"
         return "standard_acs"
     return _STYLE_PACK_ALIASES.get(sp, sp)
+
+
+_TOP_RXN_ALLOWED_KEYS = frozenset({
+    "items", "reactants", "products", "smiles", "arrows", "connectors",
+    "titles", "subtitles", "align", "gap_bl", "reagent", "condition",
+    "failed", "cross", "per_molecule_intents",
+})
+
+_SCOPE_NESTED_ITEM_ALLOWED_KEYS = frozenset({
+    "smiles", "sugar_spec", "ir", "title", "subtitle", "yield",
+    "mol", "text", "size", "face", "color",
+})
+
+_LEGEND_ALLOWED_KEYS = frozenset({
+    "smiles", "ir", "sugar_spec", "label", "prefix", "cut_color",
+    "inline", "line_width", "items", "position",
+})
+
+_UNSUCCESSFUL_DICT_ALLOWED_KEYS = frozenset({
+    "items", "titles", "subtitles", "per_row", "label", "title",
+})
+
+
+def _validate_nested_smiles_item(item: Any, path: str) -> None:
+    if isinstance(item, str):
+        if Chem.MolFromSmiles(item) is None:
+            raise ValueError(f"Invalid SMILES in '{path}': {item!r}")
+        return
+    if not isinstance(item, dict):
+        raise ValueError(f"Entry '{path}' must be a dict or SMILES string.")
+    reject_unknown_keys(item, _SCOPE_NESTED_ITEM_ALLOWED_KEYS, path)
+    if "smiles" in item and item["smiles"]:
+        smi = str(item["smiles"])
+        if Chem.MolFromSmiles(smi) is None:
+            raise ValueError(f"Invalid SMILES in '{path}.smiles': {smi!r}")
+
+
+def _validate_steps_list(steps: Any, path: str) -> None:
+    if steps is None:
+        return
+    if not isinstance(steps, list):
+        raise ValueError(f"Field '{path}' must be a list of dicts.")
+    for idx, st in enumerate(steps):
+        if not isinstance(st, dict):
+            raise ValueError(f"Entry '{path}[{idx}]' must be a dict.")
+        for bkey in ("failed", "cross"):
+            if bkey in st and not isinstance(st[bkey], bool):
+                raise ValueError(f"Field '{path}[{idx}].{bkey}' must be a bool.")
+
+
+def _validate_scope_extras(sc: Dict[str, Any], path: str) -> None:
+    for tr_key in ("top_reaction", "header_reaction"):
+        tr = sc.get(tr_key)
+        if tr is not None:
+            if not isinstance(tr, dict):
+                raise ValueError(f"Field '{path}.{tr_key}' must be a dict.")
+            reject_unknown_keys(tr, _TOP_RXN_ALLOWED_KEYS, f"{path}.{tr_key}")
+            if "arrows" in tr:
+                _validate_arrow_list(tr["arrows"], f"{path}.{tr_key}.arrows", allow_kind=False)
+            if "connectors" in tr:
+                _validate_arrow_list(tr["connectors"], f"{path}.{tr_key}.connectors", allow_kind=True)
+            for list_k in ("items", "reactants", "products", "smiles"):
+                if tr.get(list_k) is not None:
+                    if not isinstance(tr[list_k], list):
+                        raise ValueError(f"Field '{path}.{tr_key}.{list_k}' must be a list.")
+                    for idx, it in enumerate(tr[list_k]):
+                        _validate_nested_smiles_item(it, f"{path}.{tr_key}.{list_k}[{idx}]")
+
+    for leg_key in ("legend", "legend_box"):
+        leg = sc.get(leg_key)
+        if leg is not None:
+            if not isinstance(leg, dict):
+                raise ValueError(f"Field '{path}.{leg_key}' must be a dict.")
+            reject_unknown_keys(leg, _LEGEND_ALLOWED_KEYS, f"{path}.{leg_key}")
+            if "smiles" in leg and leg["smiles"]:
+                if Chem.MolFromSmiles(str(leg["smiles"])) is None:
+                    raise ValueError(f"Invalid SMILES in '{path}.{leg_key}.smiles': {leg['smiles']!r}")
+            if leg.get("items") is not None:
+                if not isinstance(leg["items"], list):
+                    raise ValueError(f"Field '{path}.{leg_key}.items' must be a list.")
+                for idx, it in enumerate(leg["items"]):
+                    _validate_nested_smiles_item(it, f"{path}.{leg_key}.items[{idx}]")
+
+    for uns_key in ("unsuccessful_items", "unsuccessful"):
+        uns = sc.get(uns_key)
+        if uns is not None:
+            if isinstance(uns, list):
+                for idx, it in enumerate(uns):
+                    _validate_nested_smiles_item(it, f"{path}.{uns_key}[{idx}]")
+            elif isinstance(uns, dict):
+                reject_unknown_keys(uns, _UNSUCCESSFUL_DICT_ALLOWED_KEYS, f"{path}.{uns_key}")
+                uns_items = uns.get("items")
+                if uns_items is not None:
+                    if not isinstance(uns_items, list):
+                        raise ValueError(f"Field '{path}.{uns_key}.items' must be a list.")
+                    for idx, it in enumerate(uns_items):
+                        _validate_nested_smiles_item(it, f"{path}.{uns_key}.items[{idx}]")
+            else:
+                raise ValueError(f"Field '{path}.{uns_key}' must be a list or dict.")
 
 
 def _validate_arrow_list(items: Any, path: str, *, allow_kind: bool = False) -> None:
@@ -367,6 +484,9 @@ def normalize_and_validate_scene(scene_spec: Optional[Dict[str, Any]], *, path: 
         _validate_arrow_list(sc["arrows"], f"{path}.arrows", allow_kind=False)
     if "connectors" in sc:
         _validate_arrow_list(sc["connectors"], f"{path}.connectors", allow_kind=True)
+    if "steps" in sc:
+        _validate_steps_list(sc["steps"], f"{path}.steps")
+    _validate_scope_extras(sc, path)
 
     opt_tbl = sc.get("optimization_table")
     if opt_tbl is not None:

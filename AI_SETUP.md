@@ -1,6 +1,6 @@
 # ChemSmith 安装与配置指南（AI_SETUP.md）
 
-> **平台说明**：ChemSmith 是本地运行的电脑端插件。如果当前对话环境没有本地终端或文件读写能力（例如手机 DeepSeek App 或网页版聊天窗口），请直接告知用户将 `https://github.com/WeiQiLuo-DS/chemsmith` 转到电脑上的 **DeepSeek Harness（DSH）桌面端**、Cursor、Claude Code 或 Antigravity 中再执行安装。
+> **平台说明**：ChemSmith 是本地运行的电脑端插件。如果当前对话环境没有本地终端或文件读写能力（例如手机 DeepSeek App 或网页版聊天窗口），请直接告知用户将 `https://github.com/WeiQiLuo-HIAS/chemsmith` 转到电脑上的 **DeepSeek Harness（DSH）桌面端**、Cursor、Claude Code 或 Antigravity 中再执行安装。
 
 ---
 
@@ -13,7 +13,7 @@
 ### 1.1 获取代码
 
 ```bash
-git clone https://github.com/WeiQiLuo-DS/chemsmith.git
+git clone https://github.com/WeiQiLuo-HIAS/chemsmith.git
 cd chemsmith
 ```
 
@@ -38,7 +38,7 @@ cd chemsmith
 1. 自动查找系统 Python 3.10+ 或 DSH 桌面端自带的 Python 3.12（`~/.dsh/dsh-runtimes/`）；
 2. 校验 DSH profile 目录，并在 `~/.dsh/chemsmith/venv` 建立隔离虚拟环境；
 3. 检测是否已预装依赖（已具备则 `--no-deps` 秒装）；否则由安装器 v2 先做 **1.5 秒镜像测速**，并在访问清华源/阿里云源时设置 `NO_PROXY="*"` 彻底绕过系统代理直连（回退官方 PyPI），每步 `--prefer-binary --timeout 20 --retries 1` 且带 **180 秒总超时自动切源** 安装 `.[all]`（含 `mcp>=1.0.0,<2.0.0` 兼容锁定）；
-4. 复制 [`SKILL.md`](SKILL.md) 与 [`AI_SETUP.md`](AI_SETUP.md) 至 `~/.dsh/skills/chemsmith/`、示例配方至 `~/.dsh/chemsmith/examples/`；
+4. 复制 [`SKILL.md`](SKILL.md) 与 [`AI_SETUP.md`](AI_SETUP.md) 至 `~/.dsh/skills/chemsmith/`、示例配方至 `~/.dsh/chemsmith/examples/`；若检测到已安装 `~/.dsh/workbench-v2`（`dsh-exoskeleton` / DSH 外骨骼工作台），同步部署 `workbench-v2/parts/chemsmith.mjs` 联动桥接（未安装时不会创建 `workbench-v2` 目录）；
 5. 自动将 `chemsmith` MCP 条目幂等写入 DSH profile 的 `cordis.patch.yml`，并跑完 `packs` 与 `mcp --selftest`（含 4 大工具全链路自检 + 真实 stdio JSON-RPC `initialize`/`tools/list` 握手验证）。
 
 ---
@@ -102,7 +102,7 @@ python -m venv ~/.chemsmith-venv
 3. **快速开始提问**（用户已给明结构或明确版式时走 **Fast-Lane 极速直出**；若用户只给了一句话大意，先调 `chem_catalog(section="playbooks", genre=...)` 用 2～3 个纯化学问题确认核心叙事，不要询问颜色/像素）：
    - 想画哪类图（机理与催化循环 `mechanism` / 对照验证实验 `control_experiments` / 条件筛选对照表 `condition_screening` / 底物范围 `substrate_scope` / 糖化学或文献重绘）？
    - 打算怎么提供分子（ChemDraw `Edit -> Copy As -> SMILES` / 文献截图或手绘草图 / 现有 `.cdxml` / 中文描述）？
-   - 偏好哪种期刊风格（`ACS` / `RSC` / `Angew`）？
+   - 偏好哪种期刊或论文风格（`ACS` / `RSC` / `Angew` / `thesis_clean` 论文紧致无框三线表风格）？
 4. **科研核对提醒**：提醒用户出图后在 ChemDraw 中核对一次手性构型、箭头指向与产物结构。
 
-日常画图规则（含 Fast-Lane 与 Mentor 模式路由、顶刊 Playbooks、`BondIR.display`、`4H5` *endo*-glycal、`envelope_330`/`bicyclic_330`、`align_common_core`、`equal_width`/`equal_height`、`slide_frame.title`、`"retro"`/`"no_go"` 箭头）、扁平化 MCP 填空参数及 11 个参考模板索引（`01`～`11`，含 `examples/11_fe_cl_migration_cycle.yml`）请见根目录 [`SKILL.md`](SKILL.md)，版本变更记录见 [`CHANGELOG.md`](CHANGELOG.md)。
+日常画图规则（含 Fast-Lane 与 Mentor 模式路由、顶刊 Playbooks、`thesis_clean` 紧致画布与三线表/多行折行路线/极简底物谱/圆弧催化循环、`BondIR.display`、`4H5` *endo*-glycal、`envelope_330`/`bicyclic_330`、`align_common_core`、`equal_width`/`equal_height`、`slide_frame.title`、`"retro"`/`"no_go"` 箭头）、扁平化 MCP 填空参数及 11 个参考模板索引（`01`～`11`，含 `examples/11_fe_cl_migration_cycle.yml`）请见根目录 [`SKILL.md`](SKILL.md)，版本变更记录见 [`CHANGELOG.md`](CHANGELOG.md)。

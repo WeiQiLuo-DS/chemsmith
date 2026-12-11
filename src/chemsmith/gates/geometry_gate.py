@@ -27,14 +27,18 @@ def _is_metal_el(el: int) -> bool:
     return el > 0 and el not in _NON_METAL_ELEMENTS
 
 
-def _collect_top_texts(container: ET.Element) -> List[ET.Element]:
-    texts: List[ET.Element] = []
+def _collect_tag_elems(container: ET.Element, tag: str) -> List[ET.Element]:
+    found: List[ET.Element] = []
     for ch in container:
-        if ch.tag == "t":
-            texts.append(ch)
+        if ch.tag == tag:
+            found.append(ch)
         elif ch.tag == "group":
-            texts.extend(_collect_top_texts(ch))
-    return texts
+            found.extend(_collect_tag_elems(ch, tag))
+    return found
+
+
+def _collect_top_texts(container: ET.Element) -> List[ET.Element]:
+    return _collect_tag_elems(container, "t")
 
 
 def _seg_intersect_strict(p1, p2, p3, p4) -> bool:
@@ -275,6 +279,7 @@ def _validate_geometry_page(
     warnings: List[Dict[str, Any]],
 ) -> None:
     all_label_rects: List[Tuple[str, Tuple[float, float, float, float], str]] = []  # (owner_id, rect, text)
+    all_atom_nodes: Dict[str, Tuple[float, float]] = {}
 
     for frag_idx, frag in enumerate(_collect_fragments(page)):
         nodes: Dict[str, Dict[str, Any]] = {}
@@ -693,6 +698,8 @@ def _validate_geometry_page(
                             errors.append({"code": "crossing_wrong_z_order", "front": b1["id"], "rear": b2["id"]})
 
         # 5. Check multi-character atom/superatom label bboxes vs non-incident bonds in same fragment
+        for nid, nd in nodes.items():
+            all_atom_nodes[nid] = (nd["x"], nd["y"])
         frag_rects = [(o, r, t) for o, r, t in all_label_rects if o in nodes]
         for owner_id, rect, txt in frag_rects:
             if len(txt) < 2:
@@ -713,6 +720,81 @@ def _validate_geometry_page(
         rect_t, txt = _rect_from_t_elem(t, tx, ty, just, default_size)
         if txt:
             all_label_rects.append((f"cap_{t.attrib.get('id', '')}", rect_t, txt))
+
+    # 6b. Check curved <arrow AngularSize=...> circle radius consistency and interior label crossings
+    atom_label_rects = [
+        (oid, rect, txt, all_atom_nodes[oid])
+        for oid, rect, txt in all_label_rects
+        if oid in all_atom_nodes
+    ]
+    for arr_el in _collect_tag_elems(page, "arrow"):
+        if "AngularSize" not in arr_el.attrib or "Center3D" not in arr_el.attrib:
+            continue
+        tx_a, ty_a = _parse_xy(arr_el.attrib.get("Tail3D"))
+        hx_a, hy_a = _parse_xy(arr_el.attrib.get("Head3D"))
+        cx_a, cy_a = _parse_xy(arr_el.attrib.get("Center3D"))
+        ang_val = float(arr_el.attrib["AngularSize"])
+        r_tail = math.hypot(tx_a - cx_a, ty_a - cy_a)
+        r_head = math.hypot(hx_a - cx_a, hy_a - cy_a)
+        if "MajorAxisEnd3D" in arr_el.attrib and "MinorAxisEnd3D" in arr_el.attrib:
+            mx_a, my_a = _parse_xy(arr_el.attrib["MajorAxisEnd3D"])
+            nx_a, ny_a = _parse_xy(arr_el.attrib["MinorAxisEnd3D"])
+            r_maj = math.hypot(mx_a - cx_a, my_a - cy_a)
+            r_min = math.hypot(nx_a - cx_a, ny_a - cy_a)
+            if abs(r_maj - r_min) <= 2.0:
+                r_ref = 0.5 * (r_maj + r_min)
+                tol = max(3.0, 0.08 * max(r_ref, 1.0))
+                if max(abs(r_tail - r_ref), abs(r_head - r_ref), abs(r_tail - r_head)) > tol:
+                    errors.append({
+                        "code": "arc_radius_inconsistent",
+                        "arrow_id": arr_el.attrib.get("id", ""),
+                        "r_tail": round(r_tail, 2),
+                        "r_head": round(r_head, 2),
+                        "r_ref": round(r_ref, 2),
+                    })
+        else:
+            mx_a, my_a = cx_a + r_tail, cy_a
+            nx_a, ny_a = cx_a, cy_a + r_tail
+            tol = max(3.0, 0.08 * max(r_tail, r_head, 1.0))
+            if abs(r_tail - r_head) > tol:
+                errors.append({
+                    "code": "arc_radius_inconsistent",
+                    "arrow_id": arr_el.attrib.get("id", ""),
+                    "r_tail": round(r_tail, 2),
+                    "r_head": round(r_head, 2),
+                })
+
+        ax_v, ay_v = mx_a - cx_a, my_a - cy_a
+        bx_v, by_v = nx_a - cx_a, ny_a - cy_a
+        det = ax_v * by_v - ay_v * bx_v
+        if abs(det) > 1e-6:
+            t0 = math.atan2((-(tx_a - cx_a) * ay_v + (ty_a - cy_a) * ax_v) / det, ((tx_a - cx_a) * by_v - (ty_a - cy_a) * bx_v) / det)
+            t1 = math.atan2((-(hx_a - cx_a) * ay_v + (hy_a - cy_a) * ax_v) / det, ((hx_a - cx_a) * by_v - (hy_a - cy_a) * bx_v) / det)
+            want_signed = math.radians(-ang_val if det > 0 else ang_val)
+            d_pos = (t1 - t0) % (2.0 * math.pi)
+            d_neg = d_pos - 2.0 * math.pi
+            dt = d_pos if abs(d_pos - want_signed) <= abs(d_neg - want_signed) else d_neg
+            n_arc_steps = 16
+            arc_pts = [
+                (
+                    cx_a + ax_v * math.cos(t0 + dt * (k / float(n_arc_steps))) + bx_v * math.sin(t0 + dt * (k / float(n_arc_steps))),
+                    cy_a + ay_v * math.cos(t0 + dt * (k / float(n_arc_steps))) + by_v * math.sin(t0 + dt * (k / float(n_arc_steps))),
+                )
+                for k in range(n_arc_steps + 1)
+            ]
+            for oid, rect, txt, (ax_n, ay_n) in atom_label_rects:
+                if min(math.hypot(ax_n - tx_a, ay_n - ty_a), math.hypot(ax_n - hx_a, ay_n - hy_a)) < 0.75 * bl:
+                    continue
+                inset_rect = (rect[0] + 1.0, rect[1] + 1.0, rect[2] - 1.0, rect[3] - 1.0)
+                if inset_rect[2] <= inset_rect[0] or inset_rect[3] <= inset_rect[1]:
+                    continue
+                if any(_seg_intersects_rect(arc_pts[k], arc_pts[k + 1], inset_rect) for k in range(2, n_arc_steps - 2)):
+                    errors.append({
+                        "code": "arc_label_overlap",
+                        "arrow_id": arr_el.attrib.get("id", ""),
+                        "label": txt,
+                        "node": oid,
+                    })
 
     # 7. All pairs of explicit/atom label bboxes must not overlap (and warn on < 1.5 pt margin)
     for i in range(len(all_label_rects)):

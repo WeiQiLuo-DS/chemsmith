@@ -6,10 +6,23 @@ import math
 import re
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
-from ..core.ir import ChemIR, DisplayIntent, normalize_and_validate_scene
+from ..core.ir import (
+    AtomIR,
+    BondIR,
+    ChemIR,
+    DisplayIntent,
+    GroupBoxIR,
+    MotifTagIR,
+    StereoIR,
+    ir_from_smiles,
+    normalize_and_validate_scene,
+    verify_ir,
+)
 from ..core.rich_text import estimate_spans_width_height, parse_rich_text
+from ..core.sugar_truth import compile_sugar_spec
 from ..packs import PackBundle, load_packs
 from ..scaffolds import default_scaffold_registry
+from .balls import add_wavy_scission_bar
 from .core_align import align_common_cores_across_molecules
 from .models import AssembledMolecule, AssembledScene, _resolve_color_idx
 from .mol_assembler import assemble_molecule
@@ -34,6 +47,72 @@ from .scene_primitives import (
     translate_scene as _translate_scene,
     wrap_card_around_scene as _wrap_card_around_scene,
 )
+
+
+def _mol_has_ring(mol: AssembledMolecule) -> bool:
+    """Return True if the assembled molecule contains any cycle of size >= 3."""
+    nodes = mol.nodes
+    if not nodes:
+        return False
+    adj: Dict[str, List[str]] = {nid: [] for nid in nodes}
+    for bd in mol.bonds:
+        u, v = bd["b"], bd["e"]
+        if u in adj and v in adj:
+            adj[u].append(v)
+            adj[v].append(u)
+    visited: set = set()
+    for nid in nodes:
+        if nid in visited:
+            continue
+        stack = [nid]
+        v_cnt = 0
+        e_deg = 0
+        visited.add(nid)
+        while stack:
+            cur = stack.pop()
+            v_cnt += 1
+            e_deg += len(adj[cur])
+            for nb in adj[cur]:
+                if nb not in visited:
+                    visited.add(nb)
+                    stack.append(nb)
+        if (e_deg // 2) >= v_cnt and v_cnt >= 3:
+            return True
+    return False
+
+
+def _resolve_scope_item_ir(spec: Any, prefix: str = "sc") -> ChemIR:
+    """Resolve a nested SMILES, sugar_spec, or IR dict into a verified ChemIR."""
+    if isinstance(spec, ChemIR):
+        ir = spec
+    elif isinstance(spec, str):
+        ir = ir_from_smiles(spec, prefix=prefix)
+    elif isinstance(spec, dict):
+        if spec.get("ir") is not None:
+            raw = spec["ir"]
+            if isinstance(raw, ChemIR):
+                ir = raw
+            else:
+                ir = ChemIR(
+                    atoms=[AtomIR(**a) for a in raw.get("atoms", [])],
+                    bonds=[BondIR(**b) for b in raw.get("bonds", [])],
+                    stereo=[StereoIR(**s) for s in raw.get("stereo", [])],
+                    groups=[GroupBoxIR(**g) for g in raw.get("groups", [])],
+                    motifs=[MotifTagIR(**m) for m in raw.get("motifs", [])],
+                    identity=dict(raw.get("identity", {})),
+                    issues=list(raw.get("issues", [])),
+                    provenance=dict(raw.get("provenance", {})),
+                )
+        elif spec.get("sugar_spec") is not None:
+            ir = compile_sugar_spec(spec["sugar_spec"])
+        elif spec.get("smiles"):
+            ir = ir_from_smiles(str(spec["smiles"]), prefix=prefix)
+        else:
+            raise ValueError("Nested item must specify 'smiles', 'sugar_spec', or 'ir'.")
+    else:
+        raise ValueError(f"Unsupported nested item type: {type(spec).__name__}")
+    verify_ir(ir)
+    return ir
 
 
 def _mol_ring_center_y(mol: AssembledMolecule) -> float:
@@ -263,6 +342,11 @@ def _measure_card_nat_dims(
     return max(w_in, cb[2] - cb[0]), max(h_in, cb[3] - cb[1])
 
 
+def _is_no_go_conn(conn: Dict[str, Any]) -> bool:
+    a_style = str(conn.get("style", conn.get("arrow_style", "solid"))).lower()
+    return a_style in ("no_go", "no_go_cross") or bool(conn.get("failed")) or bool(conn.get("cross"))
+
+
 def _layout_reaction_row(
     asms: List[AssembledMolecule],
     scene_spec: Dict[str, Any],
@@ -270,148 +354,324 @@ def _layout_reaction_row(
     bond_len: float,
     label_size: float,
 ) -> Dict[str, Any]:
-    """Place molecules/text-slots left-to-right with connectors, titles, subtitles, and row bounds."""
+    """Place molecules/text-slots left-to-right (with optional multi-row wrapping) and connectors/captions."""
     connectors = list(scene_spec.get("connectors", []))
     arrow_specs = list(scene_spec.get("arrows", [{}]))
+    steps_specs = list(scene_spec.get("steps", []))
     subtitles = list(scene_spec.get("subtitles", []))
     titles = list(scene_spec.get("titles", []))
     gap = float(scene_spec.get("gap_bl", 1.25)) * bond_len
-    align_mode = str(scene_spec.get("align", "bbox_center")).lower()
-    cur_x = 0.0
-    min_row_x: Optional[float] = None
-    min_row_y = 0.0
-    max_row_x = 0.0
-    max_row_y = 0.0
-    arrow_idx = 0
-    arrows: List[Dict[str, Any]] = []
-    captions: List[Dict[str, Any]] = []
+
+    if "align" in scene_spec and scene_spec["align"] is not None:
+        align_mode = str(scene_spec["align"]).lower()
+    elif str(style.get("name", "")).lower() == "thesis_clean" and any(_mol_has_ring(m) for m in asms):
+        align_mode = "ring_center"
+    else:
+        align_mode = "bbox_center"
 
     raw_items = list(scene_spec.get("items", []))
     if not raw_items:
         raw_items = [{"mol": i} for i in range(len(asms))]
 
-    for idx, it_spec in enumerate(raw_items):
+    if not raw_items:
+        return {"arrows": [], "captions": [], "min_row_x": None, "min_row_y": 0.0, "max_row_x": 0.0, "max_row_y": 0.0}
+
+    # Resolve connector specs between adjacent items
+    conn_between: List[Dict[str, Any]] = []
+    arrow_idx = 0
+    for idx in range(len(raw_items) - 1):
+        if connectors and idx < len(connectors):
+            conn = dict(connectors[idx])
+        else:
+            base_arr = dict(arrow_specs[min(arrow_idx, len(arrow_specs) - 1)]) if arrow_specs else {}
+            if steps_specs and arrow_idx < len(steps_specs) and isinstance(steps_specs[arrow_idx], dict):
+                base_arr = {**base_arr, **steps_specs[arrow_idx]}
+            if "failed" not in base_arr and scene_spec.get("failed"):
+                base_arr["failed"] = bool(scene_spec["failed"])
+            if "cross" not in base_arr and scene_spec.get("cross"):
+                base_arr["cross"] = bool(scene_spec["cross"])
+            conn = {"kind": "arrow", **base_arr}
+            arrow_idx += 1
+        conn_between.append(conn)
+
+    # Group items connected by '+' into reactant/product blocks separated by reaction arrows
+    blocks: List[List[Tuple[int, Any]]] = [[(0, raw_items[0])]]
+    step_arrows: List[Dict[str, Any]] = []
+    for idx, conn in enumerate(conn_between):
+        if conn.get("kind") == "plus":
+            blocks[-1].append((idx + 1, raw_items[idx + 1]))
+        else:
+            step_arrows.append(conn)
+            blocks.append([(idx + 1, raw_items[idx + 1])])
+
+    num_steps = len(step_arrows)
+    plus_gap = 1.35 * bond_len
+
+    def _measure_item(idx: int, it_spec: Any) -> Dict[str, Any]:
         if isinstance(it_spec, dict) and "text" in it_spec:
             txt_slot = str(it_spec["text"])
             tsz_s = float(it_spec.get("size", label_size))
             tfc_s = int(it_spec.get("face", 1))
-            tcol_s = _resolve_color_idx(it_spec.get("color", "fg"), style, default=3)
             sp_sl = parse_rich_text(txt_slot, default_size=tsz_s, default_face=tfc_s, style=style)
             tw_sl, th_sl = estimate_spans_width_height(sp_sl, default_size=tsz_s)
-            nb = (cur_x, -0.5 * th_sl - 0.15 * bond_len, cur_x + tw_sl, +0.5 * th_sl + 0.15 * bond_len)
-            captions.append({
-                "text": txt_slot,
-                "x": 0.5 * (nb[0] + nb[2]),
-                "y": -0.5 * th_sl + 0.72 * tsz_s,
-                "justification": "Center",
-                "color_idx": tcol_s,
-                "face": tfc_s,
-                "size": tsz_s,
-            })
+            w = tw_sl
+            rel_min_y = -0.5 * th_sl - 0.15 * bond_len
+            rel_max_y = +0.5 * th_sl + 0.15 * bond_len
+            cy_ref = 0.0
         else:
             mi_r = int(it_spec.get("mol", idx)) if isinstance(it_spec, dict) else int(it_spec)
             mol_asm = asms[mi_r]
             b = mol_asm.bbox(pad=0.35 * bond_len)
-            cy = _mol_ring_center_y(mol_asm) if align_mode == "ring_center" else 0.5 * (b[1] + b[3])
-            mol_asm.translate(cur_x - b[0], -cy)
-            nb = mol_asm.bbox(pad=0.35 * bond_len)
-
-        if min_row_x is None:
-            min_row_x = nb[0]
-        min_row_y = min(min_row_y, nb[1])
-        max_row_x = max(max_row_x, nb[2])
-        max_row_y = max(max_row_y, nb[3])
-        next_y = nb[3] + 1.15 * label_size
+            cy_ref = _mol_ring_center_y(mol_asm) if align_mode == "ring_center" else 0.5 * (b[1] + b[3])
+            w = b[2] - b[0]
+            rel_min_y = b[1] - cy_ref
+            rel_max_y = b[3] - cy_ref
+        cap_bot = rel_max_y
+        next_y_rel = rel_max_y + 1.15 * label_size
         if idx < len(titles) and titles[idx]:
-            captions.append({
-                "text": titles[idx],
-                "x": 0.5 * (nb[0] + nb[2]),
-                "y": next_y,
-                "justification": "Center",
-                "color_idx": 3,
-                "face": 1,
-            })
             sp_t = parse_rich_text(titles[idx], default_size=label_size, default_face=1, style=style)
             _, th = estimate_spans_width_height(sp_t, default_size=label_size)
-            next_y += th + 0.35 * label_size
-            max_row_y = max(max_row_y, next_y)
+            next_y_rel += th + 0.35 * label_size
+            cap_bot = max(cap_bot, next_y_rel)
         if idx < len(subtitles) and subtitles[idx]:
-            captions.append({
-                "text": subtitles[idx],
-                "x": 0.5 * (nb[0] + nb[2]),
-                "y": next_y,
-                "justification": "Center",
-                "color_idx": 3,
-            })
             sp_s = parse_rich_text(subtitles[idx], default_size=label_size, style=style)
             _, sh = estimate_spans_width_height(sp_s, default_size=label_size)
-            max_row_y = max(max_row_y, next_y + sh)
+            cap_bot = max(cap_bot, next_y_rel + sh)
+        return {"idx": idx, "spec": it_spec, "w": w, "rel_min_y": rel_min_y, "rel_max_y": rel_max_y, "cap_bot": cap_bot, "cy_ref": cy_ref}
 
-        if idx < len(raw_items) - 1:
-            if connectors and idx < len(connectors):
-                conn = connectors[idx]
-            else:
-                conn = {"kind": "arrow", **(arrow_specs[min(arrow_idx, len(arrow_specs) - 1)] if arrow_specs else {})}
-                arrow_idx += 1
+    def _measure_block(blk: List[Tuple[int, Any]]) -> Tuple[float, float, float, List[Dict[str, Any]]]:
+        items_m = [_measure_item(i_idx, i_sp) for i_idx, i_sp in blk]
+        total_w = sum(m["w"] for m in items_m) + max(0, len(items_m) - 1) * plus_gap
+        min_y_b = min(m["rel_min_y"] for m in items_m)
+        max_y_b = max(m["cap_bot"] for m in items_m)
+        return total_w, min_y_b, max_y_b, items_m
 
-            if conn.get("kind") == "plus":
-                plus_gap = 1.35 * bond_len
-                captions.append({
-                    "text": "+",
-                    "x": nb[2] + 0.5 * plus_gap,
-                    "y": 0.35 * label_size,
-                    "justification": "Center",
-                    "color_idx": _resolve_color_idx(conn.get("color", "fg"), style, default=3),
-                    "face": 1,
-                    "size": label_size + 2.0,
-                })
-                cur_x = nb[2] + plus_gap
+    def _measure_arrow(conn: Dict[str, Any]) -> Dict[str, Any]:
+        reag = conn.get("reagent", "")
+        cond = conn.get("condition", "")
+        rw = estimate_spans_width_height(parse_rich_text(reag, default_size=label_size, style=style), label_size)[0] if reag else 0.0
+        cw = estimate_spans_width_height(parse_rich_text(cond, default_size=label_size, style=style), label_size)[0] if cond else 0.0
+        a_style = str(conn.get("style", conn.get("arrow_style", "solid"))).lower()
+        if a_style == "retro":
+            a_style = "retrosynthetic"
+        is_no_go = _is_no_go_conn(conn)
+        min_arrow_len = float(conn.get("length_bl", 3.2)) * bond_len + (16.0 if is_no_go else 0.0)
+        lbl_pad_x = 40.0 if is_no_go else 24.0
+        arrow_len = max(min_arrow_len, rw + lbl_pad_x, cw + lbl_pad_x)
+        extra_no_go = 7.0 if is_no_go else 0.0
+        rel_min_y = -extra_no_go if is_no_go else 0.0
+        rel_max_y = extra_no_go if is_no_go else 0.0
+        reag_y_rel = None
+        cond_y_rel = None
+        if reag:
+            sp_r = parse_rich_text(reag, default_size=label_size, style=style)
+            _, rh_r = estimate_spans_width_height(sp_r, label_size)
+            extra_h = max(0.0, rh_r - 0.86 * label_size)
+            reag_pad = 0.85 if a_style in ("retrosynthetic", "hollow") else 0.65
+            reag_y_rel = -reag_pad * label_size - extra_h - extra_no_go
+            rel_min_y = min(rel_min_y, reag_y_rel - 0.72 * label_size)
+        if cond:
+            sp_c = parse_rich_text(cond, default_size=label_size, style=style)
+            _, ch_c = estimate_spans_width_height(sp_c, label_size)
+            cond_pad = 1.50 if a_style in ("retrosynthetic", "hollow") else 1.35
+            cond_y_rel = +cond_pad * label_size + extra_no_go
+            rel_max_y = max(rel_max_y, cond_y_rel - 0.72 * label_size + ch_c)
+        return {
+            "conn": conn,
+            "arrow_len": arrow_len,
+            "rel_min_y": rel_min_y,
+            "rel_max_y": rel_max_y,
+            "reag": reag,
+            "cond": cond,
+            "reag_y_rel": reag_y_rel,
+            "cond_y_rel": cond_y_rel,
+        }
+
+    wrap_after_raw = scene_spec.get("wrap_after")
+    wrap_after = int(wrap_after_raw) if wrap_after_raw is not None else None
+    if scene_spec.get("max_width_pt") is not None:
+        max_width_pt: Optional[float] = float(scene_spec["max_width_pt"])
+    elif str(style.get("name", "")).lower() == "thesis_clean" and num_steps >= 2:
+        max_width_pt = float(style.get("max_content_width_pt", 520.0))
+    else:
+        max_width_pt = None
+    cont_arrow = bool(scene_spec.get("continuation_arrow", True))
+
+    blk0_w, _, _, _ = _measure_block(blocks[0])
+    rows_plan: List[List[Tuple[str, Any]]] = [[("block", blocks[0])]]
+    cur_row_w = blk0_w
+    blocks_in_row = 1
+
+    for k, arr_conn in enumerate(step_arrows):
+        nxt_blk = blocks[k + 1]
+        arr_m = _measure_arrow(arr_conn)
+        nxt_w, _, _, _ = _measure_block(nxt_blk)
+        added_w = gap + arr_m["arrow_len"] + gap + nxt_w
+        should_wrap = False
+        if wrap_after is not None and blocks_in_row >= wrap_after:
+            should_wrap = True
+        elif max_width_pt is not None and (cur_row_w + added_w) > max_width_pt and blocks_in_row >= 1:
+            should_wrap = True
+        if should_wrap:
+            if cont_arrow:
+                rows_plan.append([("arrow", arr_conn), ("block", nxt_blk)])
+                cur_row_w = arr_m["arrow_len"] + gap + nxt_w
             else:
-                reag = conn.get("reagent", "")
-                cond = conn.get("condition", "")
-                rw = estimate_spans_width_height(parse_rich_text(reag, default_size=label_size, style=style), label_size)[0] if reag else 0.0
-                cw = estimate_spans_width_height(parse_rich_text(cond, default_size=label_size, style=style), label_size)[0] if cond else 0.0
-                a_style = str(conn.get("style", conn.get("arrow_style", "solid"))).lower()
-                if a_style == "retro":
-                    a_style = "retrosynthetic"
-                is_no_go = (a_style == "no_go")
-                min_arrow_len = float(conn.get("length_bl", 3.2)) * bond_len + (16.0 if is_no_go else 0.0)
-                lbl_pad_x = 40.0 if is_no_go else 24.0
-                arrow_len = max(min_arrow_len, rw + lbl_pad_x, cw + lbl_pad_x)
-                x_tail = nb[2] + gap
-                x_head = x_tail + arrow_len
-                arrs_d = build_arrow_dicts(conn, (x_tail, 0.0), (x_head, 0.0), style)
+                rows_plan[-1].append(("arrow", arr_conn))
+                rows_plan.append([("block", nxt_blk)])
+                cur_row_w = nxt_w
+            blocks_in_row = 1
+        else:
+            rows_plan[-1].extend([("arrow", arr_conn), ("block", nxt_blk)])
+            cur_row_w += added_w
+            blocks_in_row += 1
+
+    min_row_x: Optional[float] = None
+    min_row_y = 0.0
+    max_row_x = 0.0
+    max_row_y = 0.0
+    arrows: List[Dict[str, Any]] = []
+    captions: List[Dict[str, Any]] = []
+    row_gap_y = float(scene_spec.get("row_gap_bl", 1.15)) * bond_len
+    prev_row_bot = 0.0
+
+    for r_idx, row_ops in enumerate(rows_plan):
+        rel_min_r = 0.0
+        rel_max_r = 0.0
+        for op_kind, op_val in row_ops:
+            if op_kind == "block":
+                _, b_min_y, b_max_y, _ = _measure_block(op_val)
+                rel_min_r = min(rel_min_r, b_min_y)
+                rel_max_r = max(rel_max_r, b_max_y)
+            else:
+                am = _measure_arrow(op_val)
+                rel_min_r = min(rel_min_r, am["rel_min_y"])
+                rel_max_r = max(rel_max_r, am["rel_max_y"])
+
+        row_cy = 0.0 if r_idx == 0 else (prev_row_bot + row_gap_y - rel_min_r)
+        cur_x = 0.0
+        row_max_y_actual = row_cy
+
+        for op_i, (op_kind, op_val) in enumerate(row_ops):
+            if op_kind == "block":
+                _, _, _, items_m = _measure_block(op_val)
+                for sub_j, m in enumerate(items_m):
+                    idx = m["idx"]
+                    it_spec = m["spec"]
+                    if isinstance(it_spec, dict) and "text" in it_spec:
+                        txt_slot = str(it_spec["text"])
+                        tsz_s = float(it_spec.get("size", label_size))
+                        tfc_s = int(it_spec.get("face", 1))
+                        tcol_s = _resolve_color_idx(it_spec.get("color", "fg"), style, default=3)
+                        sp_sl = parse_rich_text(txt_slot, default_size=tsz_s, default_face=tfc_s, style=style)
+                        tw_sl, th_sl = estimate_spans_width_height(sp_sl, default_size=tsz_s)
+                        nb = (cur_x, row_cy - 0.5 * th_sl - 0.15 * bond_len, cur_x + tw_sl, row_cy + 0.5 * th_sl + 0.15 * bond_len)
+                        captions.append({
+                            "text": txt_slot,
+                            "x": 0.5 * (nb[0] + nb[2]),
+                            "y": row_cy - 0.5 * th_sl + 0.72 * tsz_s,
+                            "justification": "Center",
+                            "color_idx": tcol_s,
+                            "face": tfc_s,
+                            "size": tsz_s,
+                        })
+                    else:
+                        mi_r = int(it_spec.get("mol", idx)) if isinstance(it_spec, dict) else int(it_spec)
+                        mol_asm = asms[mi_r]
+                        b = mol_asm.bbox(pad=0.35 * bond_len)
+                        cy = _mol_ring_center_y(mol_asm) if align_mode == "ring_center" else 0.5 * (b[1] + b[3])
+                        mol_asm.translate(cur_x - b[0], row_cy - cy)
+                        nb = mol_asm.bbox(pad=0.35 * bond_len)
+
+                    if min_row_x is None:
+                        min_row_x = nb[0]
+                    else:
+                        min_row_x = min(min_row_x, nb[0])
+                    min_row_y = min(min_row_y, nb[1])
+                    max_row_x = max(max_row_x, nb[2])
+                    max_row_y = max(max_row_y, nb[3])
+                    row_max_y_actual = max(row_max_y_actual, nb[3])
+
+                    next_y = nb[3] + 1.15 * label_size
+                    if idx < len(titles) and titles[idx]:
+                        captions.append({
+                            "text": titles[idx],
+                            "x": 0.5 * (nb[0] + nb[2]),
+                            "y": next_y,
+                            "justification": "Center",
+                            "color_idx": 3,
+                            "face": 1,
+                        })
+                        sp_t = parse_rich_text(titles[idx], default_size=label_size, default_face=1, style=style)
+                        _, th = estimate_spans_width_height(sp_t, default_size=label_size)
+                        next_y += th + 0.35 * label_size
+                        max_row_y = max(max_row_y, next_y)
+                        row_max_y_actual = max(row_max_y_actual, next_y)
+                    if idx < len(subtitles) and subtitles[idx]:
+                        captions.append({
+                            "text": subtitles[idx],
+                            "x": 0.5 * (nb[0] + nb[2]),
+                            "y": next_y,
+                            "justification": "Center",
+                            "color_idx": 3,
+                        })
+                        sp_s = parse_rich_text(subtitles[idx], default_size=label_size, style=style)
+                        _, sh = estimate_spans_width_height(sp_s, default_size=label_size)
+                        max_row_y = max(max_row_y, next_y + sh)
+                        row_max_y_actual = max(row_max_y_actual, next_y + sh)
+
+                    if sub_j < len(items_m) - 1:
+                        # Plus connector between items inside same block
+                        p_conn = conn_between[idx]
+                        captions.append({
+                            "text": "+",
+                            "x": nb[2] + 0.5 * plus_gap,
+                            "y": row_cy + 0.35 * label_size,
+                            "justification": "Center",
+                            "color_idx": _resolve_color_idx(p_conn.get("color", "fg"), style, default=3),
+                            "face": 1,
+                            "size": label_size + 2.0,
+                        })
+                        cur_x = nb[2] + plus_gap
+                    else:
+                        cur_x = nb[2] + gap
+            else:
+                am = _measure_arrow(op_val)
+                x_tail = cur_x
+                x_head = x_tail + am["arrow_len"]
+                if min_row_x is None:
+                    min_row_x = x_tail
+                else:
+                    min_row_x = min(min_row_x, x_tail)
+                arrs_d = build_arrow_dicts(op_val, (x_tail, row_cy), (x_head, row_cy), style)
                 arrows.extend(arrs_d)
-                extra_no_go = 7.0 if is_no_go else 0.0
-                if reag:
-                    sp_r = parse_rich_text(reag, default_size=label_size, style=style)
-                    _, rh_r = estimate_spans_width_height(sp_r, label_size)
-                    extra_h = max(0.0, rh_r - 0.86 * label_size)
-                    reag_pad = 0.85 if a_style in ("retrosynthetic", "hollow") else 0.65
-                    reag_y = -reag_pad * label_size - extra_h - extra_no_go
+                if am["reag"] and am["reag_y_rel"] is not None:
+                    reag_y = row_cy + am["reag_y_rel"]
                     captions.append({
-                        "text": reag,
+                        "text": am["reag"],
                         "x": 0.5 * (x_tail + x_head),
                         "y": reag_y,
                         "justification": "Center",
                         "color_idx": 3,
                     })
                     min_row_y = min(min_row_y, reag_y - 0.72 * label_size)
-                if cond:
-                    sp_c = parse_rich_text(cond, default_size=label_size, style=style)
-                    _, ch_c = estimate_spans_width_height(sp_c, label_size)
-                    cond_pad = 1.50 if a_style in ("retrosynthetic", "hollow") else 1.35
-                    cond_y = +cond_pad * label_size + extra_no_go
+                if am["cond"] and am["cond_y_rel"] is not None:
+                    cond_y = row_cy + am["cond_y_rel"]
                     captions.append({
-                        "text": cond,
+                        "text": am["cond"],
                         "x": 0.5 * (x_tail + x_head),
                         "y": cond_y,
                         "justification": "Center",
                         "color_idx": 3,
                     })
+                    sp_c = parse_rich_text(am["cond"], default_size=label_size, style=style)
+                    _, ch_c = estimate_spans_width_height(sp_c, label_size)
                     max_row_y = max(max_row_y, cond_y - 0.72 * label_size + ch_c)
+                    row_max_y_actual = max(row_max_y_actual, cond_y - 0.72 * label_size + ch_c)
                 cur_x = x_head + gap
-                max_row_x = max(max_row_x, cur_x)
+                max_row_x = max(max_row_x, x_head)
+
+        prev_row_bot = max(row_max_y_actual, row_cy + rel_max_r)
 
     return {
         "arrows": arrows,
@@ -421,6 +681,504 @@ def _layout_reaction_row(
         "max_row_x": max_row_x,
         "max_row_y": max_row_y,
     }
+
+
+def _extract_nested_captions(items: Sequence[Any], titles: List[str], subs: List[str]) -> Tuple[List[str], List[str]]:
+    out_t = list(titles)
+    out_s = list(subs)
+    for idx, it in enumerate(items):
+        t_val = ""
+        s_val = ""
+        if isinstance(it, dict):
+            t_val = str(it.get("title") or "")
+            sub_v = it.get("subtitle")
+            yld_v = it.get("yield")
+            if sub_v is not None and str(sub_v) and yld_v is not None and str(yld_v):
+                s_val = f"{sub_v} ({yld_v})"
+            elif sub_v is not None and str(sub_v):
+                s_val = str(sub_v)
+            elif yld_v is not None and str(yld_v):
+                s_val = str(yld_v)
+        if idx >= len(out_t):
+            out_t.append(t_val)
+        elif not out_t[idx] and t_val:
+            out_t[idx] = t_val
+        if idx >= len(out_s):
+            out_s.append(s_val)
+        elif not out_s[idx] and s_val:
+            out_s[idx] = s_val
+    return out_t, out_s
+
+
+def _assemble_nested_mol_list(
+    raw_specs: Sequence[Any],
+    *,
+    intent: DisplayIntent,
+    style: Dict[str, Any],
+    bundle: PackBundle,
+    prefix: str,
+    per_mol_intents: Optional[List[Any]] = None,
+) -> Tuple[List[ChemIR], List[AssembledMolecule]]:
+    irs_out: List[ChemIR] = []
+    asms_out: List[AssembledMolecule] = []
+    pmis = list(per_mol_intents or [])
+    for idx, sp in enumerate(raw_specs):
+        ir_i = _resolve_scope_item_ir(sp, prefix=f"{prefix}{idx + 1}_")
+        mi = DisplayIntent(
+            style_pack=intent.style_pack,
+            abbreviate=intent.abbreviate,
+            balls=[],
+            orientations={},
+            layout_policy=intent.layout_policy,
+            highlights=[],
+            annotations=[],
+            face_toward=[],
+            align_core=intent.align_core,
+            scene=intent.scene,
+        )
+        if idx < len(pmis) and isinstance(pmis[idx], dict) and pmis[idx]:
+            mi = _sub_intent(mi, pmis[idx], intent.scene)
+        irs_out.append(ir_i)
+        asms_out.append(assemble_molecule(ir_i, intent=mi, style_override=style, bundle=bundle))
+    return irs_out, asms_out
+
+
+def _place_borderless_mol_grid(
+    mols: List[AssembledMolecule],
+    titles: List[str],
+    subtitles: List[str],
+    *,
+    per_row: int,
+    start_y: float,
+    col_gap: float,
+    row_gap: float,
+    style: Dict[str, Any],
+    bond_len: float,
+    cap_sz: float,
+    captions_out: List[Dict[str, Any]],
+    extra_slot_dims: Optional[Tuple[float, float]] = None,
+) -> Dict[str, Any]:
+    """Place a centered borderless molecule grid returning width, bottom_y, and optional trailing slot center."""
+    if not mols and extra_slot_dims is None:
+        return {"width": 0.0, "bottom_y": start_y, "trailing_slot": None}
+
+    bboxes = [m.bbox(pad=0.35 * bond_len) for m in mols]
+    max_mol_w = max((b[2] - b[0] for b in bboxes), default=3.2 * bond_len)
+    max_lbl_w = 0.0
+    for idx in range(len(mols)):
+        if idx < len(titles) and titles[idx]:
+            sp_t = parse_rich_text(titles[idx], default_size=cap_sz, default_face=1, style=style)
+            max_lbl_w = max(max_lbl_w, estimate_spans_width_height(sp_t, default_size=cap_sz)[0])
+        if idx < len(subtitles) and subtitles[idx]:
+            sp_s = parse_rich_text(subtitles[idx], default_size=cap_sz, style=style)
+            max_lbl_w = max(max_lbl_w, estimate_spans_width_height(sp_s, default_size=cap_sz)[0])
+
+    cell_w = max(max_mol_w, max_lbl_w + 8.0) + col_gap
+    total_slots = len(mols) + (1 if extra_slot_dims is not None else 0)
+    n_cols = min(per_row, max(1, total_slots))
+    n_rows = max(1, math.ceil(max(1, total_slots) / float(per_row)))
+
+    cur_y = start_y
+    trailing_slot: Optional[Tuple[float, float]] = None
+    for r in range(n_rows):
+        i0 = r * per_row
+        i1 = min(len(mols), (r + 1) * per_row)
+        row_mols = [(i, mols[i], bboxes[i]) for i in range(i0, i1)]
+        has_extra_here = (extra_slot_dims is not None) and (r == n_rows - 1) and ((i1 - i0) < per_row)
+        row_mol_h = max((b[3] - b[1] for _, _, b in row_mols), default=0.0)
+        if has_extra_here and extra_slot_dims is not None:
+            row_mol_h = max(row_mol_h, extra_slot_dims[1])
+
+        cy_row = cur_y + 0.5 * row_mol_h
+        row_bot = cy_row + 0.5 * row_mol_h
+        row_n_items = (i1 - i0) + (1 if has_extra_here else 0)
+        use_cols = n_cols if n_rows > 1 else max(1, row_n_items)
+
+        for col_i, (idx_m, mol_asm, b) in enumerate(row_mols):
+            cx_cell = -(0.5 * (use_cols - 1) * cell_w) + col_i * cell_w
+            mol_asm.translate(cx_cell - 0.5 * (b[0] + b[2]), cy_row - 0.5 * (b[1] + b[3]))
+            nb = mol_asm.bbox(pad=0.35 * bond_len)
+            next_y = cy_row + 0.5 * row_mol_h + 1.05 * cap_sz
+            if idx_m < len(titles) and titles[idx_m]:
+                captions_out.append({
+                    "text": titles[idx_m],
+                    "x": cx_cell,
+                    "y": next_y,
+                    "justification": "Center",
+                    "color_idx": 3,
+                    "face": 1,
+                    "size": cap_sz,
+                })
+                sp_t = parse_rich_text(titles[idx_m], default_size=cap_sz, default_face=1, style=style)
+                _, th = estimate_spans_width_height(sp_t, default_size=cap_sz)
+                next_y += th + 0.25 * cap_sz
+                row_bot = max(row_bot, next_y)
+            if idx_m < len(subtitles) and subtitles[idx_m]:
+                captions_out.append({
+                    "text": subtitles[idx_m],
+                    "x": cx_cell,
+                    "y": next_y,
+                    "justification": "Center",
+                    "color_idx": 3,
+                    "size": cap_sz,
+                })
+                sp_s = parse_rich_text(subtitles[idx_m], default_size=cap_sz, style=style)
+                _, sh = estimate_spans_width_height(sp_s, default_size=cap_sz)
+                row_bot = max(row_bot, next_y + sh)
+            row_bot = max(row_bot, nb[3])
+
+        if has_extra_here:
+            col_slot = i1 - i0
+            cx_slot = -(0.5 * (use_cols - 1) * cell_w) + col_slot * cell_w
+            trailing_slot = (cx_slot, cy_row)
+
+        cur_y = row_bot + (row_gap if r < n_rows - 1 else 0.0)
+
+    grid_w = max(0.0, n_cols * cell_w - col_gap)
+    return {"width": grid_w, "bottom_y": cur_y, "trailing_slot": trailing_slot, "cell_w": cell_w}
+
+
+def _layout_minimal_scope_grid(
+    asms: List[AssembledMolecule],
+    *,
+    scene_spec: Dict[str, Any],
+    intent: DisplayIntent,
+    style: Dict[str, Any],
+    bundle: PackBundle,
+    bond_len: float,
+    label_size: float,
+) -> AssembledScene:
+    """Minimalist pure B&W borderless substrate scope with top scheme, legend, and unsuccessful substrates."""
+    all_mols: List[AssembledMolecule] = []
+    arrows: List[Dict[str, Any]] = []
+    captions: List[Dict[str, Any]] = []
+    frames: List[Dict[str, Any]] = []
+    dividers: List[Dict[str, Any]] = []
+
+    cap_sz = float(style.get("caption_size", max(12.0, label_size - 1.5)))
+    per_row = max(1, int(scene_spec.get("per_row", 3 if str(style.get("name", "")).lower() == "thesis_clean" else 4)))
+    col_gap = float(scene_spec.get("col_gap_bl", 1.7)) * bond_len
+    row_gap = float(scene_spec.get("row_gap_bl", 1.25)) * bond_len
+
+    # 1. Optional top_reaction / header_reaction
+    top_spec_raw = scene_spec.get("top_reaction") or scene_spec.get("header_reaction")
+    top_asms: List[AssembledMolecule] = []
+    top_arrows: List[Dict[str, Any]] = []
+    top_captions: List[Dict[str, Any]] = []
+    top_w = 0.0
+    top_min_y = 0.0
+    top_max_y = 0.0
+    if isinstance(top_spec_raw, dict):
+        top_eff = dict(top_spec_raw)
+        raw_top_items = list(top_eff.get("items", []))
+        if not raw_top_items and (top_eff.get("reactants") or top_eff.get("products") or top_eff.get("smiles")):
+            if top_eff.get("smiles"):
+                raw_top_items = [
+                    {"smiles": it} if isinstance(it, str) else dict(it)
+                    for it in top_eff["smiles"]
+                ]
+            else:
+                reac_l = list(top_eff.get("reactants", []))
+                prod_l = list(top_eff.get("products", []))
+                raw_top_items = [{"smiles": it} if isinstance(it, str) else dict(it) for it in reac_l + prod_l]
+                if "connectors" not in top_eff and reac_l and prod_l:
+                    conns: List[Dict[str, Any]] = [{"kind": "plus"} for _ in range(max(0, len(reac_l) - 1))]
+                    arr_base = dict((top_eff.get("arrows") or [{}])[0]) if top_eff.get("arrows") else {}
+                    for k_a in ("reagent", "condition", "failed", "cross"):
+                        if k_a in top_eff and k_a not in arr_base:
+                            arr_base[k_a] = top_eff[k_a]
+                    conns.append({"kind": "arrow", **arr_base})
+                    conns.extend({"kind": "plus"} for _ in range(max(0, len(prod_l) - 1)))
+                    top_eff["connectors"] = conns
+
+        mol_item_specs = [it for it in raw_top_items if not (isinstance(it, dict) and "text" in it)]
+        _, top_asms = _assemble_nested_mol_list(
+            mol_item_specs,
+            intent=intent,
+            style=style,
+            bundle=bundle,
+            prefix="top_",
+            per_mol_intents=top_eff.get("per_molecule_intents"),
+        )
+        t_titles, t_subs = _extract_nested_captions(
+            raw_top_items,
+            list(top_eff.get("titles", [])),
+            list(top_eff.get("subtitles", [])),
+        )
+        top_eff["titles"] = t_titles
+        top_eff["subtitles"] = t_subs
+        # Remap item indices if text slots were mixed in
+        mol_seq = 0
+        remapped_items: List[Any] = []
+        for it in raw_top_items:
+            if isinstance(it, dict) and "text" in it:
+                remapped_items.append(it)
+            else:
+                remapped_items.append({"mol": mol_seq})
+                mol_seq += 1
+        top_eff["items"] = remapped_items
+        if top_asms or remapped_items:
+            row_res = _layout_reaction_row(top_asms, top_eff, style, bond_len, label_size)
+            top_arrows = row_res["arrows"]
+            top_captions = row_res["captions"]
+            tmp_top = AssembledScene(style=style, molecules=top_asms, arrows=top_arrows, captions=top_captions)
+            tb = _scene_bbox(tmp_top, style, pad=0.0)
+            cx_top = 0.5 * (tb[0] + tb[2])
+            _translate_scene(tmp_top, -cx_top, -tb[1])
+            tb2 = _scene_bbox(tmp_top, style, pad=0.0)
+            top_w = tb2[2] - tb2[0]
+            top_min_y = tb2[1]
+            top_max_y = tb2[3]
+            all_mols.extend(top_asms)
+
+    # 2. Optional legend box (e.g. G = [*]-substituent with suppressed '*' and perpendicular Wavy bar)
+    leg_spec = scene_spec.get("legend") or scene_spec.get("legend_box")
+    leg_asm: Optional[AssembledMolecule] = None
+    leg_label = ""
+    leg_box_w = 0.0
+    leg_box_h = 0.0
+    leg_lw = 0.9
+    leg_lbl_w = 0.0
+    if isinstance(leg_spec, dict):
+        leg_src = leg_spec if any(k in leg_spec for k in ("smiles", "ir", "sugar_spec")) else (
+            (leg_spec.get("items") or [None])[0]
+        )
+        if leg_src is not None:
+            leg_ir = _resolve_scope_item_ir(leg_src, prefix="leg_")
+            leg_intent = DisplayIntent(
+                style_pack=intent.style_pack,
+                abbreviate=intent.abbreviate,
+                scene=intent.scene,
+            )
+            leg_asm = assemble_molecule(leg_ir, intent=leg_intent, style_override=style, bundle=bundle)
+            if leg_ir.has_non_closed_shell_features():
+                leg_asm.skip_identity_gate = True
+            cut_col = _resolve_color_idx(leg_spec.get("cut_color", "fg"), style, default=3)
+            for nid, nd in list(leg_asm.nodes.items()):
+                if int(nd.get("element", 6)) == 0 or (nd.get("symbol") == "*"):
+                    nd["node_type"] = "GenericNickname"
+                    nd["element"] = 0
+                    nd["suppress_label"] = True
+                    nd["custom_text"] = None
+                    nbrs = [
+                        (bd["e"] if bd["b"] == nid else bd["b"])
+                        for bd in leg_asm.bonds
+                        if nid in (bd["b"], bd["e"])
+                    ]
+                    if nbrs:
+                        add_wavy_scission_bar(leg_asm, nbrs[0], nid, bond_len, color_idx=cut_col, line_width=1.4)
+            lb = leg_asm.bbox(pad=0.20 * bond_len)
+            leg_label = str(leg_spec.get("label", leg_spec.get("prefix", "G =")))
+            sp_leg = parse_rich_text(leg_label, default_size=cap_sz, default_face=1, style=style)
+            leg_lbl_w, leg_lbl_h = estimate_spans_width_height(sp_leg, default_size=cap_sz)
+            leg_box_w = 10.0 + (leg_lbl_w + 8.0 if leg_label else 0.0) + (lb[2] - lb[0]) + 10.0
+            leg_box_h = max(lb[3] - lb[1], leg_lbl_h) + 16.0
+            leg_lw = float(leg_spec.get("line_width", 0.9))
+
+    # 3. Optional unsuccessful_items
+    uns_raw = scene_spec.get("unsuccessful_items") or scene_spec.get("unsuccessful")
+    uns_asms: List[AssembledMolecule] = []
+    uns_titles: List[str] = []
+    uns_subs: List[str] = []
+    uns_per_row = per_row
+    uns_hdr_lbl: Optional[str] = None
+    if uns_raw:
+        if isinstance(uns_raw, dict):
+            u_items = list(uns_raw.get("items", []))
+            uns_titles, uns_subs = _extract_nested_captions(
+                u_items,
+                list(uns_raw.get("titles", scene_spec.get("unsuccessful_titles", []))),
+                list(uns_raw.get("subtitles", scene_spec.get("unsuccessful_subtitles", []))),
+            )
+            uns_per_row = max(1, int(uns_raw.get("per_row", per_row)))
+            uns_hdr_lbl = uns_raw.get("label") or uns_raw.get("title")
+        else:
+            u_items = list(uns_raw)
+            uns_titles, uns_subs = _extract_nested_captions(
+                u_items,
+                list(scene_spec.get("unsuccessful_titles", [])),
+                list(scene_spec.get("unsuccessful_subtitles", [])),
+            )
+        if u_items:
+            _, uns_asms = _assemble_nested_mol_list(
+                u_items,
+                intent=intent,
+                style=style,
+                bundle=bundle,
+                prefix="uns_",
+            )
+            all_mols.extend(uns_asms)
+
+    # 4. Layout vertical flow
+    cur_y = top_max_y if top_asms or top_arrows or top_captions else 0.0
+    arrows.extend(top_arrows)
+    captions.extend(top_captions)
+
+    show_div = bool(scene_spec.get("show_divider", bool(top_spec_raw)))
+    div_idx_top: Optional[int] = None
+    if show_div:
+        cur_y += 0.55 * bond_len
+        div_lbl = scene_spec.get("divider_label")
+        if div_lbl:
+            captions.append({
+                "text": str(div_lbl),
+                "x": 0.0,
+                "y": cur_y + 0.65 * cap_sz,
+                "justification": "Center",
+                "color_idx": 3,
+                "face": 1,
+                "size": cap_sz,
+            })
+            cur_y += 1.15 * cap_sz
+        div_idx_top = len(dividers)
+        dividers.append({"p1": (-100.0, cur_y), "p2": (100.0, cur_y), "color_idx": 3, "line_width": 1.4})
+        cur_y += 0.65 * bond_len
+
+    # Main scope grid
+    all_mols.extend(asms)
+    titles = list(scene_spec.get("titles", []))
+    subtitles = list(scene_spec.get("subtitles", []))
+
+    can_inline_legend = (
+        leg_asm is not None
+        and bool(leg_spec.get("inline", True))
+        and (len(asms) % per_row != 0)
+    )
+    grid_res = _place_borderless_mol_grid(
+        asms,
+        titles,
+        subtitles,
+        per_row=per_row,
+        start_y=cur_y,
+        col_gap=col_gap,
+        row_gap=row_gap,
+        style=style,
+        bond_len=bond_len,
+        cap_sz=cap_sz,
+        captions_out=captions,
+        extra_slot_dims=(leg_box_w, leg_box_h) if can_inline_legend else None,
+    )
+    grid_w = grid_res["width"]
+    cur_y = grid_res["bottom_y"]
+
+    if leg_asm is not None:
+        all_mols.append(leg_asm)
+        slot_pt = grid_res.get("trailing_slot") if can_inline_legend else None
+        if slot_pt is not None and leg_box_w <= float(grid_res.get("cell_w", 0.0)) + 16.0:
+            bx0 = slot_pt[0] - 0.5 * leg_box_w
+            by0 = slot_pt[1] - 0.5 * leg_box_h
+        else:
+            cur_y += 0.45 * bond_len
+            bx0 = -0.5 * leg_box_w
+            by0 = cur_y
+            cur_y += leg_box_h
+        bx1 = bx0 + leg_box_w
+        by1 = by0 + leg_box_h
+        frames.append({
+            "kind": "rect",
+            "x0": bx0,
+            "y0": by0,
+            "x1": bx1,
+            "y1": by1,
+            "color_idx": 3,
+            "line_width": leg_lw,
+            "rect_type": "RoundEdge",
+            "corner_radius": 450,
+            "z_layer": 0,
+        })
+        if leg_label:
+            captions.append({
+                "text": leg_label,
+                "x": bx0 + 10.0,
+                "y": 0.5 * (by0 + by1) + 0.34 * cap_sz,
+                "justification": "Left",
+                "color_idx": 3,
+                "face": 1,
+                "size": cap_sz,
+            })
+        lb_now = leg_asm.bbox(pad=0.20 * bond_len)
+        mol_left = bx0 + 10.0 + (leg_lbl_w + 8.0 if leg_label else 0.0)
+        leg_asm.translate(mol_left - lb_now[0], 0.5 * (by0 + by1) - 0.5 * (lb_now[1] + lb_now[3]))
+
+    # Unsuccessful items section
+    uns_w = 0.0
+    div_idx_uns: Optional[int] = None
+    if uns_asms:
+        cur_y += 0.55 * bond_len
+        div_idx_uns = len(dividers)
+        dividers.append({
+            "p1": (-100.0, cur_y),
+            "p2": (100.0, cur_y),
+            "color_idx": 3,
+            "line_width": 1.0,
+            "line_type": "Dashed",
+        })
+        cur_y += 0.60 * bond_len
+        if uns_hdr_lbl:
+            captions.append({
+                "text": str(uns_hdr_lbl),
+                "x": 0.0,
+                "y": cur_y + 0.65 * cap_sz,
+                "justification": "Center",
+                "color_idx": 3,
+                "face": 1,
+                "size": cap_sz,
+            })
+            cur_y += 1.25 * cap_sz
+        uns_res = _place_borderless_mol_grid(
+            uns_asms,
+            uns_titles,
+            uns_subs,
+            per_row=uns_per_row,
+            start_y=cur_y,
+            col_gap=col_gap,
+            row_gap=row_gap,
+            style=style,
+            bond_len=bond_len,
+            cap_sz=cap_sz,
+            captions_out=captions,
+        )
+        uns_w = uns_res["width"]
+        cur_y = uns_res["bottom_y"]
+
+    # Bottom rule
+    show_bot = bool(scene_spec.get("show_bottom_rule", bool(top_spec_raw or uns_asms)))
+    div_idx_bot: Optional[int] = None
+    if show_bot:
+        cur_y += 0.45 * bond_len
+        div_idx_bot = len(dividers)
+        dividers.append({"p1": (-100.0, cur_y), "p2": (100.0, cur_y), "color_idx": 3, "line_width": 1.4})
+
+    # Stretch all full-width horizontal rules uniformly to actual content span
+    rule_w = max(top_w, grid_w, uns_w, leg_box_w, 240.0) + 16.0
+    x_left = -0.5 * rule_w
+    x_right = +0.5 * rule_w
+    for d_i in (div_idx_top, div_idx_uns, div_idx_bot):
+        if d_i is not None:
+            y_d = dividers[d_i]["p1"][1]
+            dividers[d_i]["p1"] = (x_left, y_d)
+            dividers[d_i]["p2"] = (x_right, y_d)
+
+    footnote = scene_spec.get("footnote")
+    if footnote:
+        fn_sz = max(10.0, cap_sz - 1.5)
+        captions.append({
+            "text": str(footnote),
+            "x": x_left + 4.0,
+            "y": cur_y + 1.25 * fn_sz,
+            "justification": "Left",
+            "color_idx": 3,
+            "size": fn_sz,
+        })
+
+    return AssembledScene(
+        style=style,
+        molecules=all_mols,
+        arrows=arrows,
+        captions=captions,
+        frames=frames,
+        dividers=dividers,
+    )
 
 
 def assemble_scene(
@@ -531,6 +1289,9 @@ def _assemble_scene_impl(
         return sc_res, next_fur, next_pyr
 
     def _finalize_scene(sc: AssembledScene) -> AssembledScene:
+        sc.meta["tight_canvas"] = bool(scene_spec.get("tight_canvas", style.get("tight_canvas", False)))
+        sc.meta["canvas_pad_pt"] = float(scene_spec.get("canvas_pad_pt", style.get("canvas_pad_pt", 14.0)))
+        sc.meta["has_slide_frame"] = bool(scene_spec.get("slide_frame"))
         if flatten_affiliated:
             _flatten_affiliated_molecules(sc)
         return sc
@@ -540,7 +1301,7 @@ def _assemble_scene_impl(
         _apply_annotations(sc_tc, list(intent.annotations or []), style, bond_len, label_size)
         _apply_slide_header(sc_tc, scene_spec.get("slide_header"), style, bond_len, label_size)
         _apply_slide_frame(sc_tc, scene_spec.get("slide_frame"), style, bond_len, label_size)
-        return sc_tc
+        return _finalize_scene(sc_tc)
 
     if kind == "divergent":
         stem_spec = dict(scene_spec.get("stem", {}))
@@ -578,7 +1339,7 @@ def _assemble_scene_impl(
         any_no_go = False
         for br in branches_spec:
             arr_sp = {**br, **(br.get("arrow") or {})} if isinstance(br.get("arrow"), dict) else br
-            if str(arr_sp.get("style", arr_sp.get("arrow_style", ""))).lower() == "no_go":
+            if _is_no_go_conn(arr_sp):
                 any_no_go = True
             for k_l in ("reagent", "condition"):
                 if arr_sp.get(k_l):
@@ -931,15 +1692,21 @@ def _assemble_scene_impl(
     if kind == "condition_optimization":
         tbl_cx = 0.0
         tbl_top_y = 0.0
+        rxn_w = 0.0
+        eff_table_spec = {**scene_spec, **(scene_spec.get("optimization_table") or {})}
+        is_three_line = str(eff_table_spec.get("table_style", style.get("default_table_style", "card"))).lower() == "three_line"
         if len(asms) > 0:
             row_res = _layout_reaction_row(asms, scene_spec, style, bond_len, label_size)
             arrows.extend(row_res["arrows"])
             captions.extend(row_res["captions"])
             min_rx = row_res["min_row_x"]
+            rxn_w = row_res["max_row_x"] - (min_rx if min_rx is not None else 0.0)
             tbl_cx = 0.5 * ((min_rx if min_rx is not None else 0.0) + row_res["max_row_x"])
-            tbl_top_y = row_res["max_row_y"] + 1.35 * bond_len
+            tbl_top_y = row_res["max_row_y"] + (0.90 if is_three_line else 1.35) * bond_len
+        if rxn_w > 0.0:
+            eff_table_spec["_reaction_width_pt"] = rxn_w
         tbl = _build_optimization_table(
-            scene_spec,
+            eff_table_spec,
             style=style,
             bond_len=bond_len,
             label_size=label_size,
@@ -989,9 +1756,38 @@ def _assemble_scene_impl(
         return _finalize_scene(scene)
 
     has_rxn_items = (kind == "reaction" and bool(scene_spec.get("items")))
+    has_scope_extras = (
+        kind == "scope_grid"
+        and any(
+            scene_spec.get(k)
+            for k in (
+                "top_reaction",
+                "header_reaction",
+                "legend",
+                "legend_box",
+                "unsuccessful_items",
+                "unsuccessful",
+                "show_divider",
+                "show_bottom_rule",
+            )
+        )
+    )
+    is_minimal_scope = (
+        kind == "scope_grid"
+        and (
+            str(scene_spec.get("scope_style", "")).lower() == "minimal_rule"
+            or (
+                scene_spec.get("scope_style") is None
+                and (
+                    str(style.get("default_scope_style", "")).lower() == "minimal_rule"
+                    or has_scope_extras
+                )
+            )
+        )
+    )
     if (
         kind == "single"
-        or (kind == "scope_grid" and len(asms) <= 1)
+        or (kind == "scope_grid" and len(asms) <= 1 and not has_scope_extras and not is_minimal_scope)
         or (kind not in ("reaction", "panel_grid", "scope_grid", "three_line_scope", "text_card", "divergent") and len(asms) <= 1 and not has_rxn_items)
     ):
         if len(asms) == 1:
@@ -1244,6 +2040,23 @@ def _assemble_scene_impl(
         _apply_slide_header(sc_pg, scene_spec.get("slide_header"), style, bond_len, label_size)
         _apply_slide_frame(sc_pg, scene_spec.get("slide_frame"), style, bond_len, label_size)
         return _finalize_scene(sc_pg)
+
+    if is_minimal_scope:
+        sc_sg = _layout_minimal_scope_grid(
+            asms,
+            scene_spec=scene_spec,
+            intent=intent,
+            style=style,
+            bundle=bundle,
+            bond_len=bond_len,
+            label_size=label_size,
+        )
+        _apply_annotations(sc_sg, list(intent.annotations or []), style, bond_len, label_size)
+        if scene_spec.get("card"):
+            _wrap_card_around_scene(sc_sg, scene_spec["card"], style, bond_len, label_size)
+        _apply_slide_header(sc_sg, scene_spec.get("slide_header"), style, bond_len, label_size)
+        _apply_slide_frame(sc_sg, scene_spec.get("slide_frame"), style, bond_len, label_size)
+        return _finalize_scene(sc_sg)
 
     per_row = max(1, int(scene_spec.get("per_row", 4)))
     col_gap = 2.4 * bond_len

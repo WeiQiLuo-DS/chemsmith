@@ -102,6 +102,7 @@ _STYLE_PACK_ENUM = [
     "standard_acs",
     "rsc",
     "angew",
+    "thesis_clean",
     "acs_1996",
     "angewandte_compact",
     "ppt_16_9",

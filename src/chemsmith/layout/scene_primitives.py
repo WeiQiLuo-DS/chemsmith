@@ -207,12 +207,19 @@ def make_no_go_slashes(
     head: Tuple[float, float],
     size: float = 6.5,
 ) -> List[Tuple[Tuple[float, float], Tuple[float, float]]]:
-    """Return two crossed 'X' line segments centered on an arrow midpoint."""
+    """Return two crossed 'X' line segments centered on an arrow midpoint in its local (ux, uy)/(nx, ny) frame."""
     mx = 0.5 * (tail[0] + head[0])
     my = 0.5 * (tail[1] + head[1])
+    dx, dy = head[0] - tail[0], head[1] - tail[1]
+    L = math.hypot(dx, dy)
+    if L > 1e-6:
+        ux, uy = dx / L, dy / L
+    else:
+        ux, uy = 1.0, 0.0
+    nx, ny = -uy, ux
     return [
-        ((mx - size, my - size), (mx + size, my + size)),
-        ((mx - size, my + size), (mx + size, my - size)),
+        ((mx - size * ux - size * nx, my - size * uy - size * ny), (mx + size * ux + size * nx, my + size * uy + size * ny)),
+        ((mx - size * ux + size * nx, my - size * uy + size * ny), (mx + size * ux - size * nx, my + size * uy - size * ny)),
     ]
 
 
@@ -1034,6 +1041,198 @@ def apply_annotations(
             continue
 
 
+def _resolve_col_align(col_align: Any, headers: List[str], n_cols: int) -> List[str]:
+    out = ["Center"] * n_cols
+    _map = {"left": "Left", "center": "Center", "right": "Right"}
+    if isinstance(col_align, (list, tuple)):
+        for i in range(min(n_cols, len(col_align))):
+            val = _map.get(str(col_align[i]).strip().lower())
+            if val:
+                out[i] = val
+    elif isinstance(col_align, dict):
+        for i in range(n_cols):
+            raw = col_align.get(i, col_align.get(str(i), col_align.get(headers[i])))
+            if raw is not None:
+                val = _map.get(str(raw).strip().lower())
+                if val:
+                    out[i] = val
+    return out
+
+
+def _build_three_line_optimization_table(
+    table_spec: Dict[str, Any],
+    *,
+    headers: List[str],
+    norm_rows: List[Tuple[List[str], bool, Any]],
+    n_cols: int,
+    style: Dict[str, Any],
+    bond_len: float,
+    label_size: float,
+    center_x: float,
+    top_y: float,
+) -> Dict[str, List[Dict[str, Any]]]:
+    """Academic pure B&W 3-line condition screening table (0 boxes/fills/vertical rules)."""
+    fg_col = _resolve_col("fg", style, default=3)
+    best_yield_col = _resolve_col(
+        table_spec.get("best_yield_color", table_spec.get("best_color", "thesis_yield_navy")),
+        style,
+        default=25,
+    )
+    cell_size = float(table_spec.get("cell_size", style.get("caption_size", max(12.0, label_size - 2.0))))
+    hdr_size = float(table_spec.get("header_size", cell_size))
+    title_size = float(table_spec.get("title_size", cell_size + 1.0))
+    show_title = bool(table_spec.get("show_title", False))
+    title = str(table_spec.get("title", "Condition Optimization"))
+    footnote = str(table_spec.get("footnote") or "")
+
+    yc_raw = table_spec.get("yield_col", n_cols - 1)
+    if isinstance(yc_raw, str):
+        yc_low = yc_raw.strip().lower()
+        y_col_idx = next((i for i, h in enumerate(headers) if h.strip().lower() == yc_low), n_cols - 1)
+    else:
+        y_col_idx = int(yc_raw)
+        if y_col_idx < 0:
+            y_col_idx = max(0, n_cols + y_col_idx)
+    y_col_idx = max(0, min(n_cols - 1, y_col_idx))
+
+    hl_yield_raw = list(table_spec.get("highlight_yield_rows", []))
+    hl_yield_ints = {int(x) for x in hl_yield_raw if isinstance(x, int) and not isinstance(x, bool)}
+    hl_yield_strs = {str(x).strip() for x in hl_yield_raw if isinstance(x, str)}
+
+    row_is_hl: List[bool] = []
+    for r_idx, (cells, is_hl, _) in enumerate(norm_rows):
+        entry_s = str(cells[0]).strip() if cells else ""
+        matched = bool(is_hl) or ((r_idx + 1) in hl_yield_ints) or (entry_s in hl_yield_strs)
+        row_is_hl.append(matched)
+
+    def _text_w(txt: Any, sz: float, fc: int = 0) -> float:
+        sp = parse_rich_text(txt, default_size=sz, default_face=fc, style=style)
+        return estimate_spans_width_height(sp, default_size=sz)[0]
+
+    nat_ws: List[float] = []
+    for c_i in range(n_cols):
+        hw = _text_w(headers[c_i], hdr_size, 1)
+        cw_max = max(
+            (_text_w(cells[c_i], cell_size, 1 if (row_is_hl[ri] and c_i == y_col_idx) else 0) for ri, (cells, _, _) in enumerate(norm_rows)),
+            default=0.0,
+        )
+        nat_ws.append(max(hw, cw_max, 26.0))
+
+    pad_each = 16.0
+    col_widths = [nw + pad_each for nw in nat_ws]
+    sum_w = sum(col_widths)
+    max_w = float(style.get("max_content_width_pt", 520.0))
+    rxn_w = float(table_spec.get("_reaction_width_pt", 0.0) or 0.0)
+
+    if table_spec.get("table_width_pt") is not None:
+        target_w = max(sum(nat_ws) + 8.0 * n_cols, float(table_spec["table_width_pt"]))
+    else:
+        desired_min = min(max_w, rxn_w) if rxn_w > 0.0 else min(max_w, 440.0)
+        target_w = min(max_w, max(sum_w, desired_min))
+
+    if target_w > sum_w + 1e-3:
+        extra = target_w - sum_w
+        weight_sum = sum(nat_ws) or float(n_cols)
+        col_widths = [cw + extra * (nw / weight_sum) for cw, nw in zip(col_widths, nat_ws)]
+    elif target_w < sum_w - 1e-3:
+        min_sum = sum(nat_ws) + 6.0 * n_cols
+        if target_w >= min_sum:
+            avail_pad = target_w - sum(nat_ws)
+            col_widths = [nw + avail_pad / float(n_cols) for nw in nat_ws]
+        else:
+            scale = target_w / max(sum_w, 1.0)
+            col_widths = [cw * scale for cw in col_widths]
+
+    total_w = sum(col_widths)
+    x0 = center_x - 0.5 * total_w
+    x1 = center_x + 0.5 * total_w
+
+    dividers: List[Dict[str, Any]] = []
+    captions: List[Dict[str, Any]] = []
+
+    cur_y = top_y
+    if show_title and title:
+        captions.append({
+            "text": f"**{title}**" if "**" not in title else title,
+            "x": center_x,
+            "y": cur_y + 0.85 * title_size,
+            "justification": "Center",
+            "color_idx": fg_col,
+            "face": 1,
+            "size": title_size,
+        })
+        cur_y += 1.45 * title_size
+
+    hdr_y0 = cur_y
+    header_h = 1.78 * hdr_size
+    hdr_y1 = hdr_y0 + header_h
+    hdr_base_y = hdr_y0 + 0.5 * header_h + 0.34 * hdr_size
+
+    dividers.append({"p1": (x0, hdr_y0), "p2": (x1, hdr_y0), "color_idx": fg_col, "line_width": 1.6})
+    dividers.append({"p1": (x0, hdr_y1), "p2": (x1, hdr_y1), "color_idx": fg_col, "line_width": 1.0})
+
+    col_bounds: List[Tuple[float, float]] = []
+    acc_x = x0
+    for cw in col_widths:
+        col_bounds.append((acc_x, acc_x + cw))
+        acc_x += cw
+
+    for (cx0, cx1), htxt in zip(col_bounds, headers):
+        if htxt:
+            captions.append({
+                "text": htxt,
+                "x": 0.5 * (cx0 + cx1),
+                "y": hdr_base_y,
+                "justification": "Center",
+                "color_idx": fg_col,
+                "face": 1,
+                "size": hdr_size,
+            })
+
+    aligns = _resolve_col_align(table_spec.get("col_align"), headers, n_cols)
+    row_h = 1.72 * cell_size
+    pad_top_rows = 0.22 * cell_size
+    pad_bot_rows = 0.28 * cell_size
+    for r_idx, (cells, _, _) in enumerate(norm_rows):
+        ry = hdr_y1 + pad_top_rows + (r_idx + 0.5) * row_h + 0.32 * cell_size
+        is_best_row = row_is_hl[r_idx]
+        for c_i, ((cx0, cx1), vtxt, j_str) in enumerate(zip(col_bounds, cells, aligns)):
+            if not vtxt:
+                continue
+            if j_str == "Left":
+                tx_c = cx0 + 6.0
+            elif j_str == "Right":
+                tx_c = cx1 - 6.0
+            else:
+                tx_c = 0.5 * (cx0 + cx1)
+            is_best_cell = is_best_row and (c_i == y_col_idx)
+            captions.append({
+                "text": str(vtxt),
+                "x": tx_c,
+                "y": ry,
+                "justification": j_str,
+                "color_idx": best_yield_col if is_best_cell else fg_col,
+                "face": 1 if is_best_cell else 0,
+                "size": cell_size,
+            })
+
+    body_bot_y = hdr_y1 + pad_top_rows + max(1, len(norm_rows)) * row_h + pad_bot_rows
+    dividers.append({"p1": (x0, body_bot_y), "p2": (x1, body_bot_y), "color_idx": fg_col, "line_width": 1.6})
+
+    if footnote:
+        fn_size = max(10.0, cell_size - 1.5)
+        captions.append({
+            "text": footnote,
+            "x": x0 + 4.0,
+            "y": body_bot_y + 1.20 * fn_size,
+            "justification": "Left",
+            "color_idx": fg_col,
+            "size": fn_size,
+        })
+
+    return {"frames": [], "dividers": dividers, "captions": captions}
+
+
 def build_optimization_table(
     table_spec: Dict[str, Any],
     *,
@@ -1043,7 +1242,7 @@ def build_optimization_table(
     center_x: float = 0.0,
     top_y: float = 0.0,
 ) -> Dict[str, List[Dict[str, Any]]]:
-    """Construct native CDXML Condition Optimization table primitives (frame, header bar, divider, cells)."""
+    """Construct native CDXML Condition Optimization table primitives (3-line or card style)."""
     title = str(table_spec.get("title", "Condition Optimization"))
     headers = [
         str(h)
@@ -1080,6 +1279,20 @@ def build_optimization_table(
     for cells, _, _ in norm_rows:
         while len(cells) < n_cols:
             cells.append("")
+
+    table_style = str(table_spec.get("table_style", style.get("default_table_style", "card"))).lower()
+    if table_style == "three_line":
+        return _build_three_line_optimization_table(
+            table_spec,
+            headers=headers,
+            norm_rows=norm_rows,
+            n_cols=n_cols,
+            style=style,
+            bond_len=bond_len,
+            label_size=label_size,
+            center_x=center_x,
+            top_y=top_y,
+        )
 
     default_split = 2 if n_cols <= 3 else 1
     columns_split = 2 if int(table_spec.get("columns_split", default_split)) >= 2 and len(norm_rows) >= 2 else 1
@@ -1914,21 +2127,32 @@ def layout_catalytic_cycle(
     n_cyc = len(node_entries)
     if n_cyc < 2:
         return {"arrows": [], "captions": [], "frames": [], "dividers": []}
+    is_clean_arc = (
+        str(scene_spec.get("cycle_style", "")).lower() == "clean_arc"
+        or (
+            str(style.get("name", "")).lower() == "thesis_clean"
+            and str(scene_spec.get("cycle_style", "")).lower() != "poster"
+        )
+    )
+    arc_clearance = 10.0 if is_clean_arc else 14.0
+    min_sweep_gap = 16.0 if is_clean_arc else 22.0
+    default_lw = float(style.get("line_width", 1.59)) if is_clean_arc else 1.5
     diags = [math.hypot(ne["bbox"][2] - ne["bbox"][0], ne["bbox"][3] - ne["bbox"][1]) for ne in node_entries]
     clockwise = bool(scene_spec.get("clockwise", True))
 
     r_req = float(scene_spec.get("radius_bl", 0.0)) * bond_len
     if r_req <= 1e-3:
-        r_req = 4.2 * bond_len
+        r_req = (3.2 if is_clean_arc else 4.2) * bond_len
         for k in range(n_cyc):
             kn = (k + 1) % n_cyc
             da = abs((angles_deg[kn] - angles_deg[k]) % 360.0)
             da = min(da, 360.0 - da)
             sin_half = max(0.18, math.sin(math.radians(0.5 * da)))
-            needed = (0.5 * (diags[k] + diags[kn]) + 2.6 * bond_len) / (2.0 * sin_half)
+            pad_diag = (1.7 if is_clean_arc else 2.6) * bond_len
+            needed = (0.5 * (diags[k] + diags[kn]) + pad_diag) / (2.0 * sin_half)
             r_req = max(r_req, needed)
 
-    # Dynamically grow r_req until every step arc clears both endpoint boxes (+14 pt) by >= 22 deg
+    # Dynamically grow r_req until every step arc clears both endpoint boxes
     for _ in range(40):
         all_ok = True
         for k in range(n_cyc):
@@ -1944,11 +2168,11 @@ def layout_catalytic_cycle(
             w1_r, h1_r = b1_r[2] - b1_r[0], b1_r[3] - b1_r[1]
             cx0_r, cy0_r = r_req * math.cos(math.radians(a0)), r_req * math.sin(math.radians(a0))
             cx1_r, cy1_r = r_req * math.cos(math.radians(a1)), r_req * math.sin(math.radians(a1))
-            ccw0, cw0 = _ray_box_exit_angles(cx0_r, cy0_r, w0_r, h0_r, r_req, clearance=14.0)
-            ccw1, cw1 = _ray_box_exit_angles(cx1_r, cy1_r, w1_r, h1_r, r_req, clearance=14.0)
+            ccw0, cw0 = _ray_box_exit_angles(cx0_r, cy0_r, w0_r, h0_r, r_req, clearance=arc_clearance)
+            ccw1, cw1 = _ray_box_exit_angles(cx1_r, cy1_r, w1_r, h1_r, r_req, clearance=arc_clearance)
             pad_a0 = cw0 if clockwise else ccw0
             pad_a1 = ccw1 if clockwise else cw1
-            if pad_a0 + pad_a1 + 22.0 > sweep:
+            if pad_a0 + pad_a1 + min_sweep_gap > sweep:
                 all_ok = False
                 break
         if all_ok:
@@ -1983,13 +2207,14 @@ def layout_catalytic_cycle(
         else:
             sp_d = ne["spec"]
             tsz = float(sp_d.get("size", label_size + 0.5))
-            tcol = _resolve_col(sp_d.get("color", "section_navy"), style, default=13)
+            def_node_col = "fg" if is_clean_arc else "section_navy"
+            tcol = _resolve_col(sp_d.get("color", def_node_col), style, default=3 if is_clean_arc else 13)
             bw = b[2] - b[0]
             bh = b[3] - b[1]
             bx0, by0, bx1, by1 = cx_m - 0.5 * bw, cy_m - 0.5 * bh, cx_m + 0.5 * bw, cy_m + 0.5 * bh
             node_bboxes.append((bx0, by0, bx1, by1))
             if sp_d.get("box"):
-                if sp_d.get("bg_color"):
+                if sp_d.get("bg_color") and not is_clean_arc:
                     frames.append({
                         "kind": "rect",
                         "x0": bx0, "y0": by0, "x1": bx1, "y1": by1,
@@ -2003,11 +2228,11 @@ def layout_catalytic_cycle(
                 frames.append({
                     "kind": "rect",
                     "x0": bx0, "y0": by0, "x1": bx1, "y1": by1,
-                    "color_idx": _resolve_col(sp_d.get("box_color", sp_d.get("color", "frame_slate")), style, default=14),
-                    "line_width": 1.4,
+                    "color_idx": _resolve_col(sp_d.get("box_color", sp_d.get("color", "fg" if is_clean_arc else "frame_slate")), style, default=3 if is_clean_arc else 14),
+                    "line_width": 1.0 if is_clean_arc else 1.4,
                     "z_layer": 0,
                     "rect_type": "RoundEdge",
-                    "corner_radius": 500,
+                    "corner_radius": 450 if is_clean_arc else 500,
                 })
             sub_y_off = -0.35 * label_size if sp_d.get("subtitle") else 0.0
             captions.append({
@@ -2043,8 +2268,8 @@ def layout_catalytic_cycle(
         step_spec = steps[k] if k < len(steps) else {}
         acol = _resolve_col(step_spec.get("color", "fg"), style, default=3)
 
-        ccw0, cw0 = _ray_box_exit_angles(c0[0], c0[1], b0[2] - b0[0], b0[3] - b0[1], r_req, clearance=14.0)
-        ccw1, cw1 = _ray_box_exit_angles(c1[0], c1[1], b1[2] - b1[0], b1[3] - b1[1], r_req, clearance=14.0)
+        ccw0, cw0 = _ray_box_exit_angles(c0[0], c0[1], b0[2] - b0[0], b0[3] - b0[1], r_req, clearance=arc_clearance)
+        ccw1, cw1 = _ray_box_exit_angles(c1[0], c1[1], b1[2] - b1[0], b1[3] - b1[1], r_req, clearance=arc_clearance)
 
         if clockwise:
             sweep = (a1 - a0) % 360.0
@@ -2076,7 +2301,7 @@ def layout_catalytic_cycle(
             "color_idx": acol,
             "head_type": "Full",
             "line_type": "Dashed" if step_spec.get("dashed") else "",
-            "line_width": float(step_spec.get("line_width", 1.5)),
+            "line_width": float(step_spec.get("line_width", default_lw)),
             "head_size": int(step_spec.get("head_size", 950)),
         })
 
@@ -2126,8 +2351,8 @@ def layout_catalytic_cycle(
         # Forward tangent along cycle direction
         t_hat = (-math.sin(kiss_r) * cw_sgn, math.cos(kiss_r) * cw_sgn)
         kiss_pt = (r_io * r_hat[0], r_io * r_hat[1])
-        ext_rad = float(io_sp.get("offset_bl") or 2.2) * bond_len
-        ext_tan = 1.75 * bond_len
+        ext_rad = float(io_sp.get("offset_bl") or (1.65 if is_clean_arc else 2.2)) * bond_len
+        ext_tan = (1.35 if is_clean_arc else 1.75) * bond_len
         if io_kind == "in":
             ext_pt = (kiss_pt[0] + r_hat[0] * ext_rad - t_hat[0] * ext_tan, kiss_pt[1] + r_hat[1] * ext_rad - t_hat[1] * ext_tan)
             p_tail, p_head = ext_pt, kiss_pt
@@ -2138,7 +2363,7 @@ def layout_catalytic_cycle(
             curv_io = -0.26 * cw_sgn
 
         arr_io, apex_io, out_io = build_curved_arrow_spec(
-            p_tail, p_head, curvature=curv_io, color_idx=io_col, line_width=1.45, head_size=880
+            p_tail, p_head, curvature=curv_io, color_idx=io_col, line_width=default_lw if is_clean_arc else 1.45, head_size=880
         )
         arrows.append(arr_io)
 
@@ -2202,7 +2427,7 @@ def layout_catalytic_cycle(
             "x": 0.0,
             "y": 0.35 * c_sz - 0.5 * (n_lines - 1) * line_h,
             "justification": "Center",
-            "color_idx": _resolve_col(scene_spec.get("center_color", "section_navy"), style, default=13),
+            "color_idx": _resolve_col(scene_spec.get("center_color", "fg" if is_clean_arc else "section_navy"), style, default=3 if is_clean_arc else 13),
             "face": 1,
             "size": c_sz,
         })

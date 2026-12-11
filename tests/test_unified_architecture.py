@@ -228,7 +228,7 @@ class TestUnifiedArchitecture(unittest.TestCase):
             self.assertTrue(p.exists(), f"missing doc: {rel}")
             text = p.read_text(encoding="utf-8")
             self.assertGreater(len(text.strip()), 200, f"empty doc: {rel}")
-            self.assertIn("https://github.com/WeiQiLuo-DS/chemsmith", text, f"missing GitHub URL in {rel}")
+            self.assertIn("https://github.com/WeiQiLuo-HIAS/chemsmith", text, f"missing GitHub URL in {rel}")
             self.assertIsNone(re.search(r"pip install -e \.(?!\[all\])", text), f"bare pip install -e . in {rel}")
             self.assertNotIn("#egg=chemsmith[all]", text, f"deprecated egg fragment in {rel}")
             for line in text.splitlines():
@@ -240,8 +240,17 @@ class TestUnifiedArchitecture(unittest.TestCase):
 
         readme = (ROOT / "README.md").read_text(encoding="utf-8")
         readme_en = (ROOT / "README_EN.md").read_text(encoding="utf-8")
+        skill_doc = (ROOT / "SKILL.md").read_text(encoding="utf-8")
         self.assertIn("AI_SETUP.md", readme)
         self.assertIn("SKILL.md", readme)
+        self.assertIn("thesis_clean", readme)
+        self.assertIn("thesis_clean", readme_en)
+        self.assertIn("thesis_clean", skill_doc)
+        self.assertIn("dsh-exoskeleton", readme)
+        self.assertIn("dsh-exoskeleton", readme_en)
+        legacy_name = "lu" + "ban"
+        self.assertNotIn(legacy_name, readme.lower())
+        self.assertNotIn(legacy_name, readme_en.lower())
         for rel in ("README.md", "README_EN.md", "AI_SETUP.md"):
             doc_txt = (ROOT / rel).read_text(encoding="utf-8")
             for forbidden_prompt in ("CHEMSMITH_AGENT_ONBOARDING", "人类读者不用点开", "强制规则", "严禁", "完整接管"):
@@ -257,7 +266,7 @@ class TestUnifiedArchitecture(unittest.TestCase):
         pkg_meta = json.loads((ROOT / "dsh-bundle" / "package.json").read_text(encoding="utf-8"))
         self.assertEqual(ver_match.group(1), chemsmith.__version__)
         self.assertEqual(pkg_meta["version"], chemsmith.__version__)
-        self.assertEqual(chemsmith.__version__, "0.2.0")
+        self.assertEqual(chemsmith.__version__, "0.3.0")
         changelog_txt = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
         self.assertIn(f"## [{chemsmith.__version__}]", changelog_txt)
 
@@ -331,7 +340,7 @@ class TestUnifiedArchitecture(unittest.TestCase):
             web_dir.mkdir(parents=True, exist_ok=True)
 
             (desktop_dir / "cordis.patch.yml").write_text(
-                "- insert:\n    - id: dsh-luban\n      name: dsh-luban\n",
+                "- insert:\n    - id: dsh-exoskeleton\n      name: dsh-exoskeleton\n",
                 encoding="utf-8",
             )
             (web_dir / "cordis.patch.yml").write_text("[]\n", encoding="utf-8")
@@ -374,6 +383,7 @@ class TestUnifiedArchitecture(unittest.TestCase):
             )
             self.assertTrue((dsh_home / "chemsmith" / "examples" / "09_halogen_migration.yml").is_file())
             self.assertTrue((dsh_home / "chemsmith" / "uninstall.ps1").is_file())
+            self.assertFalse((dsh_home / "workbench-v2").exists())
 
             for pdir in (desktop_dir, web_dir):
                 raw_patch = (pdir / "cordis.patch.yml").read_text(encoding="utf-8")
@@ -390,7 +400,7 @@ class TestUnifiedArchitecture(unittest.TestCase):
                 self.assertEqual(len(chem_rows), 1)
                 self.assertEqual(Path(chem_rows[0]["config"]["command"]).resolve(), Path(sys.executable).resolve())
 
-            self.assertIn("dsh-luban", (desktop_dir / "cordis.patch.yml").read_text(encoding="utf-8"))
+            self.assertIn("dsh-exoskeleton", (desktop_dir / "cordis.patch.yml").read_text(encoding="utf-8"))
 
             un_res = subprocess.run(
                 [
@@ -413,9 +423,61 @@ class TestUnifiedArchitecture(unittest.TestCase):
             self.assertFalse((dsh_home / "skills" / "chemsmith").exists())
             self.assertFalse((dsh_home / "chemsmith").exists())
             desktop_after = (desktop_dir / "cordis.patch.yml").read_text(encoding="utf-8")
-            self.assertIn("dsh-luban", desktop_after)
+            self.assertIn("dsh-exoskeleton", desktop_after)
             self.assertNotIn("chemsmith", desktop_after)
             self.assertEqual((web_dir / "cordis.patch.yml").read_text(encoding="utf-8").strip(), "[]")
+
+            # (b) When workbench-v2 already exists, install.ps1 installs chemsmith.mjs and uninstall.ps1 removes it
+            exo_dir = dsh_home / "workbench-v2"
+            exo_dir.mkdir(parents=True, exist_ok=True)
+            res_exo = subprocess.run(
+                [
+                    ps_exe,
+                    "-NoProfile",
+                    "-ExecutionPolicy",
+                    "Bypass",
+                    "-File",
+                    str(ROOT / "install.ps1"),
+                    "-DshHome",
+                    str(dsh_home),
+                    "-PythonExe",
+                    sys.executable,
+                    "-SkipPip",
+                ],
+                cwd=str(ROOT),
+                env=env,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+            )
+            self.assertEqual(res_exo.returncode, 0, f"install.ps1 with workbench-v2 failed:\n{res_exo.stdout}\n{res_exo.stderr}")
+            installed_mjs = exo_dir / "parts" / "chemsmith.mjs"
+            self.assertTrue(installed_mjs.is_file())
+            self.assertEqual(
+                installed_mjs.read_bytes(),
+                (ROOT / "dsh-bundle" / "chemsmith-exoskeleton.mjs").read_bytes(),
+            )
+
+            un_exo = subprocess.run(
+                [
+                    ps_exe,
+                    "-NoProfile",
+                    "-ExecutionPolicy",
+                    "Bypass",
+                    "-File",
+                    str(dsh_home / "chemsmith" / "uninstall.ps1"),
+                    "-DshHome",
+                    str(dsh_home),
+                ],
+                cwd=str(ROOT),
+                env=env,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+            )
+            self.assertEqual(un_exo.returncode, 0, f"uninstall.ps1 with workbench-v2 failed:\n{un_exo.stdout}\n{un_exo.stderr}")
+            self.assertFalse(installed_mjs.exists())
+            self.assertTrue(exo_dir.is_dir())
 
 
 if __name__ == "__main__":

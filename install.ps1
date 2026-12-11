@@ -175,6 +175,15 @@ New-Item -ItemType Directory -Force -Path $SkillDir | Out-Null
 Copy-Item -Force (Join-Path $RepoRoot "SKILL.md") (Join-Path $SkillDir "SKILL.md")
 Copy-Item -Force (Join-Path $RepoRoot "AI_SETUP.md") (Join-Path $SkillDir "AI_SETUP.md")
 
+$ExoBridgeSrc = Join-Segments $RepoRoot @("dsh-bundle", "chemsmith-exoskeleton.mjs")
+$ExoRoot = Join-Path $DshHome "workbench-v2"
+if ((Test-Path -Path $ExoRoot -PathType Container) -and (Test-Path -Path $ExoBridgeSrc -PathType Leaf)) {
+    $ExoPartsDir = Join-Path $ExoRoot "parts"
+    New-Item -ItemType Directory -Force -Path $ExoPartsDir | Out-Null
+    Copy-Item -Force $ExoBridgeSrc (Join-Path $ExoPartsDir "chemsmith.mjs")
+    Write-Output "[chemsmith] Installed workbench-v2 bridge at: $(Join-Path $ExoPartsDir 'chemsmith.mjs')"
+}
+
 $ExamplesDst = Join-Path $InstallRoot "examples"
 if (Test-Path (Join-Path $RepoRoot "examples")) {
     New-Item -ItemType Directory -Force -Path $ExamplesDst | Out-Null

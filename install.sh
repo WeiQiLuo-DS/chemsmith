@@ -104,6 +104,15 @@ mkdir -p "$SKILL_DIR"
 cp "$REPO_ROOT/SKILL.md" "$SKILL_DIR/SKILL.md"
 cp "$REPO_ROOT/AI_SETUP.md" "$SKILL_DIR/AI_SETUP.md"
 
+EXO_BRIDGE_SRC="$REPO_ROOT/dsh-bundle/chemsmith-exoskeleton.mjs"
+EXO_ROOT="$DSH_HOME_VAL/workbench-v2"
+if [ -d "$EXO_ROOT" ] && [ -f "$EXO_BRIDGE_SRC" ]; then
+  EXO_PARTS_DIR="$EXO_ROOT/parts"
+  mkdir -p "$EXO_PARTS_DIR"
+  cp "$EXO_BRIDGE_SRC" "$EXO_PARTS_DIR/chemsmith.mjs"
+  echo "[chemsmith] Installed workbench-v2 bridge at: $EXO_PARTS_DIR/chemsmith.mjs"
+fi
+
 if [ -d "$REPO_ROOT/examples" ]; then
   mkdir -p "$INSTALL_ROOT/examples"
   cp -R "$REPO_ROOT/examples/." "$INSTALL_ROOT/examples/"

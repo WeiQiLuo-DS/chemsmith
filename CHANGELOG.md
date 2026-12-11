@@ -4,6 +4,21 @@ All notable changes to **ChemSmith** are documented in this file.
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-10
+
+### Added
+- **`thesis_clean` Academic Manuscript & Thesis Layout Suite (`styles.json`, `cdxml_writer.py`, `scene_layout.py`, `scene_primitives.py`)**:
+  - Added the `thesis_clean` style preset (with `academic_thesis` and `manuscript_clean` aliases) featuring tight Word-width canvas cropping (`tight_canvas: true`, `DrawingSpace="pages"`, `max_content_width_pt: 520.0`, no `540x720` poster floor), pure Arial `<fonttable>` (zero `Times New Roman`), `ChainAngle="120"`, `LabelFace="96"`, `CaptionSize="12.0"`, and `suppress_spot_halos: true` (overridable per scene via `allow_halos: true`).
+  - Added pure B&W 3-line `condition_optimization` tables (`table_style="three_line"`) with zero box/fill rectangles, three horizontal `fg` rules (`1.60` / `1.00` / `1.60`), `#004080` (`thesis_yield_navy`) bold highlight restricted to the optimal yield cell (`highlight_yield_rows`, `yield_col`, `best_yield_color`), and left-aligned footnotes.
+  - Added multi-row wrapped `reaction` routes (`steps`, `wrap_after`, `max_width_pt`, `continuation_arrow`) with `ring_center` row alignment and `failed=True` / `arrow_style="no_go"` emitting DTD `NoGo="Cross"` directly on `<arrow>` (roundtripped to `VLine` cross strokes in `cdxml_to_vector_doc`).
+  - Added minimalist `scope_grid` (`scope_style="minimal_rule"`) supporting `top_reaction` / `header_reaction`, `show_divider`, borderless `per_row` grids, rounded `legend` / `legend_box` with `[*]` wavy scission bar (safely skipped by closed-shell Gate 1), dashed separator + `unsuccessful_items`, and left-aligned `footnote`.
+  - Added compact `catalytic_cycle` mode (`cycle_style="clean_arc"`) with analytical circular-arc SVG `<path d="... A ...">` emission, tangent-trimmed arrowheads (`compute_circular_arc_draw`), and Gate 2 `<arrow AngularSize=...>` `arc_radius_inconsistent` and `arc_label_overlap` verification checks.
+- **Optional `dsh-exoskeleton` (`workbench-v2`) Drop-In Bridge (`dsh-bundle/chemsmith-exoskeleton.mjs`, `install.ps1`, `install.sh`, `uninstall.ps1`, `uninstall.sh`)**:
+  - Added `dsh-bundle/chemsmith-exoskeleton.mjs` registering the `worker.chem` role, role tool grants, and `wb_chem_verify` (dual-gate CDXML verification, multimodal PNG inspection, and `/preview` lightbox registration).
+  - Updated `install.ps1` / `install.sh` to conditionally mount `workbench-v2/parts/chemsmith.mjs` only when `~/.dsh/workbench-v2` already exists (without creating it otherwise), and updated `uninstall.ps1` / `uninstall.sh` to remove it cleanly.
+- **Expanded Tests (`tests/test_thesis_clean_and_exoskeleton.py`, `tests/test_unified_architecture.py`)**:
+  - Added unit tests covering `thesis_clean` tight canvas & halo suppression, 3-line screening tables, multi-row wrapped reactions + `NoGo="Cross"` roundtrip, minimalist `scope_grid` with `[*]` legend + unsuccessful row, `clean_arc` catalytic cycles + Gate 2 arc checks, and conditional `workbench-v2` install/uninstall.
+
 ## [0.2.0] - 2026-12-10
 
 ### Added

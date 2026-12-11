@@ -56,11 +56,14 @@ def scene_to_cdxml_text(scene: AssembledScene) -> str:
     style = scene.style
     bond_len = float(style.get("bond_length", 25.2))
     label_size = float(style.get("label_size", 14.0))
+    caption_size = float(style.get("caption_size", label_size))
     line_width = float(style.get("line_width", 1.59))
     bold_width = float(style.get("bold_width", 3.66))
     bond_spacing = float(style.get("bond_spacing", 16))
     hash_spacing = float(style.get("hash_spacing", 5.05))
     margin_width = float(style.get("margin_width", 2.01))
+    chain_angle = float(style.get("chain_angle", 120))
+    label_face = int(style.get("label_face", 96))
     label_font_id = int(style.get("label_font_id", 3))
     label_font_name = str(style.get("label_font_name", "Arial"))
     symbol_font_id = int(style.get("symbol_font_id", 7))
@@ -69,12 +72,28 @@ def scene_to_cdxml_text(scene: AssembledScene) -> str:
     colors_dict: Dict[str, str] = style.get("colors", {"bg": "#FFFFFF", "fg": "#000000"})
     cidx_map: Dict[str, int] = style.get("color_indices", {"bg": 2, "fg": 3})
 
-    # Compute overall bounding box + shift everything into comfortable positive page coordinates (margin 60pt)
-    min_x, min_y, max_x, max_y = scene_bbox(scene, style, pad=24.0)
-    shift_x = 60.0 - min_x
-    shift_y = 60.0 - min_y
-    page_w = max(540.0, (max_x - min_x) + 120.0)
-    page_h = max(720.0, (max_y - min_y) + 120.0)
+    scene_meta = getattr(scene, "meta", {}) or {}
+    has_slide_frame = bool(scene_meta.get("has_slide_frame"))
+    tight_canvas = bool(scene_meta.get("tight_canvas", style.get("tight_canvas", False))) and not has_slide_frame
+    if tight_canvas:
+        min_x, min_y, max_x, max_y = scene_bbox(scene, style, pad=0.0)
+        pad_pt = float(scene_meta.get("canvas_pad_pt", style.get("canvas_pad_pt", 14.0)))
+        pad_m = max(6.0, pad_pt - 6.0)
+        shift_x = pad_m - min_x
+        shift_y = pad_m - min_y
+        page_w = max(80.0, (max_x - min_x) + 2.0 * pad_m)
+        page_h = max(60.0, (max_y - min_y) + 2.0 * pad_m)
+        cdxml_bbox = f"0.00 0.00 {_format_num(page_w)} {_format_num(page_h)}"
+        drawing_space = "pages"
+    else:
+        # Compute overall bounding box + shift everything into comfortable positive page coordinates (margin 60pt)
+        min_x, min_y, max_x, max_y = scene_bbox(scene, style, pad=24.0)
+        shift_x = 60.0 - min_x
+        shift_y = 60.0 - min_y
+        page_w = max(540.0, (max_x - min_x) + 120.0)
+        page_h = max(720.0, (max_y - min_y) + 120.0)
+        cdxml_bbox = f"{_format_num(40)} {_format_num(40)} {_format_num(page_w - 40)} {_format_num(page_h - 40)}"
+        drawing_space = "poster"
 
     def sx(x: float) -> str:
         return _format_num(x + shift_x)
@@ -89,12 +108,13 @@ def scene_to_cdxml_text(scene: AssembledScene) -> str:
         (
             f'<CDXML CreationProgram="chemsmith" '
             f'BondLength="{bond_len:.2f}" '
-            f'LabelFont="{label_font_id}" LabelSize="{label_size:.1f}" '
-            f'CaptionFont="{label_font_id}" CaptionSize="{label_size:.1f}" '
+            f'LabelFont="{label_font_id}" LabelSize="{label_size:.1f}" LabelFace="{label_face}" '
+            f'CaptionFont="{label_font_id}" CaptionSize="{caption_size:.1f}" '
             f'LineWidth="{line_width:.2f}" BoldWidth="{bold_width:.2f}" '
             f'BondSpacing="{bond_spacing:g}" HashSpacing="{hash_spacing:.2f}" MarginWidth="{margin_width:.2f}" '
+            f'ChainAngle="{chain_angle:g}" '
             f'color="3" bgcolor="2" '
-            f'BoundingBox="{_format_num(40)} {_format_num(40)} {_format_num(page_w - 40)} {_format_num(page_h - 40)}">'
+            f'BoundingBox="{cdxml_bbox}">'
         ),
         "<colortable>",
     ]
@@ -109,12 +129,11 @@ def scene_to_cdxml_text(scene: AssembledScene) -> str:
     lines.extend([
         "<fonttable>",
         f'  <font id="{label_font_id}" charset="iso-8859-1" name="{escape(label_font_name)}"/>',
-        '  <font id="4" charset="iso-8859-1" name="Times New Roman"/>',
         f'  <font id="{symbol_font_id}" charset="x-mac-roman" name="{escape(symbol_font_name)}"/>',
         "</fonttable>",
         f'<page id="{idg.next_id()}" BoundingBox="0 0 {_format_num(page_w)} {_format_num(page_h)}" '
         f'Width="{_format_num(page_w)}" Height="{_format_num(page_h)}" '
-        f'HeaderPosition="36" FooterPosition="36" DrawingSpace="poster">',
+        f'HeaderPosition="36" FooterPosition="36" DrawingSpace="{drawing_space}">',
     ])
 
     # Emit outer frame first (lowest Z), then panel dividers, then white banner pill (higher Z than border!)
@@ -570,17 +589,13 @@ def scene_to_cdxml_text(scene: AssembledScene) -> str:
                 f' MinorAxisEnd3D="{sx(nx_a)} {sy(my_mn)} 0"'
                 f' AngularSize="{float(arr["angular_size"]):.2f}"'
             )
+        nogo_val = arr.get("no_go") or ("Cross" if arr.get("slash_lines") else "")
+        nogo_attr = f' NoGo="{escape(str(nogo_val))}"' if nogo_val else ""
         lines.append(
             f'  <arrow id="{idg.next_id()}" Z="{idg.next_z()}" '
             f'Tail3D="{sx(tx)} {sy(ty)} 0" Head3D="{sx(hx)} {sy(hy)} 0"{curve_attrs}'
-            f'{ht_attr}{tt_attr} ArrowheadType="{astyle}" HeadSize="{hsize}"{sp_attr}{lt_attr}{lw_attr} color="{acol}"/>'
+            f'{ht_attr}{tt_attr} ArrowheadType="{astyle}" HeadSize="{hsize}"{sp_attr}{lt_attr}{lw_attr}{nogo_attr} color="{acol}"/>'
         )
-        for sp1, sp2 in arr.get("slash_lines", []):
-            lines.append(
-                f'  <graphic id="{idg.next_id()}" Z="{idg.next_z()}" GraphicType="Line" '
-                f'BoundingBox="{sx(sp1[0])} {sy(sp1[1])} {sx(sp2[0])} {sy(sp2[1])}" '
-                f'color="{acol}" LineWidth="1.80"/>'
-            )
     for cap in scene.captions:
         just = cap.get("justification", "Center")
         ccol = int(cap.get("color_idx", 3))

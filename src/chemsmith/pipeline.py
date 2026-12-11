@@ -118,10 +118,11 @@ def draw_from_ir(
     cdxml_path = write_cdxml(scene, out_cdxml)
 
     gate1_results: List[Dict[str, Any]] = []
-    if len(scene.molecules) == 0:
+    verifiable_mols = [m for m in scene.molecules if not getattr(m, "skip_identity_gate", False)]
+    if len(verifiable_mols) == 0:
         gate1_results = []
-    elif len(scene.molecules) == 1:
-        m0 = scene.molecules[0]
+    elif len(verifiable_mols) == 1 and len(scene.molecules) == 1:
+        m0 = verifiable_mols[0]
         bsi0 = m0.ball_stitch_info or {}
         has_hidden = bool(bsi0.get("hidden_legends")) and any(
             not b.get("has_inline_legend", True) for b in bsi0.get("balls", [])
@@ -138,7 +139,7 @@ def draw_from_ir(
             finally:
                 tmp_p.unlink(missing_ok=True)
     else:
-        for m_asm in scene.molecules:
+        for m_asm in verifiable_mols:
             sub_scene = AssembledScene(style=scene.style, molecules=[_mol_with_temp_legends(m_asm)])
             with tempfile.NamedTemporaryFile(suffix=".cdxml", delete=False) as tf:
                 tmp_p = Path(tf.name)

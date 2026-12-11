@@ -53,6 +53,11 @@ if [ -d "$SKILL_DIR" ]; then
   rm -rf "$SKILL_DIR"
   echo "[chemsmith] Removed $SKILL_DIR"
 fi
+EXO_BRIDGE_DST="$DSH_HOME_VAL/workbench-v2/parts/chemsmith.mjs"
+if [ -f "$EXO_BRIDGE_DST" ]; then
+  rm -f "$EXO_BRIDGE_DST"
+  echo "[chemsmith] Removed $EXO_BRIDGE_DST"
+fi
 if [ -d "$INSTALL_ROOT" ]; then
   rm -rf "$INSTALL_ROOT"
   echo "[chemsmith] Removed $INSTALL_ROOT"

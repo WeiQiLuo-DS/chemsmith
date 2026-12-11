@@ -62,6 +62,38 @@ def _build_sub_ir(
 
 
 
+def add_wavy_scission_bar(
+    mol_asm: AssembledMolecule,
+    root_id: str,
+    stub_id: str,
+    bond_len: float,
+    *,
+    color_idx: int = 3,
+    line_width: float = 1.6,
+) -> None:
+    """Suppress dummy attachment label and place a perpendicular wavy scission bar across the stub bond."""
+    if root_id not in mol_asm.nodes or stub_id not in mol_asm.nodes:
+        return
+    p_root = mol_asm.nodes[root_id]
+    p_st = mol_asm.nodes[stub_id]
+    p_st["suppress_label"] = True
+    p_st["custom_text"] = None
+    mx_w = 0.5 * (p_root["x"] + p_st["x"])
+    my_w = 0.5 * (p_root["y"] + p_st["y"])
+    vx_w = p_st["x"] - p_root["x"]
+    vy_w = p_st["y"] - p_root["y"]
+    ln_w = math.hypot(vx_w, vy_w) or 1.0
+    px_w, py_w = -vy_w / ln_w, vx_w / ln_w
+    w_half = 0.34 * bond_len
+    mol_asm.extra_lines.append({
+        "p1": (mx_w - px_w * w_half, my_w - py_w * w_half),
+        "p2": (mx_w + px_w * w_half, my_w + py_w * w_half),
+        "line_type": "Wavy",
+        "color_idx": color_idx,
+        "line_width": line_width,
+    })
+
+
 def _assemble_with_balls(
     ir: ChemIR,
     intent: DisplayIntent,
@@ -196,23 +228,14 @@ def _assemble_with_balls(
             donor_asm.nodes[stub_id]["custom_text"] = "R"
             donor_asm.nodes[stub_id]["legend_stub_for"] = binfo["ball_root_id"]
             if cut_style == "wavy" and binfo["ball_root_id"] in donor_asm.nodes:
-                donor_asm.nodes[stub_id]["suppress_label"] = True
-                p_root = donor_asm.nodes[binfo["ball_root_id"]]
-                p_st = donor_asm.nodes[stub_id]
-                mx_w = 0.5 * (p_root["x"] + p_st["x"])
-                my_w = 0.5 * (p_root["y"] + p_st["y"])
-                vx_w = p_st["x"] - p_root["x"]
-                vy_w = p_st["y"] - p_root["y"]
-                ln_w = math.hypot(vx_w, vy_w) or 1.0
-                px_w, py_w = -vy_w / ln_w, vx_w / ln_w
-                w_half = 0.34 * bond_len
-                donor_asm.extra_lines.append({
-                    "p1": (mx_w - px_w * w_half, my_w - py_w * w_half),
-                    "p2": (mx_w + px_w * w_half, my_w + py_w * w_half),
-                    "line_type": "Wavy",
-                    "color_idx": _resolve_color_idx(binfo.get("cut_color", "accent_blue"), style, default=4),
-                    "line_width": 1.6,
-                })
+                add_wavy_scission_bar(
+                    donor_asm,
+                    binfo["ball_root_id"],
+                    stub_id,
+                    bond_len,
+                    color_idx=_resolve_color_idx(binfo.get("cut_color", "accent_blue"), style, default=4),
+                    line_width=1.6,
+                )
 
         has_inline_legend = bool(binfo.get("legend_box", True))
         st_rec = {
