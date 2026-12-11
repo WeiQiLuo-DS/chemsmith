@@ -204,9 +204,9 @@ def derive_chair_exo_priors(
         else:
             eq_lobes = (round(eq_deg, 1),)
 
-        # Crossing axial bonds get slightly longer base length so they emerge cleanly past crossed ring edge
+        # Crossing axial bonds get slightly longer base length so they emerge cleanly past crossed ring edge (and clear O5)
         is_cross_ax = (min_ext_ax > 60.0)
-        ax_len = (1.22 if ax_screen_down else 1.18) if is_cross_ax else 1.00
+        ax_len = 1.27 if is_cross_ax else 1.00
 
         # Map screen-up vs screen-down to true chemical "up" vs "down"
         ax_is_chem_up = ax_screen_down if is_xflip else (not ax_screen_down)

@@ -248,6 +248,11 @@ class TestUnifiedArchitecture(unittest.TestCase):
         self.assertIn("thesis_clean", skill_doc)
         self.assertIn("dsh-exoskeleton", readme)
         self.assertIn("dsh-exoskeleton", readme_en)
+        self.assertIn("ShellMind", readme)
+        self.assertIn("ShellMind", readme_en)
+        self.assertIn("chem_stoich", skill_doc)
+        self.assertIn("chem_stoich", readme)
+        self.assertIn("chem_stoich", readme_en)
         legacy_name = "lu" + "ban"
         self.assertNotIn(legacy_name, readme.lower())
         self.assertNotIn(legacy_name, readme_en.lower())
@@ -266,7 +271,7 @@ class TestUnifiedArchitecture(unittest.TestCase):
         pkg_meta = json.loads((ROOT / "dsh-bundle" / "package.json").read_text(encoding="utf-8"))
         self.assertEqual(ver_match.group(1), chemsmith.__version__)
         self.assertEqual(pkg_meta["version"], chemsmith.__version__)
-        self.assertEqual(chemsmith.__version__, "0.3.0")
+        self.assertEqual(chemsmith.__version__, "0.3.1")
         changelog_txt = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
         self.assertIn(f"## [{chemsmith.__version__}]", changelog_txt)
 

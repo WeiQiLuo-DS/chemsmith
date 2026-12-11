@@ -30,7 +30,7 @@
 
 | ✅ 非常擅长（开箱即用，出图即达科研/汇报水准） | ⚠️ 暂不适合（建议换专用软件） |
 | :--- | :--- |
-| • **通用有机合成、催化机理与组会/论文大图**：多步合成路线、逆合成双线箭头（`⇒` `retro`）、反应不发生双斜杠箭头（`↛` `no_go` / `NoGo="Cross"`）、催化循环与**公共母核自动锁定对齐**（`align_common_core`，中间体不再东倒西歪）、机理对照实验、条件优化筛选表（顶部自动生成总反应式）、三行对齐底物范围（Scope）、`16:9` 组会汇报嵌顶标题框（`ppt_16_9`）与多卡片自动等宽等高对齐<br/>• **学术论文 / 毕业论文 Word 紧致无框版式（`thesis_clean`）**：纯 Arial 字体（零 `Times New Roman`）、紧致按内容裁剪画布（无 `540x720` 海报留白）、纯黑白三线条件筛选表（仅最优产率格 `#004080` 加粗高亮）、`max_width_pt` 自动折行续箭多步合成路线、极简底物范围（顶部总反应式 + 圆角波浪断键 `G =` 图例框 + 虚线分隔失败底物与左对齐脚注）、紧致圆弧催化循环（`clean_arc`）<br/>• **迁移与重排过渡态机理**：卤素迁移（`[C···Br···C]‡` / `[C···Cl···C]‡` 等五元/三元虚线过渡态）、氨基迁移/Smiles 重排（`[C···N···C]‡`）、氢原子转移 HAT（`[C···H···N]‡`）、含磷化合物（如 `Ph2P(O)H` 开阔扇区显式 `P-H` 及大体积含磷侧链自动旋转避让）<br/>• **高阶立体化学与糖化学专长**：椅式构象（`4C1` / `1C4` / 二缩丙酮 `4C1` 双缩酮椅式）、`4H5` / `5H4` *endo*-糖烯严格等键长半椅、Haworth、`[3.3.0]` 双环轨道 + 弯箭头、环穿插 `(OR)n` Markush 保护基、SNFG 单糖球标、寡糖拼装、`1,2`-原酸酯 `⇌` 氧鎓离子<br/>• **72 种真化学缩写与 ChemDraw 原生互操作**：内置 **72 种标准保护基与基团缩写**（`Ac`, `Bz`, `Bn`, `TBS`, `TIPS`, `TES`, `OTES`, `OTIPS`, `PMB`, `Boc`, `Fmoc`, `Tf`, `OTf`, `NHTs`, `Bpin`, `OMe` 等）；导出严格 `.cdxml` 双击直开、真 Superatom 识别分子式、希腊字母自动映射 Symbol 字体不乱码、左侧 `BnO-`/`TESO-` 自动翻转、双闸门防撞字压键，且支持读入旧 `.cdxml` 一键切换 `ACS` / `RSC` / `Angew` / `thesis_clean` 期刊论文样式 | • 蛋白大分子晶体结构、表面静电势图（建议用 PyMOL / ChimeraX）<br/>• 极不规则的多核金属簇、三维空间晶体堆积图<br/>• 全自动化谱图解析（NMR/HRMS 请先解析完再报结构画图） |
+| • **通用有机合成、催化机理与组会/论文大图**：多步合成路线、逆合成双线箭头（`⇒` `retro`）、反应不发生双斜杠箭头（`↛` `no_go` / `NoGo="Cross"`）、催化循环与**公共母核自动锁定对齐**（`align_common_core`，中间体不再东倒西歪）、机理对照实验、条件优化筛选表（顶部自动生成总反应式）、三行对齐底物范围（Scope）、`16:9` 组会汇报嵌顶标题框（`ppt_16_9`）与多卡片自动等宽等高对齐<br/>• **学术论文 / 毕业论文 Word 紧致无框版式（`thesis_clean`）**：纯 Arial 字体（零 `Times New Roman`）、紧致按内容裁剪画布（无 `540x720` 海报留白）、纯黑白三线条件筛选表（自动与宽顶部反应式齐平，仅最优产率格 `#004080` 加粗高亮）、`max_width_pt` 自动折行续箭多步合成路线、极简底物范围（顶部总反应式 + 超宽底物自动 `col_span=2` 跨列混排 + 行内圆角 `G =` 波浪断键图例 + 虚线分隔失败底物与左对齐脚注）、紧致圆弧催化循环（`clean_arc`）<br/>• **纯本地 RDKit 化学计量核算与双通道实验记录本归档（`chem_stoich` + `lab_notebook`）**：**手写/实验台草稿照片 → 标准记录本档案与高清黑白配图**——支持手机端 `ShellMind` 拍照直传或电脑拖图，通过 `chem_stoich` 自动精准核算分子式、MW、当量、`mol%`、质量/体积与产率，再按 `<YYYY-MM-DD>_<EXP_ID>` 归档整套 `.cdxml`/`.cdx`/`.png`/`.svg`、`stoichiometry.json` 与 `record.md`<br/>• **迁移与重排过渡态机理**：卤素迁移（`[C···Br···C]‡` / `[C···Cl···C]‡` 等五元/三元虚线过渡态）、氨基迁移/Smiles 重排（`[C···N···C]‡`）、氢原子转移 HAT（`[C···H···N]‡`）、含磷化合物（如 `Ph2P(O)H` 开阔扇区显式 `P-H` 及大体积含磷侧链自动旋转避让）<br/>• **高阶立体化学与糖化学专长**：椅式构象（`4C1` / `1C4` / 二缩丙酮 `4C1` 双缩酮椅式，含 `D-Manp` C2 轴向穿过 `C5–O5` 断键留白避让）、`4H5` / `5H4` *endo*-糖烯严格等键长半椅、Haworth、`[3.3.0]` 双环轨道 + 弯箭头、环穿插 `(OR)n` Markush 保护基、SNFG 单糖球标、寡糖拼装、`1,2`-原酸酯 `⇌` 氧鎓离子<br/>• **72 种真化学缩写与 ChemDraw 原生互操作**：内置 **72 种标准保护基与基团缩写**（`Ac`, `Bz`, `Bn`, `TBS`, `TIPS`, `TES`, `OTES`, `OTIPS`, `PMB`, `Boc`, `Fmoc`, `Tf`, `OTf`, `NHTs`, `Bpin`, `OMe` 等）；导出严格 `.cdxml` 双击直开、真 Superatom 识别分子式、希腊字母自动映射 Symbol 字体不乱码、左侧 `BnO-`/`TESO-` 自动翻转、双闸门防撞字压键，且支持读入旧 `.cdxml` 一键切换 `ACS` / `RSC` / `Angew` / `thesis_clean` 期刊论文样式 | • 蛋白大分子晶体结构、表面静电势图（建议用 PyMOL / ChimeraX）<br/>• 极不规则的多核金属簇、三维空间晶体堆积图<br/>• 全自动化谱图解析（NMR/HRMS 请先解析完再报结构画图） |
 
 ---
 
@@ -306,20 +306,22 @@ python -X utf8 -m unittest discover -s tests -p "test_*.py" -v
   }
   ```
 
-### 3. 四大核心 MCP 工具 / CLI / Python API
+### 3. 五大核心 MCP 工具 / CLI / Python API
 
 - **MCP Tools**：
   - `chem_draw`：将结构化 YAML/JSON 配方、SMILES、糖化学规格或扁平化填空参数（`title`、`kind`、`style_pack`、`reactants`、`products`、`reagent`、`condition`、`yield`）渲染为 `.cdxml` + `.svg` + `.png`（可选 `.cdx`）并执行双闸门质检；支持严格未知参数纠偏提示与 `row` / `col` / `grid` 自动子图排布。
   - `chem_verify`：校验已有 `.cdxml` 文件的 DTD 标签结构与立体几何合法性（Gate 1 + Gate 2），可选同步生成预览图。
   - `chem_read`：解析并读取已有 `.cdxml` 文件中的分子与文本对象，便于续画或风格改造。
-  - `chem_catalog`：列出已安装样式包（`standard_acs`、`rsc`、`angew`、`thesis_clean` 等）、糖环模板（含 `4H5` *endo*-糖烯、双环 `envelope_330` / `bicyclic_330`）、12 类场景布局、全部 72 个内置缩写，以及 **`playbooks` 四类顶刊图形设计剧本**（`mechanism`、`control_experiments`、`condition_screening`、`substrate_scope`，配合 Fast-Lane 极速直出与 Mentor 提问梳理模式）。
-  - `mcp --selftest` 自检同时包含 4 大工具全链路测试与真实 stdio JSON-RPC（`initialize` + `tools/list`）握手验证。
+  - `chem_catalog`：列出已安装样式包（`standard_acs`、`rsc`、`angew`、`thesis_clean` 等）、糖环模板（含 `4H5` *endo*-糖烯、双环 `envelope_330` / `bicyclic_330`）、12 类场景布局、全部 72 个内置缩写，以及 **`playbooks` 五大设计剧本**（`mechanism`、`control_experiments`、`condition_screening`、`substrate_scope`、`lab_notebook`，配合 Fast-Lane 极速直出与 Mentor 提问梳理模式）。
+  - `chem_stoich`：纯本地 RDKit 化学计量与产率计算引擎，自动根据 SMILES（或显式分子量）计算分子式、精确分子量、当量、`mol%`、mmol、纯度校正投料质量（mg）、溶剂/液体体积（mL / uL）、理论产量与实际收率，并输出整洁 Markdown 投料表。
+  - `mcp --selftest` 自检同时包含 5 大工具全链路测试（含 `stoich_ok`、`playbooks_ok`）与真实 stdio JSON-RPC（`initialize` + `tools/list`）握手验证。
 - **CLI**（`render` 默认同时导出 `.cdxml`、`.svg` 与 `.png`，无需传 `--png`；如只需部分格式可加 `--no-svg` / `--no-png`）：
   ```bash
   python -X utf8 -m chemsmith packs
   python -X utf8 -m chemsmith render examples/09_halogen_migration.yml -o out/09.cdxml
   python -X utf8 -m chemsmith verify out/09.cdxml
   python -X utf8 -m chemsmith preview out/09.cdxml --png out/09_preview.png
+  python -X utf8 -m chemsmith stoich --json-input '[{"name":"PhBr","smiles":"Brc1ccccc1","role":"limiting","mmol":1.0}]' --json
   python -X utf8 -m chemsmith mcp --selftest
   ```
 - **Python API**：
@@ -346,10 +348,12 @@ python -X utf8 -m unittest discover -s tests -p "test_*.py" -v
 
 ---
 
-## 🧩 开源生态联动（Ecosystem）
+## 🧩 开源生态矩阵（Ecosystem Matrix）
 
-- **100% 独立运行（单窗口 DSH / MCP 开箱即用）**：ChemSmith 不依赖任何额外插件即可在单窗口 DeepSeek Harness（DSH）、Cursor、Claude Code 等客户端中独立完成结构生成、排版与双闸门质检。
-- **与 [`dsh-exoskeleton`](https://github.com/WeiQiLuo-HIAS/dsh-exoskeleton)（DSH 外骨骼工作台 / DSH-Exo，`workbench-v2`，[在线文档](https://weiqiluo-hias.github.io/dsh-exoskeleton/)）零配置磁吸联动**：如果本机同时安装了 **`dsh-exoskeleton`**（`https://github.com/WeiQiLuo-HIAS/dsh-exoskeleton`，即 `~/.dsh/workbench-v2` 目录已存在），一键安装脚本会自动将 [`dsh-bundle/chemsmith-exoskeleton.mjs`](dsh-bundle/chemsmith-exoskeleton.mjs) 挂载至 `workbench-v2/parts/chemsmith.mjs`，零手动配置激活：
-  - 注册 **`worker.chem`**（化学画师）角色工位与对应 MCP 工具权限；
-  - 提供 **`wb_chem_verify`** 工具，直接串联 ChemSmith 双闸门黑盒质检（Gate 1 + Gate 2）、多模态 `.png` 图面审视与 `/preview` 沙盘配图灯箱切换；
-  - 卸载时通过 `uninstall.ps1` / `uninstall.sh` 一并安全清理，若未安装 `dsh-exoskeleton` 则不会创建 `workbench-v2` 目录。
+以下三个开源项目彼此完全解耦、均可独立使用，组合起来形成**「实验台手机采集 → 桌面多智能体工作台 → 纯本地化学作图与计量归档」**闭环：
+
+| 项目 | 定位与核心职责 | 独立可用 / 联动方式 |
+| :--- | :--- | :--- |
+| **[`ChemSmith`](https://github.com/WeiQiLuo-HIAS/chemsmith)** | **纯本地化学作图与 RDKit 化学计量引擎**（`.cdxml` / `.svg` / `.png` + `chem_stoich` 计量表 + `lab_notebook` 归档剧本） | 在单窗口 DSH、Cursor、Claude Code、Codex、Antigravity 中 100% 独立运行 |
+| **[`dsh-exoskeleton`](https://github.com/WeiQiLuo-HIAS/dsh-exoskeleton)** | **桌面端多智能体工作台与共享 `/preview` 沙盘**（`workbench-v2`，[在线文档](https://weiqiluo-hias.github.io/dsh-exoskeleton/)） | 本机存在 `~/.dsh/workbench-v2` 时，安装脚本自动挂载 [`dsh-bundle/chemsmith-exoskeleton.mjs`](dsh-bundle/chemsmith-exoskeleton.mjs) 至 `workbench-v2/parts/chemsmith.mjs`，激活 **`worker.chem`** 工位（含 `mcp__chemsmith__chem_stoich` 权限）、**`wb_chem_verify`** 双阀/灯箱检验与 **`wb_chem_notebook_archive`**（按 `lab_notebook/<YYYY-MM-DD>_<EXP_ID>/` 一键归档并挂载 `/preview` 卡片）；卸载脚本自动清理 |
+| **[`ShellMind`](https://github.com/WeiQiLuo-HIAS/ShellMind)** | **免 Root Android 手机伴侣**（随手拍实验台/记录本草稿、采集文献分享链接、排队任务回传电脑） | 拍摄手写实验草稿照片经 `dsh-exoskeleton` `/preview` `mobile.artifact` 投喂给 `worker.chem`，也可将图片直接拖入任意桌面 AI 客户端走通道 B 完成 `chem_stoich` + `thesis_clean` 高清黑白配图归档 |

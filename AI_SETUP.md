@@ -39,7 +39,7 @@ cd chemsmith
 2. 校验 DSH profile 目录，并在 `~/.dsh/chemsmith/venv` 建立隔离虚拟环境；
 3. 检测是否已预装依赖（已具备则 `--no-deps` 秒装）；否则由安装器 v2 先做 **1.5 秒镜像测速**，并在访问清华源/阿里云源时设置 `NO_PROXY="*"` 彻底绕过系统代理直连（回退官方 PyPI），每步 `--prefer-binary --timeout 20 --retries 1` 且带 **180 秒总超时自动切源** 安装 `.[all]`（含 `mcp>=1.0.0,<2.0.0` 兼容锁定）；
 4. 复制 [`SKILL.md`](SKILL.md) 与 [`AI_SETUP.md`](AI_SETUP.md) 至 `~/.dsh/skills/chemsmith/`、示例配方至 `~/.dsh/chemsmith/examples/`；若检测到已安装 `~/.dsh/workbench-v2`（`dsh-exoskeleton` / DSH 外骨骼工作台），同步部署 `workbench-v2/parts/chemsmith.mjs` 联动桥接（未安装时不会创建 `workbench-v2` 目录）；
-5. 自动将 `chemsmith` MCP 条目幂等写入 DSH profile 的 `cordis.patch.yml`，并跑完 `packs` 与 `mcp --selftest`（含 4 大工具全链路自检 + 真实 stdio JSON-RPC `initialize`/`tools/list` 握手验证）。
+5. 自动将 `chemsmith` MCP 条目幂等写入 DSH profile 的 `cordis.patch.yml`，并跑完 `packs` 与 `mcp --selftest`（含 5 大工具 `chem_draw`/`chem_verify`/`chem_read`/`chem_catalog`/`chem_stoich` 全链路自检 + 真实 stdio JSON-RPC `initialize`/`tools/list` 握手验证）。
 
 ---
 
@@ -100,9 +100,9 @@ python -m venv ~/.chemsmith-venv
 1. **确认结果**：ChemSmith 已安装通过自检，可生成 ChemDraw 可编辑 `.cdxml` 与高清 `.png` / `.svg`。
 2. **重启提示**：提醒用户**彻底关闭并重新打开一次 DSH**（如为 CLI 直调模式可直接出图）。
 3. **快速开始提问**（用户已给明结构或明确版式时走 **Fast-Lane 极速直出**；若用户只给了一句话大意，先调 `chem_catalog(section="playbooks", genre=...)` 用 2～3 个纯化学问题确认核心叙事，不要询问颜色/像素）：
-   - 想画哪类图（机理与催化循环 `mechanism` / 对照验证实验 `control_experiments` / 条件筛选对照表 `condition_screening` / 底物范围 `substrate_scope` / 糖化学或文献重绘）？
-   - 打算怎么提供分子（ChemDraw `Edit -> Copy As -> SMILES` / 文献截图或手绘草图 / 现有 `.cdxml` / 中文描述）？
-   - 偏好哪种期刊或论文风格（`ACS` / `RSC` / `Angew` / `thesis_clean` 论文紧致无框三线表风格）？
-4. **科研核对提醒**：提醒用户出图后在 ChemDraw 中核对一次手性构型、箭头指向与产物结构。
+   - 想画哪类图（机理与催化循环 `mechanism` / 对照验证实验 `control_experiments` / 条件筛选对照表 `condition_screening` / 底物范围 `substrate_scope` / 实验记录本照片归档 `lab_notebook` / 糖化学或文献重绘）？
+   - 打算怎么提供分子（ChemDraw `Edit -> Copy As -> SMILES` / 文献截图或手绘实验台草稿照片 / 手机 `ShellMind` 传图 / 现有 `.cdxml` / 中文描述）？
+   - 偏好哪种期刊或论文风格（`ACS` / `RSC` / `Angew` / `thesis_clean` 论文紧致无框三线表与标准黑白记录本配图风格）？
+4. **科研核对提醒**：提醒用户出图与计量核算后在 ChemDraw 或 `record.md` 中核对一次手性构型、箭头指向、投料量与产率。
 
-日常画图规则（含 Fast-Lane 与 Mentor 模式路由、顶刊 Playbooks、`thesis_clean` 紧致画布与三线表/多行折行路线/极简底物谱/圆弧催化循环、`BondIR.display`、`4H5` *endo*-glycal、`envelope_330`/`bicyclic_330`、`align_common_core`、`equal_width`/`equal_height`、`slide_frame.title`、`"retro"`/`"no_go"` 箭头）、扁平化 MCP 填空参数及 11 个参考模板索引（`01`～`11`，含 `examples/11_fe_cl_migration_cycle.yml`）请见根目录 [`SKILL.md`](SKILL.md)，版本变更记录见 [`CHANGELOG.md`](CHANGELOG.md)。
+日常画图与实验记录本归档规则（含 Fast-Lane 与 Mentor 模式路由、5 大 Playbooks、`chem_stoich` 化学计量核算、双通道 `lab_notebook/<YYYY-MM-DD>_<EXP_ID>/` 归档、`thesis_clean` 紧致画布与三线表对齐/多行折行路线/极简底物谱 `col_span=2` 混排与圆角图例/圆弧催化循环、`BondIR.display`、`4H5` *endo*-glycal、`envelope_330`/`bicyclic_330`、`align_common_core`、`equal_width`/`equal_height`、`slide_frame.title`、`"retro"`/`"no_go"` 箭头）、扁平化 MCP 填空参数及 11 个参考模板索引（`01`～`11`，含 `examples/11_fe_cl_migration_cycle.yml`）请见根目录 [`SKILL.md`](SKILL.md)，版本变更记录见 [`CHANGELOG.md`](CHANGELOG.md)。

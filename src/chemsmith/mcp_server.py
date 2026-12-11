@@ -1,4 +1,4 @@
-"""Converged 4-tool stdio MCP server & synchronous dispatcher for ChemSmith."""
+"""Converged 5-tool stdio MCP server & synchronous dispatcher for ChemSmith."""
 
 from __future__ import annotations
 
@@ -29,6 +29,7 @@ from .pipeline import draw_from_ir, preview_file, verify_file
 from .playbooks import PLAYBOOK_GENRES, get_playbooks
 from .recipe import normalize_item_captions, render_recipe, resolve_item_ir
 from .scaffolds import RING_TEMPLATES
+from .stoich import compute_stoichiometry
 
 
 _CHEM_DRAW_KEYS = frozenset({
@@ -70,6 +71,13 @@ _CHEM_CATALOG_KEYS = frozenset({
     "section",
     "genre",
     "include_user_packs",
+})
+
+_CHEM_STOICH_KEYS = frozenset({
+    "entries",
+    "species",
+    "scale_mmol",
+    "target_scale_mmol",
 })
 
 _CHEM_CATALOG_SECTIONS = frozenset({
@@ -383,6 +391,19 @@ def dispatch_tool(name: str, arguments: Optional[Dict[str, Any]] = None) -> Dict
             out["playbook_genres"] = list(PLAYBOOK_GENRES)
         return out
 
+    if name == "chem_stoich":
+        err = _check_unknown_mcp_params(args, _CHEM_STOICH_KEYS, "chem_stoich")
+        if err is not None:
+            return err
+        raw_entries = args.get("entries") if args.get("entries") is not None else args.get("species")
+        if raw_entries is None:
+            return {
+                "ok": False,
+                "error": "chem_stoich requires 'entries' (or alias 'species') as a list of component objects.",
+            }
+        scale = args.get("scale_mmol") if args.get("scale_mmol") is not None else args.get("target_scale_mmol")
+        return compute_stoichiometry(raw_entries, target_scale_mmol=scale)
+
     raise ValueError(f"Unknown ChemSmith MCP tool: {name!r}")
 
 
@@ -409,7 +430,7 @@ def _read_jsonrpc_response(
 
 def run_mcp_stdio_handshake(timeout_sec: float = 15.0) -> Dict[str, Any]:
     """Run an interactive stdio JSON-RPC initialize + tools/list handshake."""
-    expected_tools = {"chem_draw", "chem_verify", "chem_read", "chem_catalog"}
+    expected_tools = {"chem_draw", "chem_verify", "chem_read", "chem_catalog", "chem_stoich"}
     src_root = str(Path(__file__).resolve().parents[1])
     env = os.environ.copy()
     cur_pp = env.get("PYTHONPATH", "")
@@ -529,11 +550,39 @@ def _selftest_mcp_stdio() -> Dict[str, Any]:
 
 
 def selftest() -> Dict[str, Any]:
-    """Verify all 4 converged MCP tools and live stdio MCP handshake end-to-end."""
+    """Verify all 5 converged MCP tools and live stdio MCP handshake end-to-end."""
     with tempfile.TemporaryDirectory(prefix="chemsmith_mcp_test_") as tmp:
         cdxml_p = Path(tmp) / "selftest_glc.cdxml"
         cat_res = dispatch_tool("chem_catalog", {"section": "all"})
         pb_res = dispatch_tool("chem_catalog", {"section": "playbooks", "genre": "all"})
+        stoich_res = dispatch_tool(
+            "chem_stoich",
+            {
+                "entries": [
+                    {
+                        "name": "Bromobenzene",
+                        "role": "limiting",
+                        "smiles": "Brc1ccccc1",
+                        "mmol": 1.0,
+                        "density_g_ml": 1.495,
+                    },
+                    {
+                        "name": "Styrene",
+                        "role": "reactant",
+                        "smiles": "C=Cc1ccccc1",
+                        "equiv": 1.5,
+                        "density_g_ml": 0.909,
+                    },
+                    {
+                        "name": "(E)-Stilbene",
+                        "role": "product",
+                        "smiles": "c1ccc(/C=C/c2ccccc2)cc1",
+                        "actual_mass_mg": 153.2,
+                    },
+                ],
+                "scale_mmol": 1.0,
+            },
+        )
         draw_res = dispatch_tool(
             "chem_draw",
             {
@@ -562,14 +611,21 @@ def selftest() -> Dict[str, Any]:
             pb_res.get("ok")
             and all(g in (pb_res.get("playbooks") or {}) for g in PLAYBOOK_GENRES)
         )
+        stoich_ok = bool(stoich_res.get("ok"))
         tools_ok = bool(
-            cat_res.get("ok") and pb_ok and draw_res.get("ok") and ver_res.get("ok") and read_res.get("ok")
+            cat_res.get("ok")
+            and pb_ok
+            and stoich_ok
+            and draw_res.get("ok")
+            and ver_res.get("ok")
+            and read_res.get("ok")
         )
         out: Dict[str, Any] = {
             "ok": tools_ok,
             "catalog_styles": sorted((cat_res.get("styles") or {}).keys()),
             "playbook_genres": list(cat_res.get("playbook_genres") or []),
             "playbooks_ok": pb_ok,
+            "stoich_ok": stoich_ok,
             "draw_ok": draw_res.get("ok"),
             "verify_ok": ver_res.get("ok"),
             "read_mol_count": len(read_res.get("molecules", [])),
@@ -698,12 +754,49 @@ def create_server():
                     },
                     "genre": {
                         "type": "string",
-                        "enum": ["all", "mechanism", "control_experiments", "condition_screening", "substrate_scope"],
+                        "enum": [
+                            "all",
+                            "mechanism",
+                            "control_experiments",
+                            "condition_screening",
+                            "substrate_scope",
+                            "lab_notebook",
+                        ],
                         "default": "all",
                         "description": "Playbook genre filter when section='playbooks'",
                     },
                     "include_user_packs": {"type": "boolean", "default": True},
                 },
+            },
+        ),
+        Tool(
+            name="chem_stoich",
+            description=(
+                "Compute deterministic RDKit molecular formulas, exact masses, molecular weights, "
+                "stoichiometry (mmol, mass_mg, volume_ml/volume_ul), and product theoretical/isolated yields."
+            ),
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "entries": {
+                        "type": "array",
+                        "items": {"type": "object"},
+                        "description": "List of component dicts (name, role, smiles, mw, mmol, mass_mg, equiv, mol_pct, density_g_ml, molarity_m, volume_ml, actual_mass_mg, purity)",
+                    },
+                    "species": {
+                        "type": "array",
+                        "items": {"type": "object"},
+                        "description": "Alias for entries",
+                    },
+                    "scale_mmol": {
+                        "type": "number",
+                        "description": "Optional explicit target limiting-reagent scale in mmol",
+                    },
+                },
+                "anyOf": [
+                    {"required": ["entries"]},
+                    {"required": ["species"]},
+                ],
             },
         ),
     ]

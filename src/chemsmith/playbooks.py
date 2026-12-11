@@ -11,6 +11,7 @@ PLAYBOOK_GENRES: Tuple[str, ...] = (
     "control_experiments",
     "condition_screening",
     "substrate_scope",
+    "lab_notebook",
 )
 
 
@@ -308,6 +309,73 @@ PLAYBOOKS: Dict[str, Dict[str, Any]] = {
                     {},
                 ],
                 "footnote": "Standard conditions: 0.2 mmol scale; spot highlight marks migrated Cl center.",
+            },
+        },
+    },
+    "lab_notebook": {
+        "genre": "lab_notebook",
+        "title": "Lab-Notebook Photo-to-Archive Workflow (Dual-Channel Stoichiometry + CDXML Record)",
+        "when_to_use": (
+            "Digitizing handwritten lab notebook pages, whiteboard schemes, or bench notes into verified "
+            "stoichiometry tables, thesis_clean reaction schemes, and structured experimental archive folders."
+        ),
+        "channels": {
+            "channel_a_mobile_dsh": (
+                "Mobile ShellMind -> dsh-exoskeleton /preview mobile.artifact -> worker.chem -> "
+                "chem_stoich + chem_draw(style_pack='thesis_clean') + chem_verify -> wb_chem_notebook_archive."
+            ),
+            "channel_b_standalone_desktop": (
+                "Standalone Desktop AI (DSH/Cursor): drag notebook photos into chat -> parse reaction & amounts -> "
+                "call chem_stoich + chem_draw(style_pack='thesis_clean', emit_cdx=bool(CHEMSMITH_CDX_CMD)) -> "
+                "write lab_notebook/<YYYY-MM-DD>_<EXP_ID>/ containing <EXP_ID>.cdxml (plus optional .cdx), "
+                ".png, .svg, stoichiometry.json, and record.md."
+            ),
+        },
+        "extensibility": {
+            "layout_reference_slot": None,
+            "notes": (
+                "Reserved extension slot for user-supplied full-page notebook layout references "
+                "or custom lab pack headers without altering core archive structure."
+            ),
+        },
+        "framing_questions": [
+            {
+                "id": "notebook_reaction_and_scale",
+                "topic": "Parsed Reaction, Limiting Reagent & Scale",
+                "question": "What are the SMILES/names/roles (`limiting`, `reactant`, `reagent`, `catalyst`, `solvent`, `product`), limiting scale (mmol or mg), densities/molarities, and isolated actual product mass?",
+            },
+            {
+                "id": "archive_metadata",
+                "topic": "Experiment ID, Date & Notes",
+                "question": "What `<YYYY-MM-DD>` date and `<EXP_ID>` slug (e.g., `EXP-2026-041`), purification notes, and characterization reminders (NMR/HRMS/TLC) should go into `lab_notebook/<YYYY-MM-DD>_<EXP_ID>/record.md`?",
+            },
+        ],
+        "visual_discipline": [
+            "Never estimate MW, mmol, or yield by hand: always run `chem_stoich` first and embed its deterministic values.",
+            "Render the reaction scheme with `style_pack: 'thesis_clean'` (Arial/Helvetica, clean arrow labels, product yield subtitle).",
+            "Archive all artifacts together under `lab_notebook/<YYYY-MM-DD>_<EXP_ID>/` (`.cdxml`, optional `.cdx` when `CHEMSMITH_CDX_CMD` is set, `.png`, `.svg`, `stoichiometry.json`, `record.md`).",
+            "On DSH workbench sessions, call `wb_chem_notebook_archive` to persist files and mount the `/preview` card.",
+        ],
+        "recommended_scenes": ["reaction", "condition_optimization", "composite"],
+        "recipe_skeleton": {
+            "output": "lab_notebook/2026-12-11_EXP-001/EXP-001.cdxml",
+            "style_pack": "thesis_clean",
+            "items": [
+                {"smiles": "Brc1ccccc1", "title": "**1a** (1.0 equiv)"},
+                {"smiles": "C=Cc1ccccc1", "title": "**1b** (1.5 equiv)"},
+                {"smiles": "c1ccc(/C=C/c2ccccc2)cc1", "title": "**2a**", "yield": "85%"},
+            ],
+            "scene": {
+                "kind": "reaction",
+                "connectors": [
+                    {"kind": "plus"},
+                    {
+                        "kind": "arrow",
+                        "reagent": "Pd(OAc)_{2} (5 mol%), PPh_{3} (10 mol%), K_{2}CO_{3}",
+                        "condition": "DMF (0.5 M), 110 °C, 12 h",
+                        "length_bl": 4.4,
+                    },
+                ],
             },
         },
     },

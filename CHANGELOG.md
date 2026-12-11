@@ -4,6 +4,25 @@ All notable changes to **ChemSmith** are documented in this file.
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-11
+
+### Added
+- **Pure-Local RDKit Stoichiometry Engine (`src/chemsmith/stoich.py`, `chem_stoich` MCP Tool, `chemsmith stoich` CLI)**:
+  - Added deterministic stoichiometry and yield calculation (`compute_stoichiometry`) computing molecular formulas, MW, exact mass, equivalents, `mol%`, mmol, purity-corrected mass (mg), solvent/reagent volume (mL / uL from density or molarity), theoretical yield, actual yield %, and clean Markdown stoichiometry tables directly from SMILES or explicit MW overrides.
+  - Added the 5th MCP tool `chem_stoich` (with strict parameter & close-match typo validation and `mcp --selftest` `stoich_ok` + live JSON-RPC 5-tool handshake verification) and `chemsmith stoich --input / --json-input [--scale-mmol] [--json]` CLI subcommand.
+- **Dual-Channel Lab-Notebook Photo-to-Archive Workflow (`src/chemsmith/playbooks.py`, `dsh-bundle/chemsmith-exoskeleton.mjs`)**:
+  - Added `"lab_notebook"` genre to `PLAYBOOK_GENRES` / `chem_catalog(section="playbooks", genre="lab_notebook")` supporting both mobile-to-desktop capture (`ShellMind` -> `dsh-exoskeleton` `/preview` `mobile.artifact` -> `worker.chem` -> `wb_chem_notebook_archive`) and standalone desktop drag-and-drop photo digitization.
+  - Added `wb_chem_notebook_archive` to `dsh-bundle/chemsmith-exoskeleton.mjs` (plus `mcp__chemsmith__chem_stoich` role grants for `worker`, `qa`, and `coordinator`) to archive `.cdxml` (plus optional `.cdx`), `.png`, `.svg`, `stoichiometry.json`, and `record.md` under `lab_notebook/<YYYY-MM-DD>_<EXP_ID>/` and mount a `/preview` card.
+
+### Changed
+- **`thesis_clean` v0.3.1 Visual & Layout Polish (`layout/balls.py`, `layout/scene_layout.py`, `layout/scene_primitives.py`, `scaffolds/pyranose_chair.py`, `core/ir.py`)**:
+  - Fixed `scope_grid` `legend` wildcard vs. superatom handling so terminal `CF3` / superatom groups remain intact while `[*]` stubs receive a single `0.75 * BL` plain terminal bond with a flush-tip perpendicular wavy scission bar (`at_tip=True`, `w_half_bl=0.32`).
+  - Improved `4C1` `D-Manp` `C2` axial-UP crossing substituent clearance (`ax_len = 1.27` BL) with clean `CrossingBonds` break gaps over `C5–O5`.
+  - Aligned `condition_optimization` 3-line screening table width with wide top reaction schemes (`>= 0.96 * reaction_w` when `reaction_w > 0`).
+  - Added automatic `col_span=2` detection (plus explicit `scene.col_spans` validation) and inline `legend` column packing in `scope_grid` to eliminate excessive row width around bulky steroid/macromolecular substrates.
+- **Documentation & 3-Project Ecosystem Matrix**:
+  - Synchronized `SKILL.md`, `AI_SETUP.md`, `dsh-bundle/README.md`, `docs/BEGINNER_GUIDE_ZH.md`, `README.md`, and `README_EN.md` for `v0.3.1`, including the decoupled 3-project Ecosystem Matrix (`ChemSmith` × `dsh-exoskeleton` × `ShellMind`).
+
 ## [0.3.0] - 2026-12-10
 
 ### Added

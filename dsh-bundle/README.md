@@ -43,9 +43,10 @@ dsh plugin add "github:WeiQiLuo-HIAS/chemsmith#path:dsh-bundle"
 - `mcp__chemsmith__chem_draw`（绘制 `.cdxml` / `.svg` / `.png` 并自动过化学结构与几何碰撞质检，支持 `standard_acs` / `rsc` / `angew` / `thesis_clean` 预设）
 - `mcp__chemsmith__chem_verify`（校验结构或已有 `.cdxml`）
 - `mcp__chemsmith__chem_read`（从 `.cdxml` 反读结构、SMILES 与化学式）
-- `mcp__chemsmith__chem_catalog`（查看支持的期刊样式、糖环模板、72 个标准缩写与排版场景）
+- `mcp__chemsmith__chem_catalog`（查看支持的期刊样式、糖环模板、72 个标准缩写、排版场景与 5 大设计剧本含 `lab_notebook`）
+- `mcp__chemsmith__chem_stoich`（纯本地 RDKit 化学计量与产率计算：自动核算分子式、MW、当量、`mol%`、投料质量/体积、理论产量与实际收率）
 
-## 与 `dsh-exoskeleton`（DSH 外骨骼工作台 / `workbench-v2`）可选联动
+## 与 `dsh-exoskeleton`（DSH 外骨骼工作台 / `workbench-v2`）与 `ShellMind` 生态联动
 
 - ChemSmith 在单窗口 DSH 下可 100% 独立运行；
-- 当本机同时安装有 `dsh-exoskeleton`（存在 `~/.dsh/workbench-v2`，参见 [在线文档](https://weiqiluo-hias.github.io/dsh-exoskeleton/)）时，`install.ps1` / `install.sh` 会自动将 [`chemsmith-exoskeleton.mjs`](chemsmith-exoskeleton.mjs) 部署为 `~/.dsh/workbench-v2/parts/chemsmith.mjs`，注册 `worker.chem` 化学画师工位与 `wb_chem_verify` 双阀/灯箱预览工具；卸载时由 `uninstall.ps1` / `uninstall.sh` 一并清理。
+- 当本机同时安装有 [`dsh-exoskeleton`](https://github.com/WeiQiLuo-HIAS/dsh-exoskeleton)（存在 `~/.dsh/workbench-v2`，参见 [在线文档](https://weiqiluo-hias.github.io/dsh-exoskeleton/)）时，`install.ps1` / `install.sh` 会自动将 [`chemsmith-exoskeleton.mjs`](chemsmith-exoskeleton.mjs) 部署为 `~/.dsh/workbench-v2/parts/chemsmith.mjs`，注册 `worker.chem` 化学画师工位（含 `mcp__chemsmith__chem_stoich` 权限）、`wb_chem_verify` 双阀/灯箱预览工具，以及 **`wb_chem_notebook_archive`** 实验记录本一键归档工具（按 `lab_notebook/<YYYY-MM-DD>_<EXP_ID>/` 整理 `.cdxml`/`.cdx`/`.png`/`.svg`、`stoichiometry.json` 与 `record.md` 并挂载 `/preview` 卡片），天然承接来自手机伴侣 [`ShellMind`](https://github.com/WeiQiLuo-HIAS/ShellMind) 拍摄上传的实验台草稿照片；卸载时由 `uninstall.ps1` / `uninstall.sh` 一并清理。

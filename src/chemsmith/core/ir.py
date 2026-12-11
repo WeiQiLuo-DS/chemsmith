@@ -244,7 +244,7 @@ _SCENE_ALLOWED_KEYS = frozenset({
     "scope_style", "top_reaction", "header_reaction", "show_divider", "divider_label",
     "legend", "legend_box", "unsuccessful_items", "unsuccessful",
     "unsuccessful_titles", "unsuccessful_subtitles", "show_bottom_rule",
-    "cycle_style",
+    "cycle_style", "col_spans",
 }) | _OPT_TABLE_ALLOWED_KEYS
 
 _SLIDE_FRAME_ALLOWED_KEYS = frozenset({
@@ -486,6 +486,12 @@ def normalize_and_validate_scene(scene_spec: Optional[Dict[str, Any]], *, path: 
         _validate_arrow_list(sc["connectors"], f"{path}.connectors", allow_kind=True)
     if "steps" in sc:
         _validate_steps_list(sc["steps"], f"{path}.steps")
+    if "col_spans" in sc and sc["col_spans"] is not None:
+        c_spans = sc["col_spans"]
+        if not isinstance(c_spans, list) or not all(
+            isinstance(x, int) and not isinstance(x, bool) and x >= 1 for x in c_spans
+        ):
+            raise ValueError(f"Field '{path}.col_spans' must be a list of positive integers.")
     _validate_scope_extras(sc, path)
 
     opt_tbl = sc.get("optimization_table")

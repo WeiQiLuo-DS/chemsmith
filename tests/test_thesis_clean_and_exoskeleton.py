@@ -413,7 +413,276 @@ class TestThesisCleanAndExoskeleton(unittest.TestCase):
         txt = bridge.read_text(encoding="utf-8")
         self.assertIn("worker.chem", txt)
         self.assertIn("wb_chem_verify", txt)
+        self.assertIn("wb_chem_notebook_archive", txt)
+        self.assertIn("mcp__chemsmith__chem_stoich", txt)
         self.assertIn("roleToolGrants", txt)
+
+    def test_v031_legend_cf3_superatom_and_flush_tip_wavy_bar(self) -> None:
+        recipe = {
+            "style_pack": "thesis_clean",
+            "items": [
+                {"smiles": "COc1ccc(O[C@@H]2O[C@H](CO)[C@@H](O)[C@H](O)[C@H]2O)cc1"},
+            ],
+            "scene": {
+                "kind": "scope_grid",
+                "per_row": 2,
+                "titles": ["**1a**, 90%"],
+                "legend": {
+                    "label": "Man =",
+                    "smiles": "CC1(C)OC[C@@H](O1)[C@H]2O[C@](O[*])(CC(F)(F)F)[C@@H]3OC(C)(C)O[C@H]23",
+                },
+            },
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            cdxml_p = Path(tmp) / "legend_cf3.cdxml"
+            res = render_recipe(recipe, out_cdxml=cdxml_p, emit_svg=True, emit_png=False)
+            self.assertTrue(res["ok"], res)
+            self.assertTrue(res["gate2"]["ok"], res["gate2"])
+
+            root = ET.fromstring(cdxml_p.read_text(encoding="utf-8"))
+            page = root.find("page")
+            self.assertIsNotNone(page)
+
+            # CF3 superatom text preserved (not turned into wavy bar or generic wildcard)
+            all_texts = [
+                "".join(s.text or "" for s in t.findall("s"))
+                for t in page.iter("t")
+            ]
+            self.assertTrue(
+                any("CF" in txt and "3" in txt for txt in all_texts),
+                f"Expected CH2CF3/CF3 superatom text in CDXML, got: {all_texts}",
+            )
+
+            # Exactly 1 wavy scission bar placed flush at the tip (t=1.0) of a 0.75 * BL plain bond
+            wavy_lines = [
+                g for g in page.findall("graphic")
+                if g.attrib.get("GraphicType") == "Line" and g.attrib.get("LineType") == "Wavy"
+            ]
+            self.assertEqual(len(wavy_lines), 1)
+            wx1, wy1, wx2, wy2 = [float(v) for v in wavy_lines[0].attrib["BoundingBox"].split()]
+            w_mid = (0.5 * (wx1 + wx2), 0.5 * (wy1 + wy2))
+
+            bond_len = float(root.attrib["BondLength"])
+            tip_bond_len = None
+            for frag in page.iter("fragment"):
+                nodes_by_id = {
+                    n.attrib["id"]: n for n in frag.findall("n")
+                }
+                for b in frag.findall("b"):
+                    n_b = nodes_by_id.get(b.attrib.get("B", ""))
+                    n_e = nodes_by_id.get(b.attrib.get("E", ""))
+                    if n_b is None or n_e is None:
+                        continue
+                    pb = tuple(float(v) for v in n_b.attrib["p"].split()[:2])
+                    pe = tuple(float(v) for v in n_e.attrib["p"].split()[:2])
+                    if (
+                        abs(pe[0] - w_mid[0]) < 1.0 and abs(pe[1] - w_mid[1]) < 1.0
+                    ) or (
+                        abs(pb[0] - w_mid[0]) < 1.0 and abs(pb[1] - w_mid[1]) < 1.0
+                    ):
+                        self.assertEqual(b.attrib.get("Display", ""), "")
+                        tip_bond_len = ((pe[0] - pb[0]) ** 2 + (pe[1] - pb[1]) ** 2) ** 0.5
+            self.assertIsNotNone(tip_bond_len, "Expected wavy bar midpoint flush at terminal stub tip (t=1.0)")
+            self.assertAlmostEqual(tip_bond_len, 0.75 * bond_len, delta=0.8)
+
+    def test_v031_manp_c2_axial_up_clearance_and_crossing_bonds(self) -> None:
+        manp_smiles = "Cc1ccc(S[C@H]2O[C@H](COCc3ccccc3)[C@@H](OCc4ccccc4)[C@H](OCc5ccccc5)[C@@H]2OCc6ccccc6)cc1"
+        ir = ir_from_smiles(manp_smiles, prefix="manp")
+        with tempfile.TemporaryDirectory() as tmp:
+            cdxml_p = Path(tmp) / "manp.cdxml"
+            res = draw_from_ir(
+                ir,
+                cdxml_p,
+                intent={"style_pack": "thesis_clean"},
+                emit_svg=True,
+                emit_png=False,
+            )
+            self.assertTrue(res["ok"], res)
+            self.assertTrue(all(g["ok"] for g in res["gate1"]), res["gate1"])
+            self.assertTrue(res["gate2"]["ok"], res["gate2"])
+            self.assertEqual(res["gate2"].get("warnings", []), [], res["gate2"])
+
+            root = ET.fromstring(cdxml_p.read_text(encoding="utf-8"))
+            page = root.find("page")
+            bonds = list(page.iter("b"))
+            crossing_bds = [b for b in bonds if b.attrib.get("CrossingBonds")]
+            self.assertGreaterEqual(len(crossing_bds), 2)
+
+            bond_len = float(root.attrib["BondLength"])
+            nodes_by_id = {n.attrib["id"]: n for n in page.iter("n")}
+            max_cross_len_bl = 0.0
+            for b in crossing_bds:
+                nb = nodes_by_id[b.attrib["B"]]
+                ne = nodes_by_id[b.attrib["E"]]
+                pb = [float(v) for v in nb.attrib["p"].split()[:2]]
+                pe = [float(v) for v in ne.attrib["p"].split()[:2]]
+                bl_val = (((pe[0] - pb[0]) ** 2 + (pe[1] - pb[1]) ** 2) ** 0.5) / bond_len
+                max_cross_len_bl = max(max_cross_len_bl, bl_val)
+            self.assertGreaterEqual(max_cross_len_bl, 1.25)
+
+    def test_v031_wide_condition_opt_table_aligns_with_reaction(self) -> None:
+        recipe = {
+            "style_pack": "thesis_clean",
+            "items": [
+                {"smiles": "CC1(C)OC[C@@H](O1)[C@H]2OC(=C)[C@@H]3OC(C)(C)O[C@H]23"},
+                {"smiles": "CC1(C)OC[C@@H](O1)[C@H]2O[C@](O)(CC(F)(F)F)[C@@H]3OC(C)(C)O[C@H]23"},
+            ],
+            "scene": {
+                "kind": "condition_optimization",
+                "gap_bl": 0.9,
+                "connectors": [
+                    {
+                        "kind": "arrow",
+                        "reagent": "CuI (20 mol%), CF_{3}SO_{2}Na (4.0 equiv.), *t*-BuOOH (5.0 equiv.)",
+                        "condition": "Acetone / H_{2}O, 0 °C to r.t., 30 min",
+                    },
+                ],
+                "table_style": "three_line",
+                "columns": ["Entry", "Conditions", "Yield^{[a]}"],
+                "rows": [
+                    ["1", "CuI, Acetone/H_{2}O, r.t.", "42%"],
+                    ["2", "CuI, Acetone/H_{2}O, 0 °C to r.t.", "91%"],
+                ],
+                "highlight_yield_rows": [2],
+                "footnote": "[a] Determined by ^{19}F NMR.",
+            },
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            cdxml_p = Path(tmp) / "wide_opt.cdxml"
+            res = render_recipe(recipe, out_cdxml=cdxml_p, emit_svg=True, emit_png=False)
+            self.assertTrue(res["ok"], res)
+            self.assertTrue(res["gate2"]["ok"], res["gate2"])
+
+            root = ET.fromstring(cdxml_p.read_text(encoding="utf-8"))
+            page = root.find("page")
+            lines = [g for g in page.findall("graphic") if g.attrib.get("GraphicType") == "Line"]
+            self.assertEqual(len(lines), 3)
+            top_rule_y = float(lines[0].attrib["BoundingBox"].split()[1])
+            rxn_xs = []
+            for n in page.iter("n"):
+                x, y = [float(v) for v in n.attrib["p"].split()[:2]]
+                if y < top_rule_y:
+                    rxn_xs.append(x)
+            for t in page.findall("t"):
+                if "p" in t.attrib:
+                    x, y = [float(v) for v in t.attrib["p"].split()[:2]]
+                    if y < top_rule_y:
+                        rxn_xs.append(x)
+            reaction_w = max(rxn_xs) - min(rxn_xs)
+            bb0 = [float(v) for v in lines[0].attrib["BoundingBox"].split()]
+            table_w = abs(bb0[2] - bb0[0])
+            self.assertGreater(reaction_w, 520.0)
+            self.assertGreaterEqual(table_w, 0.94 * reaction_w)
+
+    def test_v031_scope_grid_auto_col_span2_and_inline_legend_width(self) -> None:
+        from chemsmith.packs import load_packs
+        from chemsmith.layout import assemble_molecule
+
+        steroid_smiles = "C[C@H](CCCC(C)C)[C@H]1CC[C@@H]2[C@@]1(CC[C@H]3[C@H]2CC=C4[C@@]3(CC[C@@H](C4)O[C@H]5O[C@H](CO)[C@@H](O)[C@H](O)[C@H]5O)C)C"
+        items = [
+            {"smiles": "Cc1ccc(S[C@H]2O[C@H](COCc3ccccc3)[C@@H](OCc4ccccc4)[C@H](OCc5ccccc5)[C@@H]2OCc6ccccc6)cc1"},
+            {"smiles": "COc1ccc(O[C@@H]2O[C@H](CO)[C@@H](O)[C@H](O)[C@H]2O)cc1"},
+            {"smiles": "FC(F)(F)c1ccc(-c2ccc(O[C@@H]3O[C@H](CO)[C@@H](O)[C@H](O)[C@H]3O)cc2)cc1"},
+            {"smiles": steroid_smiles},
+        ]
+        bundle = load_packs(include_user_packs=False)
+        style = bundle.styles["thesis_clean"]
+        intent = DisplayIntent(style_pack="thesis_clean")
+        max_mol_w = max(
+            (lambda b: b[2] - b[0])(
+                assemble_molecule(ir_from_smiles(it["smiles"]), intent=intent, style_override=style, bundle=bundle).bbox(
+                    pad=0.35 * 24.0
+                )
+            )
+            for it in items
+        )
+        recipe = {
+            "style_pack": "thesis_clean",
+            "items": items,
+            "scene": {
+                "kind": "scope_grid",
+                "per_row": 3,
+                "titles": ["**3a**", "**3b**", "**3c**", "**3d**"],
+                "legend": {
+                    "label": "Man =",
+                    "smiles": "CC1(C)OC[C@@H](O1)[C@H]2O[C@](O[*])(CC(F)(F)F)[C@@H]3OC(C)(C)O[C@H]23",
+                },
+            },
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            cdxml_p = Path(tmp) / "span2_inline.cdxml"
+            res = render_recipe(recipe, out_cdxml=cdxml_p, emit_svg=True, emit_png=False)
+            self.assertTrue(res["ok"], res)
+            self.assertTrue(res["gate2"]["ok"], res["gate2"])
+
+            root = ET.fromstring(cdxml_p.read_text(encoding="utf-8"))
+            page = root.find("page")
+            total_w = float(page.attrib["Width"])
+            self.assertLess(total_w, 0.85 * (3.0 * max_mol_w))
+
+            # Legend box is inline beside the 2-span steroid (top y of RoundEdge rect overlaps steroid vertical span)
+            rects = [
+                g for g in page.findall("graphic")
+                if g.attrib.get("GraphicType") == "Rectangle" and g.attrib.get("RectangleType") == "RoundEdge"
+            ]
+            self.assertEqual(len(rects), 1)
+            rx0, ry0, rx1, ry1 = [float(v) for v in rects[0].attrib["BoundingBox"].split()]
+            self.assertGreater(rx0, 0.45 * total_w)
+
+    def test_v031_stoich_engine_mcp_catalog_and_lab_notebook_playbook(self) -> None:
+        from chemsmith.mcp_server import dispatch_tool
+        from chemsmith.stoich import compute_stoichiometry
+
+        st_res = compute_stoichiometry(
+            [
+                {"name": "PhBr", "smiles": "Brc1ccccc1", "role": "limiting", "mmol": 2.0, "density_g_ml": 1.495},
+                {"name": "Styrene", "smiles": "C=Cc1ccccc1", "role": "reactant", "equiv": 1.5, "purity": 0.99},
+                {"name": "Pd(OAc)2", "mw": 224.51, "formula": "C4H6O4Pd", "role": "catalyst", "mol_pct": 5.0},
+                {"name": "DMF", "smiles": "CN(C)C=O", "role": "solvent", "molarity_m": 0.5, "density_g_ml": 0.944},
+                {"name": "Stilbene", "smiles": "c1ccc(/C=C/c2ccccc2)cc1", "role": "product", "actual_mass_mg": 306.4},
+            ]
+        )
+        self.assertTrue(st_res["ok"], st_res)
+        self.assertAlmostEqual(st_res["limiting_mmol"], 2.0, places=3)
+        by_name = {r["name"]: r for r in st_res["entries"]}
+        self.assertEqual(by_name["PhBr"]["formula"], "C6H5Br")
+        self.assertAlmostEqual(by_name["PhBr"]["mw"], 157.01, places=1)
+        self.assertAlmostEqual(by_name["PhBr"]["mass_mg"], 314.02, places=1)
+        self.assertAlmostEqual(by_name["Styrene"]["mmol"], 3.0, places=3)
+        self.assertAlmostEqual(by_name["Pd(OAc)2"]["mmol"], 0.1, places=3)
+        self.assertAlmostEqual(by_name["DMF"]["volume_ml"], 4.0, places=2)
+        self.assertAlmostEqual(by_name["Stilbene"]["theoretical_mmol"], 2.0, places=3)
+        self.assertAlmostEqual(by_name["Stilbene"]["yield_pct"], 85.0, places=1)
+        self.assertIn("| Name | Role | Formula |", st_res["markdown_table"])
+
+        # Error handling checks
+        self.assertFalse(compute_stoichiometry([])["ok"])
+        self.assertFalse(compute_stoichiometry([{"smiles": "INVALID((", "role": "limiting"}])["ok"])
+        self.assertFalse(compute_stoichiometry([{"smiles": "c1ccccc1", "role": "bad_role"}])["ok"])
+
+        # MCP dispatch_tool("chem_stoich", ...) + typo validation
+        mcp_ok = dispatch_tool(
+            "chem_stoich",
+            {
+                "entries": [
+                    {"name": "A", "smiles": "c1ccccc1", "role": "limiting", "mmol": 1.0},
+                    {"name": "B", "smiles": "Cc1ccccc1", "role": "product", "actual_mass_mg": 46.07},
+                ]
+            },
+        )
+        self.assertTrue(mcp_ok["ok"], mcp_ok)
+        self.assertAlmostEqual(mcp_ok["entries"][1]["yield_pct"], 50.0, places=1)
+
+        mcp_typo = dispatch_tool("chem_stoich", {"entries": [], "bad_param": 1})
+        self.assertFalse(mcp_typo["ok"])
+
+        # Playbook genre="lab_notebook"
+        pb = dispatch_tool("chem_catalog", {"section": "playbooks", "genre": "lab_notebook"})
+        self.assertTrue(pb["ok"], pb)
+        self.assertIn("lab_notebook", pb.get("playbooks", {}))
+        nb_pb = pb["playbooks"]["lab_notebook"]
+        self.assertIn("channel_a_mobile_dsh", nb_pb.get("channels", {}))
+        self.assertIn("channel_b_standalone_desktop", nb_pb.get("channels", {}))
 
 
 if __name__ == "__main__":

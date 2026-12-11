@@ -1,4 +1,4 @@
-"""Unified ChemSmith CLI (`chemsmith render | draw | verify | preview | packs | mcp`)."""
+"""Unified ChemSmith CLI (`chemsmith render | draw | verify | preview | stoich | packs | mcp`)."""
 
 from __future__ import annotations
 
@@ -14,6 +14,7 @@ from .packs import load_packs
 from .pipeline import draw_from_ir, preview_file, verify_file
 from .recipe import render_recipe
 from .scaffolds import RING_TEMPLATES
+from .stoich import compute_stoichiometry
 
 
 def _print_result(res: Dict[str, Any], as_json: bool) -> None:
@@ -81,8 +82,15 @@ def main(argv: Optional[List[str]] = None) -> int:
     p_pks = sub.add_parser("packs", help="List available styles, templates, abbreviations, and loaded packs")
     p_pks.add_argument("--json", action="store_true")
 
+    p_sto = sub.add_parser("stoich", help="Compute deterministic RDKit stoichiometry and reaction yields")
+    grp_sto = p_sto.add_mutually_exclusive_group(required=True)
+    grp_sto.add_argument("--input", dest="input_file", help="Path to JSON file with stoichiometry entries")
+    grp_sto.add_argument("--json-input", dest="json_input", help="Inline JSON string of entries or {entries, scale_mmol}")
+    p_sto.add_argument("--scale-mmol", type=float, default=None, help="Override target limiting scale in mmol")
+    p_sto.add_argument("--json", action="store_true", help="Print JSON output")
+
     p_mcp = sub.add_parser("mcp", help="Run stdio MCP server or self-test")
-    p_mcp.add_argument("--selftest", action="store_true", help="Run non-interactive self-test of all 4 MCP tools")
+    p_mcp.add_argument("--selftest", action="store_true", help="Run non-interactive self-test of all 5 MCP tools")
 
     args = parser.parse_args(argv)
 
@@ -144,6 +152,40 @@ def main(argv: Optional[List[str]] = None) -> int:
         }
         _print_result(res, True)
         return 0
+
+    if args.cmd == "stoich":
+        try:
+            raw_text = (
+                Path(args.input_file).read_text(encoding="utf-8")
+                if args.input_file
+                else str(args.json_input)
+            )
+            payload = json.loads(raw_text)
+        except Exception as exc:
+            err_res = {"ok": False, "error": f"Failed to load stoichiometry JSON: {exc}"}
+            _print_result(err_res, True if args.json else False)
+            return 1
+        if isinstance(payload, list):
+            entries = payload
+            scale = args.scale_mmol
+        elif isinstance(payload, dict):
+            entries = payload.get("entries") if payload.get("entries") is not None else payload.get("species")
+            scale = (
+                args.scale_mmol
+                if args.scale_mmol is not None
+                else (payload.get("scale_mmol") if payload.get("scale_mmol") is not None else payload.get("target_scale_mmol"))
+            )
+        else:
+            entries = None
+            scale = args.scale_mmol
+        res = compute_stoichiometry(entries or [], target_scale_mmol=scale)
+        if args.json:
+            _print_result(res, True)
+        elif res.get("ok"):
+            print(res["markdown_table"])
+        else:
+            print(f"[FAILED] {res.get('error', 'Unknown stoichiometry error')}", file=sys.stderr)
+        return 0 if res.get("ok") else 1
 
     if args.cmd == "mcp":
         from .mcp_server import main as mcp_main, selftest as mcp_selftest

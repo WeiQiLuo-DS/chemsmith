@@ -1126,8 +1126,10 @@ def _build_three_line_optimization_table(
 
     if table_spec.get("table_width_pt") is not None:
         target_w = max(sum(nat_ws) + 8.0 * n_cols, float(table_spec["table_width_pt"]))
+    elif rxn_w > 0.0:
+        target_w = max(sum_w, 320.0, rxn_w * 0.96)
     else:
-        desired_min = min(max_w, rxn_w) if rxn_w > 0.0 else min(max_w, 440.0)
+        desired_min = min(max_w, 440.0)
         target_w = min(max_w, max(sum_w, desired_min))
 
     if target_w > sum_w + 1e-3:

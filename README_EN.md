@@ -13,9 +13,10 @@
 
 Designed around general organic synthesis and publication-ready figure workflows first, and specialized stereochemical scaffolds second:
 - **General Organic Synthesis, Catalytic Cycles & Publication Figures**: multi-step routes, retrosynthetic (`⇒` `"retro"`) and non-occurring (`↛` `"no_go"` / `NoGo="Cross"`) arrows, catalytic cycles with **MCS common-core alignment** (`align_common_core`), dual-color mechanism/control-experiment cards (`equal_width`/`equal_height`), condition optimization tables (auto-generating the header reaction scheme), 3-line substrate scopes (`row`/`col`/`grid`), and `16:9` slide title frames (`ppt_16_9` / `slide_frame.title`).
-- **Academic Word / Thesis Tight Borderless Layout (`thesis_clean`)**: pure Arial `<fonttable>` (zero `Times New Roman`), tight content-cropped canvas (`DrawingSpace="pages"`, no `540x720` poster padding), pure B&W 3-line screening tables (bold `#004080` highlight restricted to the optimal yield cell), `max_width_pt` multi-row wrapped synthesis routes with leading continuation arrows, minimalist scope grids (`top_reaction`, rounded wavy-bond `G =` legend box, dashed unsuccessful row, left-aligned footnote), and compact circular-arc catalytic cycles (`clean_arc`).
+- **Academic Word / Thesis Tight Borderless Layout (`thesis_clean`)**: pure Arial `<fonttable>` (zero `Times New Roman`), tight content-cropped canvas (`DrawingSpace="pages"`, no `540x720` poster padding), pure B&W 3-line screening tables (auto-aligned with wide top reaction schemes, bold `#004080` highlight restricted to the optimal yield cell), `max_width_pt` multi-row wrapped synthesis routes with leading continuation arrows, minimalist scope grids (`top_reaction`, automatic `col_span=2` packing for wide substrates, inline rounded wavy-bond `G =` legend box, dashed unsuccessful row, left-aligned footnote), and compact circular-arc catalytic cycles (`clean_arc`).
+- **Pure-Local RDKit Stoichiometry & Dual-Channel Lab-Notebook Archiving (`chem_stoich` + `lab_notebook`)**: **Handwritten / benchtop draft photos -> structured notebook archive & crisp B&W figures**—snap bench notes with mobile `ShellMind` or drag photos into desktop chat, compute deterministic MW, equivalents, `mol%`, mass/volume, and yield via `chem_stoich`, and archive `.cdxml` / optional `.cdx` / `.png` / `.svg`, `stoichiometry.json`, and `record.md` under `lab_notebook/<YYYY-MM-DD>_<EXP_ID>/`.
 - **Migration & Rearrangement Transition States**: halogen migration (`[C···Br···C]‡` / `[C···Cl···C]‡` 5-/3-membered partial-bond transition states), amino migration / Smiles rearrangement (`[C···N···C]‡`), hydrogen atom transfer HAT (`[C···H···N]‡`), and bulky phosphorus ligands (`Ph2P(O)H` explicit `P-H` in open sector).
-- **Advanced Stereochemistry & Carbohydrate Scaffolds**: `4C1`/`1C4`/bis-acetonide `4C1` chairs, strict equal-bond-length `4H5`/`5H4` *endo*-glycal half-chairs, Haworth projections, `[3.3.0]` bicyclic orbitals + curved arrows, ring-crossing `(OR)n` Markush brackets, SNFG monosaccharide symbols, oligosaccharide assembly, and `1,2`-orthoester `⇌` oxocarbenium equilibrium cards.
+- **Advanced Stereochemistry & Carbohydrate Scaffolds**: `4C1`/`1C4`/bis-acetonide `4C1` chairs (including `D-Manp` C2 axial-UP crossing clearance with `CrossingBonds` over `C5–O5`), strict equal-bond-length `4H5`/`5H4` *endo*-glycal half-chairs, Haworth projections, `[3.3.0]` bicyclic orbitals + curved arrows, ring-crossing `(OR)n` Markush brackets, SNFG monosaccharide symbols, oligosaccharide assembly, and `1,2`-orthoester `⇌` oxocarbenium equilibrium cards.
 - **72 Built-in Superatom Abbreviations & Native ChemDraw Interop**: 72 standard protecting groups and reagents (`Ac`, `Bz`, `Bn`, `TBS`, `TIPS`, `TES`, `OTES`, `OTIPS`, `PMB`, `Boc`, `Fmoc`, `Tf`, `OTf`, `NHTs`, `Bpin`, `OMe`, etc.), strict DTD `.cdxml` export with true Superatom molecular formulas, Symbol-font Greek mapping, auto-flipped left-hand `BnO-`/`TESO-`, dual-gate collision/geometry verification, and `standard_acs` / `rsc` / `angew` / `thesis_clean` presets.
 
 ---
@@ -221,6 +222,8 @@ python -X utf8 -m chemsmith packs
 python -X utf8 -m chemsmith render examples/09_halogen_migration.yml -o out/09.cdxml
 python -X utf8 -m chemsmith verify out/09.cdxml
 python -X utf8 -m chemsmith preview out/09.cdxml --png out/09_preview.png
+python -X utf8 -m chemsmith stoich --json-input '[{"name":"PhBr","smiles":"Brc1ccccc1","role":"limiting","mmol":1.0}]' --json
+python -X utf8 -m chemsmith mcp --selftest
 ```
 
 ```python
@@ -235,7 +238,8 @@ assert result["ok"]
 - `chem_draw`: Render a recipe (YAML/JSON dict), SMILES, sugar spec, or flat choice+fill-in-the-blank parameters (`title`, `subtitle`, `kind`, `style_pack`, `reactants`, `products`, `reagent`, `condition`, `yield`) into `.cdxml`, `.svg`, `.png` (and optional `.cdx` when `CHEMSMITH_CDX_CMD` is configured) with dual-gate verification, strict unknown-parameter typo hints, and automatic `row` / `col` / `grid` layout for `items`.
 - `chem_verify`: Validate an existing `.cdxml` file against Gate 1 (DTD schema/attributes) and Gate 2 (geometry/collision/bond-length checks), with optional preview emission and strict parameter validation.
 - `chem_read`: Parse an existing `.cdxml` file into structured molecules and text elements for inspection or restyling.
-- `chem_catalog`: List installed style presets (`standard_acs`, `rsc`, `angew`, `thesis_clean`), ring templates (`4H5` *endo*-glycal, `envelope_330` / `bicyclic_330`, etc.), 12 scene kinds, all 72 built-in abbreviations, and **literature figure design `playbooks`** (`section="playbooks"`, `genre="mechanism"|"control_experiments"|"condition_screening"|"substrate_scope"`) supporting Fast-Lane vs Mentor Grill-Me coaching.
+- `chem_catalog`: List installed style presets (`standard_acs`, `rsc`, `angew`, `thesis_clean`), ring templates (`4H5` *endo*-glycal, `envelope_330` / `bicyclic_330`, etc.), 12 scene kinds, all 72 built-in abbreviations, and **5 design `playbooks`** (`section="playbooks"`, `genre="mechanism"|"control_experiments"|"condition_screening"|"substrate_scope"|"lab_notebook"`) supporting Fast-Lane vs Mentor Grill-Me coaching.
+- `chem_stoich`: Pure-local RDKit stoichiometry and yield calculator computing molecular formulas, MW, exact mass, equivalents, `mol%`, mmol, purity-corrected mass (mg), solvent/reagent volumes (mL / uL), theoretical yield, actual yield %, and clean Markdown tables (CLI fallback: `chemsmith stoich`).
 
 ---
 
@@ -248,13 +252,15 @@ assert result["ok"]
 
 ---
 
-## Ecosystem Integration
+## Ecosystem Matrix
 
-- **100% Standalone Operation**: ChemSmith works completely standalone in single-window **DeepSeek Harness (DSH)**, Cursor, Claude Code, Codex, and Antigravity sessions with no external plugins required.
-- **Zero-Config Drop-In Bridge for [`dsh-exoskeleton`](https://github.com/WeiQiLuo-HIAS/dsh-exoskeleton) (DSH Exoskeleton Workbench / DSH-Exo, `workbench-v2`, [docs](https://weiqiluo-hias.github.io/dsh-exoskeleton/))**: When **`dsh-exoskeleton`** (`https://github.com/WeiQiLuo-HIAS/dsh-exoskeleton`, `~/.dsh/workbench-v2`) is present on the host, `install.ps1` / `install.sh` automatically mounts [`dsh-bundle/chemsmith-exoskeleton.mjs`](dsh-bundle/chemsmith-exoskeleton.mjs) to `workbench-v2/parts/chemsmith.mjs`, enabling:
-  - the **`worker.chem`** role with scoped ChemSmith MCP permissions;
-  - the **`wb_chem_verify`** tool for dual-gate black-box verification (Gate 1 + Gate 2), multimodal `.png` inspection, and `/preview` lightbox mounting;
-  - clean removal via `uninstall.ps1` / `uninstall.sh` (without touching `workbench-v2` if `dsh-exoskeleton` is not installed).
+Three decoupled open-source projects—each 100% useful standalone—combine seamlessly into a **benchtop photo -> desktop workbench -> verified chemistry archive** workflow:
+
+| Project | Role & Core Capabilities | Standalone / Integration Mode |
+| :--- | :--- | :--- |
+| **[`ChemSmith`](https://github.com/WeiQiLuo-HIAS/chemsmith)** | **Pure-local chemistry graphics & RDKit stoichiometry engine** (`.cdxml` / `.svg` / `.png` + `chem_stoich` + `lab_notebook` playbook) | Runs 100% standalone inside single-window **DSH**, Cursor, Claude Code, Codex, and Antigravity |
+| **[`dsh-exoskeleton`](https://github.com/WeiQiLuo-HIAS/dsh-exoskeleton)** | **Desktop multi-agent workbench & shared `/preview` sandbox** (`workbench-v2`, [docs](https://weiqiluo-hias.github.io/dsh-exoskeleton/)) | When `~/.dsh/workbench-v2` exists, `install.ps1` / `install.sh` automatically mounts [`dsh-bundle/chemsmith-exoskeleton.mjs`](dsh-bundle/chemsmith-exoskeleton.mjs) to `workbench-v2/parts/chemsmith.mjs`, enabling **`worker.chem`** (including `mcp__chemsmith__chem_stoich`), **`wb_chem_verify`** (Gate 1 + Gate 2 + `/preview` lightbox), and **`wb_chem_notebook_archive`** (`lab_notebook/<YYYY-MM-DD>_<EXP_ID>/` + `/preview` card); cleanly removed by `uninstall.ps1` / `uninstall.sh` |
+| **[`ShellMind`](https://github.com/WeiQiLuo-HIAS/ShellMind)** | **Root-free Android mobile companion** (snap bench/notebook notes, fetch literature share links, and queue tasks back to desktop) | Benchtop draft photos snapped in `ShellMind` flow via `dsh-exoskeleton` `/preview` `mobile.artifact` into `worker.chem` (or drag photos directly into desktop chat) to produce `chem_stoich` tables and `thesis_clean` B&W reaction archives |
 
 ---
 

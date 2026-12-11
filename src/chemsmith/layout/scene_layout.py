@@ -756,49 +756,130 @@ def _place_borderless_mol_grid(
     bond_len: float,
     cap_sz: float,
     captions_out: List[Dict[str, Any]],
+    col_spans: Optional[Sequence[int]] = None,
     extra_slot_dims: Optional[Tuple[float, float]] = None,
 ) -> Dict[str, Any]:
     """Place a centered borderless molecule grid returning width, bottom_y, and optional trailing slot center."""
-    if not mols and extra_slot_dims is None:
-        return {"width": 0.0, "bottom_y": start_y, "trailing_slot": None}
+    if not mols:
+        if extra_slot_dims is None:
+            return {"width": 0.0, "bottom_y": start_y, "trailing_slot": None}
+        return {
+            "width": extra_slot_dims[0],
+            "bottom_y": start_y + extra_slot_dims[1],
+            "trailing_slot": (0.0, start_y + 0.5 * extra_slot_dims[1]),
+        }
 
     bboxes = [m.bbox(pad=0.35 * bond_len) for m in mols]
-    max_mol_w = max((b[2] - b[0] for b in bboxes), default=3.2 * bond_len)
-    max_lbl_w = 0.0
+    mol_widths = [b[2] - b[0] for b in bboxes]
+    sorted_mw = sorted(mol_widths)
+    n_mw = len(sorted_mw)
+    med_w = (
+        0.5 * (sorted_mw[n_mw // 2 - 1] + sorted_mw[n_mw // 2])
+        if n_mw % 2 == 0
+        else sorted_mw[n_mw // 2]
+    )
+
+    item_ws: List[float] = []
+    spans: List[int] = []
     for idx in range(len(mols)):
+        lbl_w = 0.0
         if idx < len(titles) and titles[idx]:
             sp_t = parse_rich_text(titles[idx], default_size=cap_sz, default_face=1, style=style)
-            max_lbl_w = max(max_lbl_w, estimate_spans_width_height(sp_t, default_size=cap_sz)[0])
+            lbl_w = max(lbl_w, estimate_spans_width_height(sp_t, default_size=cap_sz)[0])
         if idx < len(subtitles) and subtitles[idx]:
             sp_s = parse_rich_text(subtitles[idx], default_size=cap_sz, style=style)
-            max_lbl_w = max(max_lbl_w, estimate_spans_width_height(sp_s, default_size=cap_sz)[0])
+            lbl_w = max(lbl_w, estimate_spans_width_height(sp_s, default_size=cap_sz)[0])
+        item_ws.append(max(mol_widths[idx], lbl_w + 8.0))
 
-    cell_w = max(max_mol_w, max_lbl_w + 8.0) + col_gap
-    total_slots = len(mols) + (1 if extra_slot_dims is not None else 0)
-    n_cols = min(per_row, max(1, total_slots))
-    n_rows = max(1, math.ceil(max(1, total_slots) / float(per_row)))
+        if col_spans is not None and idx < len(col_spans) and col_spans[idx] is not None:
+            sp_i = max(1, min(per_row, int(col_spans[idx])))
+        elif per_row >= 3 and med_w > 1e-6 and mol_widths[idx] > 1.35 * med_w:
+            sp_i = min(per_row, 2)
+        else:
+            sp_i = 1
+        spans.append(sp_i)
+
+    # Pack rows sequentially left-to-right wrapping whenever col_cursor + span > per_row
+    rows_packed: List[List[Tuple[int, int, int]]] = []
+    cur_row_items: List[Tuple[int, int, int]] = []
+    col_cursor = 0
+    for idx, sp_i in enumerate(spans):
+        if cur_row_items and col_cursor + sp_i > per_row:
+            rows_packed.append(cur_row_items)
+            cur_row_items = []
+            col_cursor = 0
+        cur_row_items.append((idx, col_cursor, sp_i))
+        col_cursor += sp_i
+    if cur_row_items:
+        rows_packed.append(cur_row_items)
+
+    n_cols_mols = max((cs + sp for row in rows_packed for _, cs, sp in row), default=1)
+    fallback_col_w = max(med_w, 3.2 * bond_len)
+    col_ws: List[float] = []
+    for c in range(per_row):
+        w1 = max(
+            (item_ws[idx_m] for row in rows_packed for idx_m, cs, sp in row if sp == 1 and cs == c),
+            default=0.0,
+        )
+        col_ws.append(w1 if w1 > 0.0 else fallback_col_w)
+
+    # Proportionally widen spanned columns only if item_w exceeds spanned width
+    for row in rows_packed:
+        for idx_m, cs, sp in row:
+            if sp >= 2:
+                spanned_w = sum(col_ws[c] for c in range(cs, cs + sp)) + (sp - 1) * col_gap
+                if item_ws[idx_m] > spanned_w:
+                    deficit = item_ws[idx_m] - spanned_w
+                    base_sum = sum(col_ws[c] for c in range(cs, cs + sp))
+                    for c in range(cs, cs + sp):
+                        share = (col_ws[c] / base_sum) if base_sum > 1e-6 else (1.0 / sp)
+                        col_ws[c] += deficit * share
+
+    last_row = rows_packed[-1]
+    last_used_cols = last_row[-1][1] + last_row[-1][2]
+    rem_cols = per_row - last_used_cols
+    avail_rem_w = (
+        sum(col_ws[c] for c in range(last_used_cols, per_row)) + max(0, rem_cols - 1) * col_gap
+        if rem_cols >= 1
+        else 0.0
+    )
+    fits_inline = (
+        extra_slot_dims is not None
+        and rem_cols >= 1
+        and extra_slot_dims[0] <= avail_rem_w + 0.35 * col_gap
+    )
+
+    active_cols = per_row if fits_inline else n_cols_mols
+    total_grid_w = sum(col_ws[:active_cols]) + max(0, active_cols - 1) * col_gap
+    col_x0: List[float] = []
+    col_x1: List[float] = []
+    acc_x = -0.5 * total_grid_w
+    for c in range(active_cols):
+        col_x0.append(acc_x)
+        col_x1.append(acc_x + col_ws[c])
+        acc_x += col_ws[c] + col_gap
 
     cur_y = start_y
     trailing_slot: Optional[Tuple[float, float]] = None
-    for r in range(n_rows):
-        i0 = r * per_row
-        i1 = min(len(mols), (r + 1) * per_row)
-        row_mols = [(i, mols[i], bboxes[i]) for i in range(i0, i1)]
-        has_extra_here = (extra_slot_dims is not None) and (r == n_rows - 1) and ((i1 - i0) < per_row)
-        row_mol_h = max((b[3] - b[1] for _, _, b in row_mols), default=0.0)
-        if has_extra_here and extra_slot_dims is not None:
-            row_mol_h = max(row_mol_h, extra_slot_dims[1])
+    min_x_used = col_x0[0] if col_x0 else 0.0
+    max_x_used = col_x1[-1] if col_x1 else 0.0
+    for r_idx, row_items in enumerate(rows_packed):
+        has_extra_here = fits_inline and (r_idx == len(rows_packed) - 1)
+        row_mols_only_h = max((bboxes[idx_m][3] - bboxes[idx_m][1] for idx_m, _, _ in row_items), default=0.0)
+        row_mol_h = max(row_mols_only_h, extra_slot_dims[1]) if (has_extra_here and extra_slot_dims is not None) else row_mols_only_h
 
         cy_row = cur_y + 0.5 * row_mol_h
         row_bot = cy_row + 0.5 * row_mol_h
-        row_n_items = (i1 - i0) + (1 if has_extra_here else 0)
-        use_cols = n_cols if n_rows > 1 else max(1, row_n_items)
 
-        for col_i, (idx_m, mol_asm, b) in enumerate(row_mols):
-            cx_cell = -(0.5 * (use_cols - 1) * cell_w) + col_i * cell_w
+        for idx_m, cs, sp in row_items:
+            mol_asm = mols[idx_m]
+            b = bboxes[idx_m]
+            cx_cell = 0.5 * (col_x0[cs] + col_x1[cs + sp - 1])
             mol_asm.translate(cx_cell - 0.5 * (b[0] + b[2]), cy_row - 0.5 * (b[1] + b[3]))
             nb = mol_asm.bbox(pad=0.35 * bond_len)
-            next_y = cy_row + 0.5 * row_mol_h + 1.05 * cap_sz
+            min_x_used = min(min_x_used, nb[0])
+            max_x_used = max(max_x_used, nb[2])
+            next_y = max(nb[3], cy_row + 0.5 * row_mols_only_h) + 1.05 * cap_sz
             if idx_m < len(titles) and titles[idx_m]:
                 captions_out.append({
                     "text": titles[idx_m],
@@ -827,15 +908,17 @@ def _place_borderless_mol_grid(
                 row_bot = max(row_bot, next_y + sh)
             row_bot = max(row_bot, nb[3])
 
-        if has_extra_here:
-            col_slot = i1 - i0
-            cx_slot = -(0.5 * (use_cols - 1) * cell_w) + col_slot * cell_w
+        if has_extra_here and extra_slot_dims is not None:
+            cx_slot = 0.5 * (col_x0[last_used_cols] + col_x1[per_row - 1])
             trailing_slot = (cx_slot, cy_row)
+            min_x_used = min(min_x_used, cx_slot - 0.5 * extra_slot_dims[0])
+            max_x_used = max(max_x_used, cx_slot + 0.5 * extra_slot_dims[0])
+            row_bot = max(row_bot, cy_row + 0.5 * extra_slot_dims[1])
 
-        cur_y = row_bot + (row_gap if r < n_rows - 1 else 0.0)
+        cur_y = row_bot + (row_gap if r_idx < len(rows_packed) - 1 else 0.0)
 
-    grid_w = max(0.0, n_cols * cell_w - col_gap)
-    return {"width": grid_w, "bottom_y": cur_y, "trailing_slot": trailing_slot, "cell_w": cell_w}
+    grid_w = max(total_grid_w, max_x_used - min_x_used)
+    return {"width": grid_w, "bottom_y": cur_y, "trailing_slot": trailing_slot}
 
 
 def _layout_minimal_scope_grid(
@@ -955,18 +1038,42 @@ def _layout_minimal_scope_grid(
                 leg_asm.skip_identity_gate = True
             cut_col = _resolve_color_idx(leg_spec.get("cut_color", "fg"), style, default=3)
             for nid, nd in list(leg_asm.nodes.items()):
-                if int(nd.get("element", 6)) == 0 or (nd.get("symbol") == "*"):
+                is_true_wildcard = (
+                    nd.get("symbol") == "*"
+                    or (
+                        int(nd.get("element", 6)) == 0
+                        and nd.get("node_type") not in ("Fragment", "Nickname")
+                        and not str(nd.get("custom_text") or "").strip("* ")
+                    )
+                )
+                if is_true_wildcard:
                     nd["node_type"] = "GenericNickname"
                     nd["element"] = 0
                     nd["suppress_label"] = True
                     nd["custom_text"] = None
-                    nbrs = [
-                        (bd["e"] if bd["b"] == nid else bd["b"])
-                        for bd in leg_asm.bonds
-                        if nid in (bd["b"], bd["e"])
-                    ]
-                    if nbrs:
-                        add_wavy_scission_bar(leg_asm, nbrs[0], nid, bond_len, color_idx=cut_col, line_width=1.4)
+                    inc_bds = [bd for bd in leg_asm.bonds if nid in (bd["b"], bd["e"])]
+                    nbrs = [(bd["e"] if bd["b"] == nid else bd["b"]) for bd in inc_bds]
+                    if len(nbrs) == 1:
+                        root_id = nbrs[0]
+                        if root_id in leg_asm.nodes:
+                            p_rt = leg_asm.nodes[root_id]
+                            dx_s = float(nd["x"]) - float(p_rt["x"])
+                            dy_s = float(nd["y"]) - float(p_rt["y"])
+                            ln_s = math.hypot(dx_s, dy_s)
+                            if ln_s > 1e-6:
+                                tgt_len = 0.75 * bond_len
+                                nd["x"] = float(p_rt["x"]) + (dx_s / ln_s) * tgt_len
+                                nd["y"] = float(p_rt["y"]) + (dy_s / ln_s) * tgt_len
+                        inc_bds[0]["display"] = ""
+                        add_wavy_scission_bar(
+                            leg_asm, root_id, nid, bond_len,
+                            color_idx=cut_col, line_width=1.4, at_tip=True, w_half_bl=0.32,
+                        )
+                    elif nbrs:
+                        add_wavy_scission_bar(
+                            leg_asm, nbrs[0], nid, bond_len,
+                            color_idx=cut_col, line_width=1.4, at_tip=True, w_half_bl=0.32,
+                        )
             lb = leg_asm.bbox(pad=0.20 * bond_len)
             leg_label = str(leg_spec.get("label", leg_spec.get("prefix", "G =")))
             sp_leg = parse_rich_text(leg_label, default_size=cap_sz, default_face=1, style=style)
@@ -1039,10 +1146,12 @@ def _layout_minimal_scope_grid(
     titles = list(scene_spec.get("titles", []))
     subtitles = list(scene_spec.get("subtitles", []))
 
+    leg_pos = str(leg_spec.get("position") or "").strip().lower() if isinstance(leg_spec, dict) else ""
     can_inline_legend = (
         leg_asm is not None
-        and bool(leg_spec.get("inline", True))
-        and (len(asms) % per_row != 0)
+        and isinstance(leg_spec, dict)
+        and leg_pos in ("", "auto", "inline")
+        and (leg_spec.get("inline") is not False)
     )
     grid_res = _place_borderless_mol_grid(
         asms,
@@ -1056,6 +1165,7 @@ def _layout_minimal_scope_grid(
         bond_len=bond_len,
         cap_sz=cap_sz,
         captions_out=captions,
+        col_spans=scene_spec.get("col_spans"),
         extra_slot_dims=(leg_box_w, leg_box_h) if can_inline_legend else None,
     )
     grid_w = grid_res["width"]
@@ -1064,7 +1174,7 @@ def _layout_minimal_scope_grid(
     if leg_asm is not None:
         all_mols.append(leg_asm)
         slot_pt = grid_res.get("trailing_slot") if can_inline_legend else None
-        if slot_pt is not None and leg_box_w <= float(grid_res.get("cell_w", 0.0)) + 16.0:
+        if slot_pt is not None:
             bx0 = slot_pt[0] - 0.5 * leg_box_w
             by0 = slot_pt[1] - 0.5 * leg_box_h
         else:

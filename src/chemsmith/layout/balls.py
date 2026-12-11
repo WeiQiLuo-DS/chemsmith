@@ -70,21 +70,26 @@ def add_wavy_scission_bar(
     *,
     color_idx: int = 3,
     line_width: float = 1.6,
+    at_tip: bool = False,
+    w_half_bl: float = 0.34,
 ) -> None:
-    """Suppress dummy attachment label and place a perpendicular wavy scission bar across the stub bond."""
+    """Suppress dummy attachment label and place a perpendicular wavy scission bar across or at the tip of the stub bond."""
     if root_id not in mol_asm.nodes or stub_id not in mol_asm.nodes:
         return
     p_root = mol_asm.nodes[root_id]
     p_st = mol_asm.nodes[stub_id]
     p_st["suppress_label"] = True
     p_st["custom_text"] = None
-    mx_w = 0.5 * (p_root["x"] + p_st["x"])
-    my_w = 0.5 * (p_root["y"] + p_st["y"])
+    if at_tip:
+        mx_w, my_w = float(p_st["x"]), float(p_st["y"])
+    else:
+        mx_w = 0.5 * (p_root["x"] + p_st["x"])
+        my_w = 0.5 * (p_root["y"] + p_st["y"])
     vx_w = p_st["x"] - p_root["x"]
     vy_w = p_st["y"] - p_root["y"]
     ln_w = math.hypot(vx_w, vy_w) or 1.0
     px_w, py_w = -vy_w / ln_w, vx_w / ln_w
-    w_half = 0.34 * bond_len
+    w_half = float(w_half_bl) * bond_len
     mol_asm.extra_lines.append({
         "p1": (mx_w - px_w * w_half, my_w - py_w * w_half),
         "p2": (mx_w + px_w * w_half, my_w + py_w * w_half),
