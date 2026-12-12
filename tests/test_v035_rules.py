@@ -112,36 +112,44 @@ class TestV035Rules(unittest.TestCase):
             self.assertLess(x1, x0, f"{name}: C2-eq substituent must sit strictly left of C2")
 
     # ------------------------------------------------------------------
-    # 3. True 4H3 / 3H4 oxocarbenium half-chair geometry & equatorial priors
+    # 3. Fixed 6-ring 4H3 / 3H4 & 5-ring E3 / 3E / [3.3.0] oxocarbenium templates
     # ------------------------------------------------------------------
     def test_03_true_4h3_3h4_oxocarbenium_half_chair_geometry(self) -> None:
         t4h3 = RING_TEMPLATES["oxo_half_chair_4H3"]
         t3h4 = RING_TEMPLATES["oxo_half_chair_3H4"]
-        self.assertGreater(t4h3.coords["C3"][1], t4h3.coords["C2"][1], "4H3 must place C3 strictly below C2 (y_C3 > y_C2)")
+        # Exact 1.000-BL 15-deg-snap pyranosyl oxocarbenium half-chair templates
+        for tpl in (t4h3, t3h4):
+            roles = tpl.role_order
+            for k in range(6):
+                p0, p1 = tpl.coords[roles[k]], tpl.coords[roles[(k + 1) % 6]]
+                self.assertAlmostEqual(math.hypot(p1[0] - p0[0], p1[1] - p0[1]), 1.0, places=3)
         self.assertGreater(t3h4.coords["C4"][1], t3h4.coords["C3"][1], "3H4 must place C4 down-flap below C3")
 
         lobes_4h3 = chair_exo_lobes("4H3", "default")
-        self.assertAlmostEqual(lobes_4h3["C3"]["up"][0][0], -165.0, places=1)
+        self.assertAlmostEqual(lobes_4h3["C3"]["up"][0][0], 180.0, places=1)
         self.assertAlmostEqual(lobes_4h3["C4"]["down"][0][0], 165.0, places=1)
-        self.assertAlmostEqual(lobes_4h3["C2"]["down"][0][0], 118.0, places=1)
-        self.assertAlmostEqual(lobes_4h3["C2"]["up"][0][0], -90.0, places=1)
+        self.assertAlmostEqual(lobes_4h3["C2"]["down"][0][0], 105.0, places=1)
+        self.assertAlmostEqual(lobes_4h3["C5"]["up"][0][0], -105.0, places=1)
+        self.assertAlmostEqual(lobes_4h3["C2"]["up"][0][0], -94.0, places=1)
 
-        smi = "[O+]1=C[C@H](OCc2ccccc2)[C@@H](OCc2ccccc2)[C@H](OCc2ccccc2)[C@H]1COCc1ccccc1"
-        ir = ir_from_smiles(smi)
-        pyr = PyranoseChairPlugin()
-        pm = pyr.match(ir)[0]
-        style = load_packs(include_user_packs=False).styles["thesis_clean"]
-        asm = assemble_molecule(ir, DisplayIntent.from_dict({"style_pack": "thesis_clean"}), style)
-        self.assertGreater(
-            _node_xy(asm, pm.atom_map["C3"])[1],
-            _node_xy(asm, pm.atom_map["C2"])[1],
-            "Assembled 4H3 oxocarbenium must keep y_C3 > y_C2",
-        )
+        # Verify 6-ring 4H3 + 3H4 and 5-ring E3 + 3E + [3.3.0] all emit ZERO WedgeEnd notch and pass G1+G2+vf
+        oxo_cases = [
+            ("oxo_4h3_glc", "[O+]1=C[C@H](OCc2ccccc2)[C@@H](OCc2ccccc2)[C@H](OCc2ccccc2)[C@H]1COCc1ccccc1", {}),
+            ("oxo_3h4_rha", "C[C@@H]1[O+]=C[C@H](OCc2ccccc2)[C@@H](OCc2ccccc2)[C@H]1OCc1ccccc1", {}),
+            ("oxo_fur_E3_ribf", "C1=[O+][C@H](COCc2ccccc2)[C@@H](OCc2ccccc2)[C@@H]1OCc1ccccc1", {}),
+            ("oxo_fur_3E_ribf", "C1=[O+][C@H](COCc2ccccc2)[C@@H](OCc2ccccc2)[C@@H]1OCc1ccccc1", {"orientations": {"fur_1": {"conformer": "3E"}}}),
+            ("oxo_fur_330_manf", "CC1(C)O[C@@H]2[C@H](O1)C(CC(F)(F)F)=[O+][C@@H]2[C@H]1COC(C)(C)O1", {}),
+        ]
         with tempfile.TemporaryDirectory() as tmp:
-            p = Path(tmp) / "oxo_4h3.cdxml"
-            res = draw_from_ir(ir, p, intent={"style_pack": "thesis_clean"}, emit_svg=False, emit_png=False)
-            _assert_clean_gates(self, res, "oxo_4h3")
-            self.assertTrue(verify_file(p, expected_smiles=smi)["ok"])
+            for tag, smi, extra in oxo_cases:
+                p = Path(tmp) / f"{tag}.cdxml"
+                res = draw_from_ir(ir_from_smiles(smi), p, intent={"style_pack": "thesis_clean", **extra}, emit_svg=False, emit_png=False)
+                _assert_clean_gates(self, res, tag)
+                cdxml_txt = p.read_text(encoding="utf-8")
+                self.assertIn('Display="Bold"', cdxml_txt, f"{tag} missing Bold front edge")
+                self.assertIn('Display="WedgeBegin"', cdxml_txt, f"{tag} missing WedgeBegin edge")
+                self.assertNotIn('Display="WedgeEnd"', cdxml_txt, f"{tag} must NOT emit WedgeEnd on C2-C1")
+                self.assertTrue(verify_file(p, expected_smiles=smi)["ok"], f"{tag} verify_file failed")
 
     # ------------------------------------------------------------------
     # 4. Rule 3: 2-O-Diazoacetate with explicit anomeric_h=True

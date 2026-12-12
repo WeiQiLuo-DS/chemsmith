@@ -84,10 +84,19 @@ class TestUnifiedArchitecture(unittest.TestCase):
             self.assertGreater(Path(prev["png"]).stat().st_size, 500)
 
     def test_ring_template_registry_and_oxo_parity(self) -> None:
-        self.assertEqual(len(RING_TEMPLATES), 14)
+        self.assertEqual(len(RING_TEMPLATES), 19)
+        for key in (
+            "oxo_half_chair_4H3",
+            "oxo_half_chair_3H4",
+            "furanose_oxo_E3",
+            "furanose_oxo_E3_left",
+            "furanose_oxo_3E",
+            "furanose_oxo_3E_left",
+            "furanose_oxo_bicyclic_330",
+        ):
+            self.assertIn(key, RING_TEMPLATES)
         oxo = RING_TEMPLATES["oxo_half_chair_4H3"]
-        gly = RING_TEMPLATES["half_chair_4H5"]
-        self.assertNotAlmostEqual(oxo.coords["C2"][1], gly.coords["C2"][1], places=2)
+        self.assertEqual(oxo.wedge_edges, (("C3", "C4"),))
 
     def test_scene_graph_row_col_grid_and_nested_recipe(self) -> None:
         m1 = ir_from_smiles("CO[C@@H]1O[C@H](CO)[C@@H](O)[C@H](O)[C@H]1O", prefix="a")
@@ -271,7 +280,7 @@ class TestUnifiedArchitecture(unittest.TestCase):
         pkg_meta = json.loads((ROOT / "dsh-bundle" / "package.json").read_text(encoding="utf-8"))
         self.assertEqual(ver_match.group(1), chemsmith.__version__)
         self.assertEqual(pkg_meta["version"], chemsmith.__version__)
-        self.assertEqual(chemsmith.__version__, "0.3.5")
+        self.assertEqual(chemsmith.__version__, "0.3.6")
         changelog_txt = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
         self.assertIn(f"## [{chemsmith.__version__}]", changelog_txt)
 

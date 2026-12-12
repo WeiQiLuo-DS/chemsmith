@@ -492,9 +492,10 @@ def _validate_geometry_page(
                 for rnode in order:
                     for ex in adj[rnode] - cyc_set:
                         chair_c23_up_bonds.add(tuple(sorted((rnode, ex))))
-                if is_oxo_pre and (not is_1c4):
-                    for ex in adj[order[2]] - cyc_set:
-                        oxo_4h3_c2_exo.add(tuple(sorted((order[2], ex))))
+                if is_oxo_pre:
+                    cross_oxo_node = order[3] if is_1c4 else order[2]
+                    for ex in adj[cross_oxo_node] - cyc_set:
+                        oxo_4h3_c2_exo.add(tuple(sorted((cross_oxo_node, ex))))
                 for rnode in front_exo_nodes:
                     for ex in adj[rnode] - cyc_set:
                         chair_exo_c23.add(tuple(sorted((rnode, ex))))
@@ -596,8 +597,8 @@ def _validate_geometry_page(
                     errors.append({"code": "bond_length_out_of_bounds", "bond_id": bd["id"], "len_bl": round(d_bl, 3)})
                 elif d_bl < 0.70 or d_bl > 1.52:
                     warnings.append({"code": "bond_length_deviation", "bond_id": bd["id"], "len_bl": round(d_bl, 3)})
-            elif ksort in oxo_4h3_c2_exo and 1.05 <= d_bl <= 1.75:
-                # Whitelisted 4H3 oxocarbenium C2 axial-UP crossing bond clearing elevated C5-O5 & O5+
+            elif ksort in oxo_4h3_c2_exo and 1.05 <= d_bl <= 1.82:
+                # Whitelisted 4H3/3H4 oxocarbenium axial-UP crossing bond clearing elevated C5-O5 & O5+
                 pass
             elif ksort in chair_c23_up_bonds and 1.05 <= d_bl <= 1.28:
                 # Whitelisted chair axial-up / C5-down lengthened crossing bond

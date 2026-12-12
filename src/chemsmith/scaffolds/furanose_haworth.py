@@ -12,7 +12,12 @@ from ..core.ir import ChemIR
 from .base import ExocyclicSite, LockedSubgraph, ScaffoldMatch
 from .pyranose_chair import _detect_up_down_via_3d_embed, _ir_to_proxy_rdkit, ir_to_rdkit
 
-from .templates import HAWORTH_FURANOSE_LEFT_REL, HAWORTH_FURANOSE_REL
+from .templates import (
+    FURANOSE_OXO_BICYCLIC_330_REL,
+    HAWORTH_FURANOSE_LEFT_REL,
+    HAWORTH_FURANOSE_REL,
+    get_furanose_template,
+)
 
 
 def _outward_ring_bisector(
@@ -341,6 +346,11 @@ class FuranoseHaworthPlugin:
         amap = match.atom_map
         ring_roles = ("O4", "C1", "C2", "C3", "C4")
         ring_ids = {amap[r] for r in ring_roles}
+        o4_id, c1_id = amap["O4"], amap["C1"]
+        is_oxo_ring = (
+            any(b.order >= 2.0 and {b.a, b.b} == {o4_id, c1_id} for b in ir.bonds)
+            or ir.atom_by_id(o4_id).charge > 0
+        )
         exo_up = self._exo_up_map(ir, match)
         acetals = list(match.params.get("acetals", []))
 
@@ -356,7 +366,9 @@ class FuranoseHaworthPlugin:
 
         use_flat_pentagon = has_23_acetal and c2_up and c3_up
 
-        if use_flat_pentagon and view not in ("haworth", "left_anomer"):
+        if is_oxo_ring and use_flat_pentagon and view not in ("haworth", "left_anomer", "e3", "3e", "flat_pentagon"):
+            return self._layout_envelope_330(ir, match, bond_len, exo_up, options=options)
+        if use_flat_pentagon and view not in ("haworth", "left_anomer", "e3", "3e"):
             return self._layout_flat_pentagon(ir, match, bond_len, exo_up, options=options)
         return self._layout_haworth(ir, match, bond_len, exo_up, options=options)
 
@@ -369,22 +381,29 @@ class FuranoseHaworthPlugin:
         options: Optional[Dict[str, Any]] = None,
     ) -> LockedSubgraph:
         options = options or {}
-        view = str(options.get("view", match.params.get("view", "default")))
+        view = str(options.get("view", match.params.get("view", "default"))).lower()
+        conformer = str(options.get("conformer", match.params.get("conformer", ""))).lower()
         anom_style = str(options.get("anomeric_bond_style", "auto")).lower()
         is_left = (view == "left_anomer")
-        rel_verts = HAWORTH_FURANOSE_LEFT_REL if is_left else HAWORTH_FURANOSE_REL
 
         amap = match.atom_map
         o4, c1, c2, c3, c4 = amap["O4"], amap["C1"], amap["C2"], amap["C3"], amap["C4"]
         ring_ids = {o4, c1, c2, c3, c4}
+        is_oxo_ring = (
+            any(b.order >= 2.0 and {b.a, b.b} == {o4, c1} for b in ir.bonds)
+            or ir.atom_by_id(o4).charge > 0
+        )
+        fur_conf = conformer if conformer in ("e3", "3e") else (view if view in ("e3", "3e") else "")
+        tpl = get_furanose_template(fur_conf, left_anomer=is_left, oxocarbenium=is_oxo_ring)
+        rel_verts = tpl.coords
         coords: Dict[str, Tuple[float, float]] = {
             amap[r]: (rel_verts[r][0] * bond_len, rel_verts[r][1] * bond_len)
             for r in ("O4", "C1", "C2", "C3", "C4")
         }
         if is_left:
-            # Inverted front-facing bond styles for 180-deg 3D Z-rotated Haworth furanose
+            # Inverted front-facing bond styles for 180-deg 3D Z-rotated Haworth / oxocarbenium furanose
             bond_styles: Dict[Tuple[str, str], Dict[str, Any]] = {
-                (c1, c2): {"display": "WedgeBegin", "b": c1, "e": c2},
+                (c1, c2): {"display": "" if is_oxo_ring else "WedgeBegin", "b": c1, "e": c2},
                 (c2, c3): {"display": "Bold", "b": c2, "e": c3},
                 (c3, c4): {"display": "WedgeEnd", "b": c3, "e": c4},
                 (c4, o4): {"display": "", "b": c4, "e": o4},
@@ -395,7 +414,7 @@ class FuranoseHaworthPlugin:
             bond_styles = {
                 (c4, c3): {"display": "WedgeBegin", "b": c4, "e": c3},
                 (c3, c2): {"display": "Bold", "b": c3, "e": c2},
-                (c2, c1): {"display": "WedgeEnd", "b": c2, "e": c1},
+                (c2, c1): {"display": "" if is_oxo_ring else "WedgeEnd", "b": c2, "e": c1},
                 (c1, o4): {"display": "", "b": c1, "e": o4},
                 (o4, c4): {"display": "", "b": o4, "e": c4},
             }
@@ -465,10 +484,12 @@ class FuranoseHaworthPlugin:
                 is_dbl = b_ord_map.get((cid, nb), 1.0) >= 2.0
                 is_u = exo_up.get(nb, False)
                 vis_up = None if is_dbl else ((not is_u) if is_left else is_u)
-                if is_dbl:
-                    # Any exocyclic double bond (e.g. Decoyinine C4=CH2, C1=O, C1=CH2) MUST point strictly
-                    # outward along the exterior angle bisector away from the furanose ring centroid!
+                if is_dbl or (is_oxo_ring and role == "C1"):
+                    # Any exocyclic double bond (e.g. Decoyinine C4=CH2, C1=O, C1=CH2) OR planar sp2
+                    # furanosyl oxocarbenium C1 substituent MUST point strictly outward along the
+                    # exterior angle bisector away from the furanose ring centroid!
                     uv_n = _outward_ring_bisector(coords, ring_order_h, cid)
+                    vis_up = None
                 elif spiro_pair:
                     # Fan quaternary spiro substituents cleanly outward (±54 deg) so 3D normal sign
                     # stays unambiguous AND spiro bisector is non-degenerate!
@@ -527,7 +548,7 @@ class FuranoseHaworthPlugin:
                     z_overrides[(cid, nb)] = 5
                     z_overrides[(o4, c4)] = -5
 
-                exo_len_bl = 1.14 if cross_key is not None else 1.0
+                exo_len_bl = (1.42 if is_oxo_ring else 1.14) if cross_key is not None else 1.0
                 sxy = (cx + uv_n[0] * bond_len * exo_len_bl, cy + uv_n[1] * bond_len * exo_len_bl)
                 coords[nb] = sxy
                 exo_disp = ""
@@ -1049,13 +1070,11 @@ class FuranoseHaworthPlugin:
         amap = match.atom_map
         o4, c1, c2, c3, c4 = amap["O4"], amap["C1"], amap["C2"], amap["C3"], amap["C4"]
         ring_ids = {o4, c1, c2, c3, c4}
-        rel = {
-            "O4": (0.00, -0.18),
-            "C1": (+1.26, +0.04),
-            "C2": (+0.72, +0.46),
-            "C3": (-0.72, +0.46),
-            "C4": (-1.26, +0.04),
-        }
+        is_oxo_env = (
+            any(b.order >= 2.0 and {b.a, b.b} == {o4, c1} for b in ir.bonds)
+            or ir.atom_by_id(o4).charge > 0
+        )
+        rel = FURANOSE_OXO_BICYCLIC_330_REL
         coords: Dict[str, Tuple[float, float]] = {
             amap[r]: (rel[r][0] * bond_len, rel[r][1] * bond_len)
             for r in ("O4", "C1", "C2", "C3", "C4")
@@ -1063,7 +1082,7 @@ class FuranoseHaworthPlugin:
         bond_styles: Dict[Tuple[str, str], Dict[str, Any]] = {
             (c4, c3): {"display": "WedgeBegin", "b": c4, "e": c3},
             (c3, c2): {"display": "Bold", "b": c3, "e": c2},
-            (c2, c1): {"display": "WedgeEnd", "b": c2, "e": c1},
+            (c2, c1): {"display": "" if is_oxo_env else "WedgeEnd", "b": c2, "e": c1},
             (c1, o4): {"display": "", "b": c1, "e": o4},
             (o4, c4): {"display": "", "b": o4, "e": c4},
         }

@@ -195,32 +195,32 @@ def derive_chair_exo_priors(
         sgn_xf = -1.0 if is_xflip else 1.0
         if oxocarbenium:
             if not is_1c4:
-                # Textbook 4H3 half-chair (D-series): C4 UP-flap, C3 LOWEST DOWN-flap (strictly below C2),
-                # C5-O5+=C1-C2 slanted coplanar plane. Match canonical 4C1 substituent directions:
-                # C5 eq UP (-118 deg), C4 eq DOWN (+165 deg), C3 eq UP (-165 deg),
-                # C2 pseudo-eq DOWN (+118 deg, BnO on left), C2 pseudo-ax UP (-90 deg straight UP).
+                # Canonical 1.000-BL 15-deg-snap 4H3 oxocarbenium half-chair (D-series):
+                # C5 eq UP (-105 deg), C4 eq DOWN (+165 deg), C3 eq UP (180 deg horizontal LEFT),
+                # C2 eq DOWN (+105 deg, BnO on left), C2 ax UP (-90 deg straight UP).
                 if role == "C5":
-                    eq_deg = sgn_xf * -118.0
+                    eq_deg = sgn_xf * -105.0
                 elif role == "C4":
                     eq_deg = sgn_xf * 165.0
                 elif role == "C3":
-                    eq_deg = sgn_xf * -165.0
+                    eq_deg = 180.0
                 elif role == "C2":
-                    eq_deg = sgn_xf * 118.0
-                    ax_deg = sgn_xf * -90.0
+                    eq_deg = sgn_xf * 105.0
+                    ax_deg = sgn_xf * -94.0
             else:
-                # Symmetric 3H4 half-chair (L-series mirror): C3 UP-flap, C4 DOWN-flap, C5-O5+=C1-C2 coplanar.
-                # C4 eq UP (-165 deg), C5 eq DOWN (-165 deg), C2 eq UP (-18 deg), C3 eq DOWN (+118 deg).
+                # Exact 1.000-BL 15-deg-snap 3H4 oxocarbenium half-chair mirror (L-series):
+                # C4 eq UP (-165 deg), C5 eq DOWN (180 deg), C2 eq UP (-15 deg), C3 eq DOWN (+105 deg).
                 if role == "C4":
                     eq_deg = sgn_xf * -165.0
                 elif role == "C5":
-                    eq_deg = sgn_xf * -165.0
+                    eq_deg = 180.0
                 elif role == "C2":
-                    eq_deg = sgn_xf * -18.0
+                    eq_deg = sgn_xf * -15.0
                 elif role == "C3":
-                    eq_deg = sgn_xf * 118.0
-            if min(_adiff_deg(eq_deg, ext1), _adiff_deg(eq_deg, ext2)) < 16.0:
-                eq_deg = sgn_xf * (-165.0 if (not is_1c4) else -165.0)
+                    eq_deg = sgn_xf * 105.0
+                    ax_deg = sgn_xf * -94.0
+            if min(_adiff_deg(eq_deg, ext1), _adiff_deg(eq_deg, ext2)) < 12.0:
+                eq_deg = sgn_xf * -165.0
 
         # Map screen-up vs screen-down to true chemical "up" vs "down"
         ax_is_chem_up = ax_screen_down if is_xflip else (not ax_screen_down)
@@ -229,7 +229,10 @@ def derive_chair_exo_priors(
         if (not is_1c4) and role == "C2" and ax_is_chem_up:
             # Universal carbohydrate convention on 4C1 & 4H3: lock C2 equatorial-DOWN strictly DOWN-LEFT
             # (BnO on the left side, never flipping down-right toward C1 axial / radical / anomeric-H).
-            eq_lobes = (-118.0, -126.0, -110.0) if is_xflip else (118.0, 126.0, 110.0)
+            if oxocarbenium:
+                eq_lobes = (-105.0, -94.0, -115.0) if is_xflip else (105.0, 94.0, 115.0)
+            else:
+                eq_lobes = (-118.0, -126.0, -110.0) if is_xflip else (118.0, 126.0, 110.0)
         elif min_ext_ax > 60.0:
             # Reflected alternative equatorial lobe across vertical axis (for avoiding anomeric/neighboring axial crowding)
             alt_deg = (118.0 if eq_deg > 0 else -118.0) if abs(eq_deg) < 90.0 else (75.0 if eq_deg > 0 else -75.0)
@@ -240,8 +243,11 @@ def derive_chair_exo_priors(
         # Crossing axial bonds get slightly longer base length so they emerge cleanly past crossed ring edge (and clear O5)
         is_cross_ax = (min_ext_ax > 60.0)
         if oxocarbenium and (not is_1c4) and role == "C2":
-            # In 4H3, C2 axial-UP crosses rear C5-O5 (dy=0.87 BL) and rises to 1.65 BL to cleanly clear O5+ and C5-C6
-            ax_len = 1.65
+            # In 4H3, C2 axial-UP crosses rear C5-O5 (dy=1.04 BL) and rises to 1.80 BL to cleanly clear O5+ and C5-C6
+            ax_len = 1.80
+        elif oxocarbenium and is_1c4 and role == "C3":
+            # In 3H4, C3 axial-UP crosses rear C5-O5 (dy=0.90 BL) and rises to 1.32 BL to cleanly clear O5+
+            ax_len = 1.32
         else:
             ax_len = 1.27 if is_cross_ax else 1.00
 
@@ -985,12 +991,12 @@ class PyranoseChairPlugin:
             }
             z_overrides = {(c3, c2): 10}
         elif is_oxocarbenium:
-            # Authentic 4H3 half-chair (NPR 2015 Scheme 2 / ACR 2018 Fig. 4 / Chem. Rev. 2022 Scheme 1B):
-            # retains WedgeEnd tapering from front sp3 C2 into planar sp2 C1!
+            # Fixed canonical 4H3 / 3H4 oxocarbenium half-chair bond styles (matching OXO_HALF_CHAIR_4H3 template):
+            # C4->C3 WedgeBegin, C3-C2 Bold, C2-C1 plain (planar sp2 transition into C1=O5+, zero C2 notch!).
             bond_styles = {
                 (c4, c3): {"display": "WedgeBegin", "b": c4, "e": c3},
                 (c3, c2): {"display": "Bold", "b": c3, "e": c2},
-                (c2, c1): {"display": "WedgeEnd", "b": c2, "e": c1},
+                (c2, c1): {"display": "", "b": c2, "e": c1},
                 (c1, o5): {"display": "", "b": c1, "e": o5},
                 (o5, c5): {"display": "", "b": o5, "e": c5},
                 (c5, c4): {"display": "", "b": c5, "e": c4},

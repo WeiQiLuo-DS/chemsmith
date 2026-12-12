@@ -487,8 +487,8 @@ class TestWave1EnginePrimitives(unittest.TestCase):
         cdxml_oxc = Path(res_oxc["cdxml"]).read_text(encoding="utf-8")
         self.assertIn('Display="Bold"', cdxml_oxc)
         self.assertIn('Display="WedgeBegin"', cdxml_oxc)
-        # Authentic 4H3 half-chair (Zhang/Yu NPR 2015 Scheme 2, Yu ACR 2018 Fig. 4, Chem. Rev. 2022 Scheme 1B) retains WedgeEnd from C2->C1
-        self.assertIn('Display="WedgeEnd"', cdxml_oxc)
+        # Canonical 1.000-BL 15-deg-snap 4H3 half-chair uses plain C2->C1 (no WedgeEnd stair-step notch at C2)
+        self.assertNotIn('Display="WedgeEnd"', cdxml_oxc)
 
         # 6. Exo-glycal C1=CHR (planar sp2 C1 + double bond)
         ir_exo = ir_from_smiles("C/C=C1\\O[C@H](CO)[C@@H](O)[C@H](O)[C@H]1O")

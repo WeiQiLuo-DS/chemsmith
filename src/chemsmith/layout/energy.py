@@ -779,8 +779,15 @@ def relax_peripheral_energy(
                 len_choices = (cur_len, bond_len, 1.08 * bond_len, 0.92 * bond_len, 0.86 * bond_len) if (ep is None or abs(cur_len - bond_len) < 0.16 * bond_len) else (cur_len,)
 
             best_xy = orig_xy
+            ax_ref_deg = (
+                math.degrees(math.atan2(ep.lobe_vecs[0][1], ep.lobe_vecs[0][0]))
+                if (ep is not None and ep.is_axial and ep.lobe_vecs)
+                else None
+            )
             for dd in deltas:
                 ca_deg = base_deg + dd
+                if ax_ref_deg is not None and abs(((ca_deg - ax_ref_deg + 180.0) % 360.0) - 180.0) > 16.5:
+                    continue
                 if _violates_x_sign(ep, ca_deg):
                     continue
                 ux, uy = _uvec(ca_deg)

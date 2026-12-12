@@ -4,6 +4,18 @@ All notable changes to **ChemSmith** are documented in this file.
 
 ## [Unreleased]
 
+## [0.3.6] - 2026-12-13
+
+### Added
+- **Fixed 5-Membered Furanosyl Oxocarbenium Ring Templates (`scaffolds/templates.py`, `scaffolds/furanose_haworth.py`)**:
+  - Registered 5 canonical 5-membered furanosyl oxocarbenium `RingTemplate` entries (`furanose_oxo_E3`, `furanose_oxo_E3_left`, `furanose_oxo_3E`, `furanose_oxo_3E_left`, and `furanose_oxo_bicyclic_330`; total 19 registered ring templates) with `get_furanose_template()` resolution.
+  - Monocyclic furanosyl oxocarbeniums (`2°` & `3°` `C1=O4+`, e.g. `D-Ribf`, `D-Araf`) automatically render on the fixed `E3` envelope (or explicit `conformer: "3E"`), using crisp `C4→C3` `WedgeBegin`, `C3–C2` `Bold`, plain `C2–C1` (zero notch), outward `sp2` `C1` bisector, and `1.42 BL` upward crossing clearance over `O4–C1`/`O4–C4`; cis-2,3-acetal bicyclic furanosyl oxocarbeniums automatically route to the elevated `[3.3.0]` `furanose_oxo_bicyclic_330` template with plain `C2–C1`.
+
+### Changed
+- **Fixed 1.000-BL `15°`-Snap 6-Membered Pyranosyl Oxocarbenium Templates (`scaffolds/templates.py`, `scaffolds/pyranose_chair.py`, `layout/energy.py`, `gates/geometry_gate.py`)**:
+  - Locked `oxo_half_chair_4H3` and L-series mirror `oxo_half_chair_3H4` to exact `1.000 BL` `15°`-snap half-chair geometry (`C4→C3` `WedgeBegin`, `C3–C2` `Bold`, plain `C2–C1` — permanently eliminating the `C2` `WedgeEnd` stair-step notch across bare and substituted `4H3`/`3H4` oxocarbeniums).
+  - Locked exact `15°`-snap substituent directions on `4H3` (`C5=-105°`, `C4=+165°`, `C3=180°`, `C2=+105°` left-locked, `C2` axial-UP `-94°` at `1.80 BL` clearing `O5+`) and `3H4` (`C4=-165°`, `C5=180°`, `C2=-15°`, `C3=+105°`, `C3` axial-UP `-94°` at `1.32 BL`), extended Gate 2's crossing whitelist cleanly to both `4H3` `C2` and `3H4` `C3`, and capped cumulative Pass-2 axial polish drift at `<= 16.5°`.
+
 ## [0.3.5] - 2026-12-12
 
 ### Changed
