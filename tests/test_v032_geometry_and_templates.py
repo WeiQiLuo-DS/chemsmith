@@ -562,6 +562,82 @@ class TestV032GeometryAndTemplates(unittest.TestCase):
                 f"box=[{x0:.1f},{y0:.1f},{x1:.1f},{y1:.1f}]",
             )
 
+    # ------------------------------------------------------------------
+    # 8. v0.3.3 edge cases: redundant-@ adamantane bridgeheads (< 2s)
+    #    & Kdo / per-acetylated Neu5Ac glycerol sidechains on chair
+    # ------------------------------------------------------------------
+    def test_08_v033_adamantane_redundant_stereo_and_kdo_neu5ac_glycerol(self) -> None:
+        import time
+
+        # (a) Achiral adamantane bridgeheads carrying redundant/inconsistent @/@@ tags must not hang
+        #     and must pass Gate 1 + Gate 2 with 0 errors and 0 warnings.
+        adam_cases = {
+            "adam_radical_redundant": "[C@]34CC5C[C@@H](C[C@H](C5)C3)C4",
+            "adam_1ol_redundant": "O[C@]34CC5C[C@@H](C[C@H](C5)C3)C4",
+            "adam_1ol_3d_tags": "O[C@]12C[C@H]3C[C@H](C[C@H](C3)C1)C2",
+            "adam_1glcp_redundant": "O[C@H]1[C@H](O)[C@@H](CO)O[C@@H](O[C@]34CC5C[C@@H](C[C@H](C5)C3)C4)[C@@H]1O",
+            "rimantadine_redundant": "C[C@H](N)[C@]12CC3C[C@@H](C[C@H](C3)C1)C2",
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            for name, smi in adam_cases.items():
+                t0 = time.perf_counter()
+                ir = ir_from_smiles(smi)
+                res = draw_from_ir(
+                    ir,
+                    Path(tmp) / f"{name}.cdxml",
+                    intent={"style_pack": "thesis_clean"},
+                    emit_svg=False,
+                    emit_png=False,
+                )
+                dt = time.perf_counter() - t0
+                self.assertLess(dt, 2.0, f"{name} took {dt:.2f}s (expected < 2.0s)")
+                _assert_zero_gate_issues(self, res, name)
+
+        # (b) Kdo (2-carbon glycerol C7-C8) & Neu5Ac (3-carbon glycerol C7-C8-C9), free & per-acetylated,
+        #     on chair conformers with exact RDKit 2D star-parity wedge/hash stereo and zero collisions.
+        pyr = PyranoseChairPlugin()
+        uloso_cases = {
+            "Kdo_free": ("O=C(O)[C@]1(O)C[C@@H](O)[C@H](O)[C@@H]([C@H](O)CO)O1", "4C1", 2),
+            "Kdo_manno_free": ("O=C(O)[C@]1(O)C[C@@H](O)[C@@H](O)[C@@H]([C@H](O)CO)O1", "4C1", 2),
+            "Kdo_perAc_OMe": (
+                "COC(=O)[C@]1(OC(C)=O)C[C@@H](OC(C)=O)[C@H](OC(C)=O)[C@@H]([C@H](OC(C)=O)COC(C)=O)O1",
+                "4C1",
+                2,
+            ),
+            "Kdo_manno_perAc_OMe": (
+                "COC(=O)[C@]1(OC(C)=O)C[C@@H](OC(C)=O)[C@@H](OC(C)=O)[C@@H]([C@H](OC(C)=O)COC(C)=O)O1",
+                "4C1",
+                2,
+            ),
+            "Neu5Ac_free": ("CC(=O)N[C@@H]1[C@@H](O)C[C@@](O)(C(=O)O)O[C@H]1[C@@H](O)[C@H](O)CO", "1C4", 3),
+            "Neu5Ac_perAc_OMe": (
+                "CC(=O)N[C@@H]1[C@@H](OC(C)=O)C[C@@](O)(C(=O)OC)O[C@H]1[C@@H](OC(C)=O)[C@H](OC(C)=O)COC(C)=O",
+                "1C4",
+                3,
+            ),
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            for name, (smi, exp_conf, exp_glen) in uloso_cases.items():
+                ir = ir_from_smiles(smi)
+                matches = pyr.match(ir)
+                self.assertEqual(len(matches), 1, f"{name}: expected 1 pyranose chair match")
+                mt = matches[0]
+                self.assertEqual(mt.params.get("conformer"), exp_conf, f"{name}: unexpected conformer")
+                self.assertEqual(mt.params.get("c6_kind"), "glycerol", f"{name}: expected c6_kind='glycerol'")
+                self.assertEqual(
+                    len(mt.params.get("glycerol_carbons", ())),
+                    exp_glen,
+                    f"{name}: expected {exp_glen}-carbon glycerol chain",
+                )
+                res = draw_from_ir(
+                    ir,
+                    Path(tmp) / f"{name}.cdxml",
+                    intent={"style_pack": "thesis_clean"},
+                    emit_svg=False,
+                    emit_png=False,
+                )
+                _assert_zero_gate_issues(self, res, name)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

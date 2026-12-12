@@ -78,6 +78,36 @@ def _rect_clearance(r1: Tuple[float, float, float, float], r2: Tuple[float, floa
     return -min(ox, oy)
 
 
+def _point_in_polygon_with_margin(
+    pt: Tuple[float, float],
+    poly: List[Tuple[float, float]],
+) -> Tuple[bool, float]:
+    """Return (is_inside_polygon, min_distance_to_any_edge_pt) via ray casting."""
+    px, py = pt
+    n = len(poly)
+    if n < 3:
+        return False, 0.0
+    inside = False
+    min_d = 1e9
+    j = n - 1
+    for i in range(n):
+        xi, yi = poly[i]
+        xj, yj = poly[j]
+        if ((yi > py) != (yj > py)) and (px < (xj - xi) * (py - yi) / ((yj - yi) or 1e-18) + xi):
+            inside = not inside
+        dx, dy = xi - xj, yi - yj
+        l2 = dx * dx + dy * dy
+        if l2 > 1e-12:
+            t = max(0.0, min(1.0, ((px - xj) * dx + (py - yj) * dy) / l2))
+            d = math.hypot(px - (xj + t * dx), py - (yj + t * dy))
+        else:
+            d = math.hypot(px - xi, py - yi)
+        if d < min_d:
+            min_d = d
+        j = i
+    return inside, min_d
+
+
 def _fit_chair_canonical(
     nodes: Dict[str, Dict[str, Any]],
     bonds: List[Dict[str, Any]],
@@ -424,7 +454,10 @@ def _validate_geometry_page(
                 ring_idx_seq += 1
 
         chair_rings = _find_simple_cycles(nodes, bonds, 6)
+        five_rings = _find_simple_cycles(nodes, bonds, 5)
         fitted_chairs: List[Tuple[List[str], bool, bool, float, Tuple[float, float]]] = []
+        oxo_4h3_c2_exo: Set[Tuple[str, str]] = set()
+        bmap_pre = {(b["b"], b["e"]): b for b in bonds} | {(b["e"], b["b"]): b for b in bonds}
         for cyc in chair_rings:
             for k in range(6):
                 edge = tuple(sorted((cyc[k], cyc[(k + 1) % 6])))
@@ -450,14 +483,21 @@ def _validate_geometry_page(
                     chair_o5c5_edges.add(tuple(sorted((order[0], order[5]))))
                     front_exo_nodes = (order[2], order[3])
                 cyc_set = set(order)
+                is_oxo_pre = (
+                    float(bmap_pre.get((order[1], order[2]), {}).get("order", 1.0)) < 2.0
+                    and float(bmap_pre.get((order[0], order[1]), {}).get("order", 1.0)) >= 2.0
+                )
                 for rnode in order:
                     for ex in adj[rnode] - cyc_set:
                         chair_c23_up_bonds.add(tuple(sorted((rnode, ex))))
+                if is_oxo_pre and (not is_1c4):
+                    for ex in adj[order[2]] - cyc_set:
+                        oxo_4h3_c2_exo.add(tuple(sorted((order[2], ex))))
                 for rnode in front_exo_nodes:
                     for ex in adj[rnode] - cyc_set:
                         chair_exo_c23.add(tuple(sorted((rnode, ex))))
 
-        for cyc in _find_simple_cycles(nodes, bonds, 5):
+        for cyc in five_rings:
             for k in range(5):
                 edge = tuple(sorted((cyc[k], cyc[(k + 1) % 5])))
                 all_ring_bonds.add(edge)
@@ -473,15 +513,53 @@ def _validate_geometry_page(
                         haworth_ring_edges.add(tuple(sorted((cyc[j], cyc[(j + 1) % 5]))))
                     break
 
-        # Detect inter-ring glycosidic bridge bonds (including 1->6 via C6)
+        # Identify bridged polycycles / cages (any 5/6-ring sharing >= 3 atoms with another 5/6-ring,
+        # e.g. adamantane, [3.2.1] bicyclics, norbornane) so 3D cage perspective foreshortening & interior
+        # bridge projections are cleanly distinguished from 2D monocyclic / fused-ring defects.
+        rings_56 = list(five_rings) + list(chair_rings)
+        rings_56_sets = [set(c) for c in rings_56]
+        bridged_ring_indices: Set[int] = set()
+        bridged_cage_atoms: Set[str] = set()
+        for r_i in range(len(rings_56_sets)):
+            for r_j in range(r_i + 1, len(rings_56_sets)):
+                if len(rings_56_sets[r_i] & rings_56_sets[r_j]) >= 3:
+                    bridged_ring_indices.add(r_i)
+                    bridged_ring_indices.add(r_j)
+                    bridged_cage_atoms |= rings_56_sets[r_i]
+                    bridged_cage_atoms |= rings_56_sets[r_j]
+
+        # Detect inter-ring glycosidic bridge bonds (including 1->6 via C6 and C-glycosidic -CHF-/-CF2-/-CH2-)
         glycosidic_bridge_bonds: Set[Tuple[str, str]] = set()
         glycosidic_bridge_atoms: List[Tuple[str, str, str]] = []
         for nid, nd in nodes.items():
-            if nid in ring_atom_owner or nd["element"] not in (7, 8, 16) or len(adj[nid]) != 2:
+            if nid in ring_atom_owner:
                 continue
+            el_br = nd["element"]
             nb_list = sorted(adj[nid])
+            if el_br in (7, 8, 16) and len(nb_list) == 2:
+                cand_nbs = nb_list
+            elif el_br == 6 and 2 <= len(nb_list) <= 4:
+                # sp3 C-glycosidic bridge (e.g. -CH2-, -CHF-, -CF2-) linking two distinct rings (never sp/sp2 C#C/C=C!)
+                if any(
+                    float(bmap_pre.get((nid, nb), {}).get("order", 1.0)) > 1.1
+                    for nb in nb_list
+                ):
+                    continue
+                ring_side_nbs: List[str] = []
+                non_ring_ok = True
+                for nb in nb_list:
+                    if nb in ring_atom_owner or any(x != nid and x in ring_atom_owner for x in adj[nb]):
+                        ring_side_nbs.append(nb)
+                    elif len(adj[nb]) > 1:
+                        non_ring_ok = False
+                        break
+                if (not non_ring_ok) or len(ring_side_nbs) != 2:
+                    continue
+                cand_nbs = ring_side_nbs
+            else:
+                continue
             reached_rings: List[int] = []
-            for nb in nb_list:
+            for nb in cand_nbs:
                 if nb in ring_atom_owner:
                     reached_rings.append(ring_atom_owner[nb])
                 else:
@@ -489,9 +567,9 @@ def _validate_geometry_page(
                     if r2:
                         reached_rings.append(r2[0])
             if len(reached_rings) == 2 and reached_rings[0] != reached_rings[1]:
-                glycosidic_bridge_bonds.add(tuple(sorted((nid, nb_list[0]))))
-                glycosidic_bridge_bonds.add(tuple(sorted((nid, nb_list[1]))))
-                glycosidic_bridge_atoms.append((nid, nb_list[0], nb_list[1]))
+                glycosidic_bridge_bonds.add(tuple(sorted((nid, cand_nbs[0]))))
+                glycosidic_bridge_bonds.add(tuple(sorted((nid, cand_nbs[1]))))
+                glycosidic_bridge_atoms.append((nid, cand_nbs[0], cand_nbs[1]))
 
         # 2. Bond lengths check
         for bd in bonds:
@@ -511,6 +589,9 @@ def _validate_geometry_page(
                     errors.append({"code": "bond_length_out_of_bounds", "bond_id": bd["id"], "len_bl": round(d_bl, 3)})
                 elif d_bl < 0.70 or d_bl > 1.52:
                     warnings.append({"code": "bond_length_deviation", "bond_id": bd["id"], "len_bl": round(d_bl, 3)})
+            elif ksort in oxo_4h3_c2_exo and 1.05 <= d_bl <= 1.75:
+                # Whitelisted 4H3 oxocarbenium C2 axial-UP crossing bond clearing elevated C5-O5 & O5+
+                pass
             elif ksort in chair_c23_up_bonds and 1.05 <= d_bl <= 1.28:
                 # Whitelisted chair axial-up / C5-down lengthened crossing bond
                 pass
@@ -543,7 +624,48 @@ def _validate_geometry_page(
 
         bmap_g = {(b["b"], b["e"]): b for b in bonds} | {(b["e"], b["b"]): b for b in bonds}
         chair_axial_bonds: Set[Tuple[str, str]] = set()
+        upright_chair_c1s: Set[str] = {
+            ord_c[1]
+            for ord_c, _, xf_c, _, _ in fitted_chairs
+            if (not xf_c) and (nodes[ord_c[0]]["y"] <= sum(nodes[n]["y"] for n in ord_c) / 6.0 + 0.12 * bl)
+        }
+        all_chair_ring_atoms: Set[str] = {n for ord_c, _, _, _, _ in fitted_chairs for n in ord_c}
+
+        def _is_c1_head_to_head_partner(c1_id: str) -> bool:
+            """True when c1_id connects via a short acyclic linker (<= 4 hops, e.g. trehalose 1<->1 or C1-C#C-C1) to an upright chair C1."""
+            if not upright_chair_c1s:
+                return False
+            frontier = [(nb, 1) for nb in adj.get(c1_id, ()) if nb not in all_chair_ring_atoms]
+            seen_h: Set[str] = {c1_id}
+            while frontier:
+                cur_h, dist_h = frontier.pop(0)
+                if cur_h in seen_h:
+                    continue
+                seen_h.add(cur_h)
+                if dist_h >= 4:
+                    continue
+                for nxt_h in adj.get(cur_h, ()):
+                    if nxt_h in upright_chair_c1s and nxt_h != c1_id:
+                        return True
+                    if nxt_h not in all_chair_ring_atoms and nxt_h not in seen_h:
+                        frontier.append((nxt_h, dist_h + 1))
+            return False
+
         for order, is_1c4, is_xflip, rot_to_tpl, _ in fitted_chairs:
+            # 2b-i. Reject upside-down (180-deg inverted) standard pyranose chairs where O5 sits in lower half!
+            # Exempt symmetric C1-to-C1 head-to-head partner chairs (e.g. trehalose or Glc-C#C-Glc) paired with an upright chair.
+            if not is_xflip:
+                y_center_ch = sum(nodes[nid]["y"] for nid in order) / 6.0
+                y_o5_ch = nodes[order[0]]["y"]
+                if y_o5_ch > y_center_ch + 0.12 * bl and not (
+                    len(fitted_chairs) >= 2 and _is_c1_head_to_head_partner(order[1])
+                ):
+                    errors.append({
+                        "code": "upside_down_pyranose_chair",
+                        "o5_atom": order[0],
+                        "dy_bl": round((y_o5_ch - y_center_ch) / bl, 3),
+                    })
+
             is_endo_g = float(bmap_g.get((order[1], order[2]), {}).get("order", 1.0)) >= 2.0
             is_oxo_g = (not is_endo_g) and float(bmap_g.get((order[0], order[1]), {}).get("order", 1.0)) >= 2.0
             conf_g = ("5H4" if is_1c4 else "4H5") if is_endo_g else (("3H4" if is_1c4 else "4H3") if is_oxo_g else ("1C4" if is_1c4 else "4C1"))
@@ -643,6 +765,53 @@ def _validate_geometry_page(
                     "angle_deg": round(v_deg, 1),
                 })
 
+        # 2d. Reject exocyclic substituents terminating strictly inside a parent 5- or 6-membered SSSR ring
+        #     (e.g. Decoyinine C4=CH2 pointing inward into the furanose ring), excluding bridged cages & Markush stubs.
+        for r_idx_56, cyc in enumerate(rings_56):
+            if r_idx_56 in bridged_ring_indices:
+                continue
+            rset = rings_56_sets[r_idx_56]
+            clen = len(cyc)
+            if sum(1 for rn in cyc if atom_cycle_count.get(rn, 0) >= 2) >= 3:
+                continue
+            # Skip non-SSSR chordal cycles (two non-adjacent vertices directly bonded)
+            has_chord = False
+            for ci in range(clen):
+                u_c = cyc[ci]
+                prev_c = cyc[(ci - 1) % clen]
+                next_c = cyc[(ci + 1) % clen]
+                for nb_c in adj.get(u_c, ()):
+                    if nb_c in rset and nb_c not in (prev_c, next_c):
+                        has_chord = True
+                        break
+                if has_chord:
+                    break
+            if has_chord:
+                continue
+            poly = [(nodes[rn]["x"], nodes[rn]["y"]) for rn in cyc]
+            for rn in cyc:
+                for ex in adj.get(rn, ()):
+                    if ex in rset or atom_cycle_count.get(ex, 0) > 0:
+                        continue
+                    bd_ex = bmap_g.get((rn, ex))
+                    if bd_ex is None or bd_ex.get("non_covalent") or float(bd_ex.get("order", 1.0)) < 1.0:
+                        continue
+                    nd_ex = nodes[ex]
+                    el_ex = nd_ex["element"]
+                    if el_ex in (0, 1) or _is_metal_el(el_ex):
+                        continue
+                    if nd_ex.get("node_type") in ("GenericNickname", "ExternalConnectionPoint", "Unspecified"):
+                        continue
+                    inside_poly, margin_pt = _point_in_polygon_with_margin((nd_ex["x"], nd_ex["y"]), poly)
+                    if inside_poly and margin_pt >= 2.5:
+                        errors.append({
+                            "code": "exocyclic_inside_ring",
+                            "ring_atom": rn,
+                            "atom": ex,
+                            "ring_size": clen,
+                            "margin_pt": round(margin_pt, 2),
+                        })
+
         # 3. Non-bonded atom clearance (>= 0.50 BL)
         nids = sorted(nodes.keys())
         for i in range(len(nids)):
@@ -654,6 +823,15 @@ def _validate_geometry_page(
                     continue
                 pb = (nodes[b]["x"], nodes[b]["y"])
                 d_bl = math.hypot(pa[0] - pb[0], pa[1] - pb[1]) / bl
+                if (
+                    a in bridged_cage_atoms
+                    and b in bridged_cage_atoms
+                    and nodes[a]["element"] == 6
+                    and nodes[b]["element"] == 6
+                    and d_bl >= 0.44
+                ):
+                    # Canonical 3D bridged-cage perspective foreshortening (e.g. ChemDraw pointed-apex adamantane)
+                    continue
                 if d_bl < 0.48:
                     has_non_chair_bridge = (not chair_ring_edges) and (not haworth_ring_edges) and any(
                         cnt >= 2 for cnt in bond_cycle_count.values()

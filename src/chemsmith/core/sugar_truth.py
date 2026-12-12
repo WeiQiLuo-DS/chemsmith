@@ -427,9 +427,11 @@ def _attach_smiles_branch_3d(
         Chem.AssignStereochemistry(frag_h, cleanIt=True, force=True)
         params = AllChem.ETKDGv3()
         params.randomSeed = 42
+        params.maxIterations = 50
         rc = AllChem.EmbedMolecule(frag_h, params)
         if rc != 0:
             params.useRandomCoords = True
+            params.maxIterations = 50
             rc = AllChem.EmbedMolecule(frag_h, params)
         if rc != 0:
             raise ValueError(f"Failed to generate 3D conformer for chiral substituent: {smiles_with_star!r}")

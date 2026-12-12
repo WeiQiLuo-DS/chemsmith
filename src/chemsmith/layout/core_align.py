@@ -194,6 +194,17 @@ def _rotate_assembled_molecule(asm: AssembledMolecule, theta_rad: float) -> None
     for ln in asm.extra_lines:
         ln["p1"] = _rot(float(ln["p1"][0]), float(ln["p1"][1]))
         ln["p2"] = _rot(float(ln["p2"][0]), float(ln["p2"][1]))
+    for gr in getattr(asm, "graphics", []):
+        if "center" in gr:
+            gr["center"] = _rot(float(gr["center"][0]), float(gr["center"][1]))
+        if "tip" in gr:
+            gr["tip"] = _rot(float(gr["tip"][0]), float(gr["tip"][1]))
+        if "p1" in gr:
+            gr["p1"] = _rot(float(gr["p1"][0]), float(gr["p1"][1]))
+        if "p2" in gr:
+            gr["p2"] = _rot(float(gr["p2"][0]), float(gr["p2"][1]))
+    for cap in getattr(asm, "captions", []):
+        cap["x"], cap["y"] = _rot(float(cap["x"]), float(cap["y"]))
 
 
 def _heavy_atom_count(mol: Chem.Mol) -> int:
@@ -253,7 +264,8 @@ def align_common_cores_across_molecules(
     candidates: List[Tuple[int, Chem.Mol, Dict[int, str], AssembledMolecule]] = []
     for idx, (ir, asm) in enumerate(zip(irs, asms)):
         is_ref_cand = (idx == ref_idx)
-        if not is_ref_cand and _is_molecule_skipped(idx, ir, scene_spec, intent):
+        is_sym_anh = bool((asm.ball_stitch_info or {}).get("symmetric_anhydride"))
+        if not is_ref_cand and (is_sym_anh or _is_molecule_skipped(idx, ir, scene_spec, intent)):
             continue
         try:
             mol, id_to_idx = _ir_to_proxy_rdkit(ir)
@@ -263,9 +275,9 @@ def align_common_cores_across_molecules(
             continue
         idx_to_id = {v: k for k, v in id_to_idx.items()}
         entry = (idx, mol, idx_to_id, asm)
-        if is_ref_cand:
+        if is_ref_cand and not is_sym_anh:
             ref_entry = entry
-        if not _is_molecule_skipped(idx, ir, scene_spec, intent):
+        if not is_sym_anh and not _is_molecule_skipped(idx, ir, scene_spec, intent):
             candidates.append(entry)
 
     if ref_entry is None:

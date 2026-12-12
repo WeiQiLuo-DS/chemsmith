@@ -72,7 +72,7 @@ python -m venv ~/.chemsmith-venv
   ```bash
   <VENV_PYTHON> -X utf8 -m chemsmith render <recipe.yml> -o <out.cdxml>
   ```
-- **自检命令**（`packs` 应输出 `"abbreviation_count": 72`，`mcp --selftest` 应输出 `"ok": true` 与 `"mcp_ok": true`）：
+- **自检命令**（`packs` 应输出 `"abbreviation_count": 74`，`mcp --selftest` 应输出 `"ok": true` 与 `"mcp_ok": true`）：
   ```bash
   <VENV_PYTHON> -X utf8 -m chemsmith packs
   <VENV_PYTHON> -X utf8 -m chemsmith mcp --selftest

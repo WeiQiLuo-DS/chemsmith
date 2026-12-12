@@ -192,10 +192,29 @@ def derive_chair_exo_priors(
         # 3. Check central-crease geometry & avoid collinearity with flattened half-chair ring extensions
         ext1 = math.degrees(math.atan2(p_cur[1] - p_prev[1], p_cur[0] - p_prev[0]))
         ext2 = math.degrees(math.atan2(p_cur[1] - p_next[1], p_cur[0] - p_next[0]))
-        if oxocarbenium and min(_adiff_deg(eq_deg, ext1), _adiff_deg(eq_deg, ext2)) < 16.0:
-            eq_deg = +152.0 if (eq_deg < 0 and eq_deg < -90.0) else (-152.0 if eq_deg > 90.0 else eq_deg)
-        if oxocarbenium and role == "C2" and not is_1c4:
-            eq_deg = -68.0 if is_xflip else +68.0
+        sgn_xf = -1.0 if is_xflip else 1.0
+        if oxocarbenium:
+            if not is_1c4:
+                # Canonical 4H3 half-chair (D-series): C4 UP-left, C3 DOWN-left, C5-O5=C1-C2 coplanar.
+                # Keep C3 equatorial (UP) and C4 equatorial (DOWN) cleanly LEFT (never straight down),
+                # C2 pseudo-equatorial (DOWN) cleanly DOWN-RIGHT (+60 deg), and C2 pseudo-axial (UP)
+                # long enough to clear rear C5-O5 and O5+ without label overlap.
+                if role == "C3":
+                    eq_deg = sgn_xf * 172.0
+                elif role == "C4":
+                    eq_deg = sgn_xf * 174.0
+                elif role == "C2":
+                    eq_deg = sgn_xf * 60.0
+                    ax_deg = sgn_xf * -94.0
+            else:
+                # Symmetric 3H4 half-chair (L-series mirror): C3 UP = axial UP, C3 DOWN = equatorial,
+                # C4 equatorial (UP) cleanly LEFT (-172 deg), C5 equatorial (DOWN) cleanly LEFT (-170 deg).
+                if role == "C4":
+                    eq_deg = sgn_xf * -172.0
+                elif role == "C5":
+                    eq_deg = sgn_xf * -170.0
+            if min(_adiff_deg(eq_deg, ext1), _adiff_deg(eq_deg, ext2)) < 16.0:
+                eq_deg = sgn_xf * (172.0 if (not is_1c4) else -172.0)
         min_ext_ax = min(_adiff_deg(ax_deg, ext1), _adiff_deg(ax_deg, ext2))
         if min_ext_ax > 60.0:
             # Reflected alternative equatorial lobe across vertical axis (for avoiding anomeric/neighboring axial crowding)
@@ -206,7 +225,11 @@ def derive_chair_exo_priors(
 
         # Crossing axial bonds get slightly longer base length so they emerge cleanly past crossed ring edge (and clear O5)
         is_cross_ax = (min_ext_ax > 60.0)
-        ax_len = 1.27 if is_cross_ax else 1.00
+        if oxocarbenium and (not is_1c4) and role == "C2":
+            # In 4H3, C2 drops to y=+0.634 (1.15 BL below rear C5-O5), so C2 axial-UP needs 1.70 BL to clear C5-O5 & O5+
+            ax_len = 1.70
+        else:
+            ax_len = 1.27 if is_cross_ax else 1.00
 
         # Map screen-up vs screen-down to true chemical "up" vs "down"
         ax_is_chem_up = ax_screen_down if is_xflip else (not ax_screen_down)
@@ -230,14 +253,17 @@ def chair_exo_lobes(
     glycal: bool = False,
     oxocarbenium: bool = False,
 ) -> Dict[str, Dict[str, Tuple[Tuple[float, ...], float, bool]]]:
-    is_1c4 = conformer in ("1C4", "2C5", "5H4", "3H4")
+    conf_u = (conformer or "4C1").upper()
+    is_1c4 = conf_u in ("1C4", "2C5", "5H4", "3H4")
     is_xflip = view == "x_flip"
-    if glycal:
+    is_glycal = glycal or conf_u in ("4H5", "5H4")
+    is_oxo = (not is_glycal) and (oxocarbenium or conf_u in ("4H3", "3H4"))
+    if is_glycal:
         if is_xflip:
             verts = HALF_CHAIR_5H4_XFLIP_REL if is_1c4 else HALF_CHAIR_4H5_XFLIP_REL
         else:
             verts = HALF_CHAIR_5H4_REL if is_1c4 else HALF_CHAIR_4H5_REL
-    elif oxocarbenium:
+    elif is_oxo:
         if is_xflip:
             verts = OXO_HALF_CHAIR_3H4_XFLIP_REL if is_1c4 else OXO_HALF_CHAIR_4H3_XFLIP_REL
         else:
@@ -246,7 +272,7 @@ def chair_exo_lobes(
         verts = CHAIR_1C4_XFLIP_REL if is_1c4 else CHAIR_4C1_XFLIP_REL
     else:
         verts = CHAIR_1C4_REL if is_1c4 else CHAIR_4C1_REL
-    return derive_chair_exo_priors(verts, is_xflip=is_xflip, oxocarbenium=oxocarbenium, is_1c4=is_1c4)
+    return derive_chair_exo_priors(verts, is_xflip=is_xflip, oxocarbenium=is_oxo, is_1c4=is_1c4)
 
 
 # Canonical primary exocyclic bond vectors derived from 3D projection laws (angle_deg_y_down, length_bl)
@@ -275,13 +301,28 @@ def _detect_up_down_via_3d_embed(
     ring_ordered: List[int],  # [O5, C1, C2, C3, C4, C5]
     id_to_idx: Dict[str, int],
 ) -> Dict[int, List[Tuple[int, bool]]]:
-    """Use one distance-geometry 3D embed + ring surface normal to read exact UP/DOWN per ring carbon."""
+    """Use one bounded 3D embed + ring surface normal to read exact UP/DOWN per ring carbon."""
+    ring_set = set(ring_ordered)
     m3 = Chem.AddHs(Chem.Mol(mol))
     params = AllChem.ETKDGv3()
     params.randomSeed = 42
+    params.maxIterations = 50
     rc = AllChem.EmbedMolecule(m3, params)
     if rc != 0:
-        rc = AllChem.EmbedMolecule(m3, randomSeed=42, useRandomCoords=True)
+        # Fallback: strip external non-ring chiral tags (ring UP/DOWN parity depends strictly on ring chiral tags)
+        m_local = Chem.Mol(mol)
+        for atom_l in m_local.GetAtoms():
+            if atom_l.GetIdx() not in ring_set and atom_l.GetChiralTag() != Chem.ChiralType.CHI_UNSPECIFIED:
+                atom_l.SetChiralTag(Chem.ChiralType.CHI_UNSPECIFIED)
+        m3 = Chem.AddHs(m_local)
+        p_loc = AllChem.ETKDGv3()
+        p_loc.randomSeed = 42
+        p_loc.maxIterations = 50
+        rc = AllChem.EmbedMolecule(m3, p_loc)
+        if rc != 0:
+            p_loc.useRandomCoords = True
+            p_loc.maxIterations = 50
+            rc = AllChem.EmbedMolecule(m3, p_loc)
     if rc != 0:
         return {}
     conf = m3.GetConformer()
@@ -322,6 +363,102 @@ def _detect_up_down_via_3d_embed(
             exo_list.append((nb, d > 0.0))
         res[c] = exo_list
     return res
+
+
+def _detect_glycerol_chain_rdkit(
+    mol: Chem.Mol,
+    c5_idx: int,
+    c6_idx: int,
+    max_len: int = 8,
+) -> List[int]:
+    """Walk a contiguous acyclic oxygenated carbon sidechain (>=2 carbons) attached at C5 (e.g. Kdo C7-C8, Neu5Ac C7-C8-C9)."""
+    chain: List[int] = []
+    prev = c5_idx
+    cur = c6_idx
+    has_internal_het = False
+    _TERM_HETS = {"O", "N", "S", "F", "Cl", "Br", "I"}
+
+    while len(chain) < max_len:
+        atom = mol.GetAtomWithIdx(cur)
+        if atom.GetAtomicNum() != 6 or atom.IsInRing():
+            return []
+        # All heavy-atom bonds on glycerol backbone carbons must be single (excludes -CO2H, C=O, C=C)
+        heavy_bonds = [
+            b for b in atom.GetBonds()
+            if b.GetOtherAtom(atom).GetAtomicNum() > 1
+        ]
+        if any(b.GetBondType() != Chem.BondType.SINGLE for b in heavy_bonds):
+            return []
+        nbs = [
+            b.GetOtherAtom(atom)
+            for b in heavy_bonds
+            if b.GetOtherAtom(atom).GetIdx() != prev
+        ]
+        if len(nbs) == 2:
+            hets = [n for n in nbs if n.GetSymbol() in ("O", "N") and not n.IsInRing()]
+            cs = [n for n in nbs if n.GetAtomicNum() == 6 and not n.IsInRing()]
+            if len(hets) == 1 and len(cs) == 1:
+                chain.append(cur)
+                has_internal_het = True
+                prev, cur = cur, cs[0].GetIdx()
+                continue
+            return []
+        if len(nbs) == 1 and nbs[0].GetSymbol() in _TERM_HETS and not nbs[0].IsInRing():
+            chain.append(cur)
+            break
+        if len(nbs) == 0:
+            chain.append(cur)
+            break
+        return []
+
+    if len(chain) >= 2 and has_internal_het:
+        return chain
+    return []
+
+
+def _resolve_glycerol_wedge_display(
+    cid: str,
+    truth_tag: Chem.ChiralType,
+    truth_nbr_order: List[str],
+    coords: Dict[str, Tuple[float, float]],
+    sub_id: str,
+) -> str:
+    """Resolve exact WedgeBegin/WedgedHashBegin on (cid -> sub_id) via RDKit 2D star parity (CIP-order independent)."""
+    if truth_tag not in (Chem.ChiralType.CHI_TETRAHEDRAL_CW, Chem.ChiralType.CHI_TETRAHEDRAL_CCW):
+        return ""
+    if sub_id not in coords or cid not in coords or any(n not in coords for n in truth_nbr_order):
+        return ""
+    from rdkit.Geometry import Point3D
+
+    distinct_z = [9, 17, 35, 53]
+    cx, cy = coords[cid]
+
+    def _matches(bdir: Chem.BondDir) -> bool:
+        rw = Chem.RWMol()
+        c_idx = rw.AddAtom(Chem.Atom(6))
+        nbr_idx_map: Dict[str, int] = {}
+        for k, nid in enumerate(truth_nbr_order):
+            ni = rw.AddAtom(Chem.Atom(distinct_z[k % 4]))
+            rw.AddBond(c_idx, ni, Chem.BondType.SINGLE)
+            nbr_idx_map[nid] = ni
+        mol_s = rw.GetMol()
+        conf = Chem.Conformer(mol_s.GetNumAtoms())
+        conf.SetAtomPosition(c_idx, Point3D(cx, -cy, 0.0))
+        for nid, ni in nbr_idx_map.items():
+            nx, ny = coords[nid]
+            conf.SetAtomPosition(ni, Point3D(nx, -ny, 0.0))
+        conf_id = mol_s.AddConformer(conf, assignId=True)
+        if sub_id in nbr_idx_map:
+            mol_s.GetBondBetweenAtoms(c_idx, nbr_idx_map[sub_id]).SetBondDir(bdir)
+        Chem.SanitizeMol(mol_s)
+        Chem.AssignChiralTypesFromBondDirs(mol_s, conf_id)
+        return mol_s.GetAtomWithIdx(c_idx).GetChiralTag() == truth_tag
+
+    if _matches(Chem.BondDir.BEGINWEDGE):
+        return "WedgeBegin"
+    if _matches(Chem.BondDir.BEGINDASH):
+        return "WedgedHashBegin"
+    return ""
 
 
 class PyranoseChairPlugin:
@@ -375,6 +512,17 @@ class PyranoseChairPlugin:
             return matches
         idx_to_id = {v: k for k, v in id_to_idx.items()}
         ir_atom_map = {a.id: a for a in ir.atoms}
+
+        # Populate glycerol_carbons on explicit MotifTagIR matches (e.g. sugar_spec Neu5Ac / Kdo)
+        for m_exp in matches:
+            if "C5" in m_exp.atom_map and "C6" in m_exp.atom_map and "glycerol_carbons" not in m_exp.params:
+                c5_ix = id_to_idx.get(m_exp.atom_map["C5"])
+                c6_ix = id_to_idx.get(m_exp.atom_map["C6"])
+                if c5_ix is not None and c6_ix is not None:
+                    g_chain = _detect_glycerol_chain_rdkit(mol, c5_ix, c6_ix)
+                    if g_chain:
+                        m_exp.params["c6_kind"] = "glycerol"
+                        m_exp.params["glycerol_carbons"] = [idx_to_id[ix] for ix in g_chain]
 
         def _is_sugar_het_or_generic(atom_ix: int) -> bool:
             sym = mol.GetAtomWithIdx(atom_ix).GetSymbol()
@@ -472,6 +620,20 @@ class PyranoseChairPlugin:
                     continue
 
             # Distinguish C1 vs C5:
+            def _is_acyl_or_aryl_c(c_atom: Chem.Atom, parent_idx: int) -> bool:
+                """True for C-glycosyl carbonyl/amide/ester/nitrile/alkynyl/aryl carbons (not sp3 -CH2OH/-CH(OH)R)."""
+                if c_atom.GetAtomicNum() != 6:
+                    return False
+                if c_atom.GetIsAromatic() or c_atom.IsInRing():
+                    return True
+                for b_x in c_atom.GetBonds():
+                    other_x = b_x.GetOtherAtom(c_atom)
+                    if other_x.GetIdx() == parent_idx:
+                        continue
+                    if b_x.GetBondType() in (Chem.BondType.DOUBLE, Chem.BondType.TRIPLE):
+                        return True
+                return False
+
             def _score_as_c1(c_idx: int, other_idx: int) -> int:
                 sc = 0
                 atom_c = mol.GetAtomWithIdx(c_idx)
@@ -485,6 +647,8 @@ class PyranoseChairPlugin:
                     sc += 4
                 if len(exo_c) >= 2:
                     sc += 3
+                if any(_is_acyl_or_aryl_c(x, c_idx) for x in exo_c):
+                    sc += 3
                 atom_o = mol.GetAtomWithIdx(other_idx)
                 exo_o = [
                     b.GetOtherAtom(atom_o)
@@ -494,12 +658,35 @@ class PyranoseChairPlugin:
                     and b.GetOtherAtom(atom_o).GetAtomicNum() > 1
                 ]
                 if len(exo_o) == 1 and exo_o[0].GetSymbol() == "C":
-                    if any(n.GetSymbol() == "O" or _is_sugar_het_or_generic(n.GetIdx()) for n in exo_o[0].GetNeighbors()):
+                    c6_cand = exo_o[0]
+                    c6_single_o = any(
+                        b6.GetBondType() == Chem.BondType.SINGLE
+                        and b6.GetOtherAtom(c6_cand).GetIdx() != other_idx
+                        and (b6.GetOtherAtom(c6_cand).GetSymbol() == "O" or _is_sugar_het_or_generic(b6.GetOtherAtom(c6_cand).GetIdx()))
+                        for b6 in c6_cand.GetBonds()
+                    )
+                    c6_has_unsat = any(
+                        b6.GetBondType() in (Chem.BondType.DOUBLE, Chem.BondType.TRIPLE)
+                        for b6 in c6_cand.GetBonds()
+                    )
+                    c6_has_n = any(
+                        b6.GetOtherAtom(c6_cand).GetIdx() != other_idx and b6.GetOtherAtom(c6_cand).GetSymbol() == "N"
+                        for b6 in c6_cand.GetBonds()
+                    )
+                    c6_has_f = any(
+                        b6.GetOtherAtom(c6_cand).GetIdx() != other_idx and b6.GetOtherAtom(c6_cand).GetSymbol() == "F"
+                        for b6 in c6_cand.GetBonds()
+                    )
+                    if c6_single_o and (not c6_has_unsat) and (not c6_has_n) and (not c6_has_f):
+                        # Genuine sp3 C6 (-CH2OR or glycerol -CH(OR)-): decisive C5 signature
                         sc += 5
+                    elif c6_single_o and c6_has_unsat and (not c6_has_n):
+                        # Uronic acid C6 (-CO2H / -CO2R): moderate C5 signature (loses to C1-amide vs C5-CH2OR)
+                        sc += 2
                     else:
                         # Clean tiebreaker for 6-deoxy sugars (L-Rhap, L-Fucp, including C-glycosides):
                         # prefer C5 having an exocyclic C6 (-CH3 / -CH2R) when candidate C1 lacks a matching carbon/methyl.
-                        o_is_me = sum(1 for n in exo_o[0].GetNeighbors() if n.GetAtomicNum() > 1) == 1
+                        o_is_me = sum(1 for n in c6_cand.GetNeighbors() if n.GetAtomicNum() > 1) == 1
                         c_has_c = any(x.GetSymbol() == "C" for x in exo_c)
                         c_has_me = any(
                             x.GetSymbol() == "C" and sum(1 for n in x.GetNeighbors() if n.GetAtomicNum() > 1) == 1
@@ -525,6 +712,18 @@ class PyranoseChairPlugin:
                     hetero_count += 1
             c1_a = mol.GetAtomWithIdx(ordered[1])
             c1_has_exo_db = any(b.GetBondType() == Chem.BondType.DOUBLE and b.GetOtherAtom(c1_a).GetIdx() not in ring_s for b in c1_a.GetBonds())
+            c1_exo_heavy = [b.GetOtherAtom(c1_a) for b in c1_a.GetBonds() if b.GetOtherAtom(c1_a).GetIdx() not in ring_s and b.GetOtherAtom(c1_a).GetAtomicNum() > 1]
+            c1_has_acyl_c = any(_is_acyl_or_aryl_c(x, ordered[1]) for x in c1_exo_heavy)
+            c5_a_chk = mol.GetAtomWithIdx(ordered[5])
+            c5_has_oxy_c6 = any(
+                b5.GetOtherAtom(c5_a_chk).GetIdx() not in ring_s
+                and b5.GetOtherAtom(c5_a_chk).GetAtomicNum() == 6
+                and any(
+                    nb6.GetIdx() != ordered[5] and nb6.GetSymbol() == "O"
+                    for nb6 in b5.GetOtherAtom(c5_a_chk).GetNeighbors()
+                )
+                for b5 in c5_a_chk.GetBonds()
+            )
             c1_ir = ir_atom_map.get(idx_to_id.get(ordered[1], ""))
             ring_generic_labels = [
                 (ir_atom_map[idx_to_id[nb.GetIdx()]].label or "")
@@ -553,6 +752,7 @@ class PyranoseChairPlugin:
                 or is_oxocarbenium
                 or c1_has_exo_db
                 or bool(ring_generic_labels)
+                or (c1_has_acyl_c and c5_has_oxy_c6)
                 or (c1_ir is not None and (c1_ir.radical > 0 or c1_ir.charge > 0))
             ):
                 min_het = 2
@@ -600,33 +800,28 @@ class PyranoseChairPlugin:
                 c6_atom = acyclic_c[0] if acyclic_c else c5_exo_c[0]
                 slot_map["C6"] = idx_to_id[c6_atom.GetIdx()]
                 if not c6_atom.IsInRing():
-                    c6_nbs = [
-                        n for n in c6_atom.GetNeighbors()
-                        if n.GetIdx() != ordered[5] and n.GetAtomicNum() > 1
-                    ]
-                    c6_o = [n for n in c6_nbs if n.GetSymbol() == "O"]
-                    c6_c = [n for n in c6_nbs if n.GetSymbol() == "C" and not n.IsInRing()]
-                    if len(c6_nbs) == 2 and len(c6_o) == 1 and len(c6_c) == 1:
-                        c8_atom = c6_c[0]
-                        c8_nbs = [
-                            n for n in c8_atom.GetNeighbors()
-                            if n.GetIdx() != c6_atom.GetIdx() and n.GetAtomicNum() > 1
-                        ]
-                        c8_o = [n for n in c8_nbs if n.GetSymbol() == "O"]
-                        c8_c = [n for n in c8_nbs if n.GetSymbol() == "C" and not n.IsInRing()]
-                        if len(c8_nbs) == 2 and len(c8_o) == 1 and len(c8_c) == 1:
-                            c9_atom = c8_c[0]
-                            c9_nbs = [
-                                n for n in c9_atom.GetNeighbors()
-                                if n.GetIdx() != c8_atom.GetIdx() and n.GetAtomicNum() > 1
-                            ]
-                            if len(c9_nbs) == 1 and c9_nbs[0].GetSymbol() == "O":
-                                extra_params["c6_kind"] = "glycerol"
+                    g_chain = _detect_glycerol_chain_rdkit(mol, ordered[5], c6_atom.GetIdx())
+                    if g_chain:
+                        extra_params["c6_kind"] = "glycerol"
+                        extra_params["glycerol_carbons"] = [idx_to_id[ix] for ix in g_chain]
 
             if "C6" in slot_map and slot_map["C6"] in exo_up_by_id:
-                conformer = "4C1" if exo_up_by_id[slot_map["C6"]] else "1C4"
+                is_d_conf = bool(exo_up_by_id[slot_map["C6"]])
             else:
-                conformer = "4C1" if (c5_exos and c5_exos[0][1]) or not c5_exos else "1C4"
+                is_d_conf = (c5_exos and c5_exos[0][1]) or not c5_exos
+            if is_endo_glycal:
+                conformer = "4H5" if is_d_conf else "5H4"
+            elif is_oxocarbenium:
+                conformer = "4H3" if is_d_conf else "3H4"
+            else:
+                conformer = "4C1" if is_d_conf else "1C4"
+
+            # Kinetic anomeric effect (Giese/Crich): mono-substituted anomeric radical C1 keeps its
+            # substituent equatorial (beta on 4C1) and leaves the axial alpha-face open for the radical dot.
+            if c1_ir is not None and c1_ir.radical >= 1 and len(c1_exo_heavy) == 1:
+                c1_sub_id = idx_to_id.get(c1_exo_heavy[0].GetIdx())
+                if c1_sub_id:
+                    exo_up_by_id[c1_sub_id] = is_d_conf
 
             claimed |= ring_ids
             matches.append(
@@ -716,6 +911,11 @@ class PyranoseChairPlugin:
         is_oxocarbenium = (not is_endo_glycal) and (
             bool(match.params.get("oxocarbenium")) or (b_ord_map.get((c1, o5), 1.0) >= 2.0)
         )
+        effective_conformer = (
+            ("5H4" if is_1c4 else "4H5")
+            if is_endo_glycal
+            else (("3H4" if is_1c4 else "4H3") if is_oxocarbenium else conformer)
+        )
 
         if is_endo_glycal:
             if is_xflip:
@@ -731,7 +931,7 @@ class PyranoseChairPlugin:
             rel_verts = CHAIR_1C4_XFLIP_REL if is_1c4 else CHAIR_4C1_XFLIP_REL
         else:
             rel_verts = CHAIR_1C4_REL if is_1c4 else CHAIR_4C1_REL
-        lobes_table = chair_exo_lobes(conformer, view, glycal=is_endo_glycal, oxocarbenium=is_oxocarbenium)
+        lobes_table = chair_exo_lobes(effective_conformer, view, glycal=is_endo_glycal, oxocarbenium=is_oxocarbenium)
 
         coords: Dict[str, Tuple[float, float]] = {}
         for role in ("O5", "C1", "C2", "C3", "C4", "C5"):
@@ -915,7 +1115,13 @@ class PyranoseChairPlugin:
                 b_ir = bond_ir_map.get((cid, nb))
                 b_disp_ir = (b_ir.display or "").strip().lower() if (b_ir and b_ir.display) else ""
                 has_stereo_at_c = cid in defined_stereo_atoms
-                is_up = quat_c1_up[nb] if nb in quat_c1_up else exo_up_map.get(nb, False)
+                is_c1_rad = (role == "C1" and len(nbs) == 1 and int(ir.atom_by_id(cid).radical or 0) >= 1)
+                if is_c1_rad:
+                    # Kinetic anomeric effect (Giese/Crich): unpaired electron occupies the axial alpha-face
+                    # (straight DOWN on 4C1), so the exocyclic substituent ALWAYS occupies the equatorial beta-slot!
+                    is_up = not is_1c4
+                else:
+                    is_up = quat_c1_up[nb] if nb in quat_c1_up else exo_up_map.get(nb, False)
                 face_key = "up" if is_up else "down"
                 lobe_degs, len_bl, is_ax = lobes_table[role][face_key]
                 ang_deg = lobe_degs[0]
@@ -924,7 +1130,7 @@ class PyranoseChairPlugin:
                 if b_disp_ir in _DISP_TO_CDXML:
                     disp_exo = _DISP_TO_CDXML[b_disp_ir]
                     set_bond_style_explicit = True
-                if not is_1c4 and len(nbs) == 1 and role == "C1" and (
+                if (not is_c1_rad) and (not is_1c4) and len(nbs) == 1 and role == "C1" and (
                     b_disp_ir == "wavy"
                     or anom_style == "wavy"
                     or (nb not in exo_up_map and not has_stereo_at_c and not b_disp_ir)
@@ -1024,9 +1230,9 @@ class PyranoseChairPlugin:
 
                 # Initial neutral C6 -> O6 placement; global energy optimizer selects optimal left/right rotamer
                 if role == "C5" and amap.get("C6") == nb and ir.atom_by_id(nb).element == "C":
-                    internal_ids.add(nb)
                     c6_nbs = [x for x in ir.neighbor_ids(nb) if x != cid]
                     if len(c6_nbs) == 1:
+                        internal_ids.add(nb)
                         c6_sub = c6_nbs[0]
                         c6_rot_opt = options.get("c6_rotamer")
                         if c6_rot_opt == "right":
@@ -1049,54 +1255,139 @@ class PyranoseChairPlugin:
                                 is_up=None,
                             )
                         )
-                    elif len(c6_nbs) >= 2 and match.params.get("c6_kind") == "glycerol":
-                        from .furanose_haworth import _pick_wedge_or_hash_for_cip
-                        c7 = nb
-                        c7_nbs = [x for x in ir.neighbor_ids(c7) if x != cid]
-                        c8 = next(x for x in c7_nbs if ir.atom_by_id(x).element == "C")
-                        o7 = next(x for x in c7_nbs if x != c8)
-                        c8_nbs = [x for x in ir.neighbor_ids(c8) if x != c7]
-                        c9 = next(x for x in c8_nbs if ir.atom_by_id(x).element == "C")
-                        o8 = next(x for x in c8_nbs if x != c9)
-                        c9_nbs = [x for x in ir.neighbor_ids(c9) if x != c8]
+                    elif len(c6_nbs) >= 2 and (
+                        match.params.get("c6_kind") == "glycerol" or match.params.get("glycerol_carbons")
+                    ):
+                        # General >=2-carbon oxygenated glycerol sidechain layout (Kdo C7-C8, Neu5Ac C7-C8-C9, etc.)
+                        g_chain: List[str] = list(match.params.get("glycerol_carbons") or [])
+                        if not g_chain or g_chain[0] != nb:
+                            # Reconstruct chain directly from IR if params omitted glycerol_carbons
+                            g_chain = [nb]
+                            g_prev = cid
+                            g_cur = nb
+                            while len(g_chain) < 8:
+                                gnbs = [x for x in ir.neighbor_ids(g_cur) if x != g_prev]
+                                c_nxts = [x for x in gnbs if ir.atom_by_id(x).element == "C"]
+                                if len(gnbs) == 2 and len(c_nxts) == 1:
+                                    g_prev, g_cur = g_cur, c_nxts[0]
+                                    g_chain.append(g_cur)
+                                else:
+                                    break
 
-                        sgn = -1.0 if is_xflip else 1.0
-                        u_c8 = _unit_vec(sgn * -135.0)
-                        u_o7 = _unit_vec(sgn * -75.0)
-                        u_c9 = _unit_vec(180.0)
-                        u_o8 = _unit_vec(sgn * -75.0)
-                        u_o9 = _unit_vec(sgn * -120.0)
-
-                        p7 = sxy
-                        p8 = (p7[0] + u_c8[0] * bond_len, p7[1] + u_c8[1] * bond_len)
-                        po7 = (p7[0] + u_o7[0] * bond_len, p7[1] + u_o7[1] * bond_len)
-                        p9 = (p8[0] + u_c9[0] * bond_len, p8[1] + u_c9[1] * bond_len)
-                        po8 = (p8[0] + u_o8[0] * bond_len, p8[1] + u_o8[1] * bond_len)
-
-                        coords[c8] = p8
-                        coords[o7] = po7
-                        coords[c9] = p9
-                        coords[o8] = po8
-                        internal_ids.update([c7, c8, o7, c9, o8])
-                        protected_tail_ids.update([c7, c8, o7, c9, o8])
-
-                        cip_c7 = next((st.value for st in ir.stereo if st.kind == "tetrahedral" and st.atoms and st.atoms[0] == c7), "R")
-                        cip_c8 = next((st.value for st in ir.stereo if st.kind == "tetrahedral" and st.atoms and st.atoms[0] == c8), "R")
-                        disp_o7 = _pick_wedge_or_hash_for_cip(p7, [(cid, cxy, ""), (o7, po7, "WedgeBegin"), (c8, p8, "")], [4, 8, 6], cip_c7)
-                        disp_o8 = _pick_wedge_or_hash_for_cip(p8, [(c7, p7, ""), (o8, po8, "WedgeBegin"), (c9, p9, "")], [4, 8, 6], cip_c8)
-                        bond_styles[(c7, o7)] = {"display": disp_o7, "b": c7, "e": o7}
-                        bond_styles[(c8, o8)] = {"display": disp_o8, "b": c8, "e": o8}
-
-                        exocyclic_sites.pop()
-                        if len(c9_nbs) == 1:
-                            o9 = c9_nbs[0]
-                            po9 = (p9[0] + u_o9[0] * bond_len, p9[1] + u_o9[1] * bond_len)
-                            coords[o9] = po9
-                            internal_ids.add(o9)
-                            protected_tail_ids.add(o9)
-                            exocyclic_sites.append(
-                                ExocyclicSite(core_atom_id=c9, sub_atom_id=o9, core_xy=p9, sub_xy=po9, dir_vec=u_o9, length_bl=1.0)
+                        if len(g_chain) >= 2:
+                            sgn = -1.0 if is_xflip else 1.0
+                            c4_has_up_4c1 = (not is_1c4) and any(
+                                exo_up_map.get(x, False)
+                                for x in ir.neighbor_ids(c4)
+                                if x not in ring_ids
                             )
+
+                            # Ground-truth RDKit ChiralTag & exact neighbor bond order for each glycerol stereocenter
+                            g_truth_chiral: Dict[str, Tuple[Chem.ChiralType, List[str]]] = {}
+                            try:
+                                mol_g, id_to_idx_g = _ir_to_proxy_rdkit(ir)
+                                idx_to_id_g = {v: k for k, v in id_to_idx_g.items()}
+                                for gid in g_chain:
+                                    if gid in id_to_idx_g and gid in defined_stereo_atoms:
+                                        at_g = mol_g.GetAtomWithIdx(id_to_idx_g[gid])
+                                        tag_g = at_g.GetChiralTag()
+                                        if tag_g in (
+                                            Chem.ChiralType.CHI_TETRAHEDRAL_CW,
+                                            Chem.ChiralType.CHI_TETRAHEDRAL_CCW,
+                                        ):
+                                            nbrs_g = [
+                                                idx_to_id_g[b_g.GetOtherAtom(at_g).GetIdx()]
+                                                for b_g in at_g.GetBonds()
+                                                if b_g.GetOtherAtom(at_g).GetIdx() in idx_to_id_g
+                                            ]
+                                            g_truth_chiral[gid] = (tag_g, nbrs_g)
+                            except Exception:
+                                pass
+
+                            def _backbone_step_deg(step_k: int) -> float:
+                                """Canonical 120-deg zigzag angle (deg, screen y-down) for g_k -> g_{k+1}."""
+                                if is_1c4:
+                                    return sgn * (-135.0 if step_k % 2 == 0 else +165.0)
+                                if c4_has_up_4c1:
+                                    # Clear axial-UP substituent on C4 (e.g. D-manno-Kdo) before extending upper-left
+                                    if step_k == 0:
+                                        return sgn * -60.0
+                                    return sgn * -120.0 if step_k % 2 == 1 else 180.0
+                                return 180.0 if step_k % 2 == 0 else sgn * -120.0
+
+                            def _het_sub_deg(step_k: int) -> float:
+                                """Exterior 120-deg substituent angle (deg) for internal glycerol g_k -> o_k."""
+                                if is_1c4:
+                                    if step_k == 0:
+                                        return sgn * -60.0
+                                    return sgn * (-75.0 if step_k % 2 == 1 else +105.0)
+                                if c4_has_up_4c1:
+                                    if step_k == 0:
+                                        return sgn * -10.0
+                                    return 0.0 if step_k % 2 == 1 else sgn * -60.0
+                                return sgn * (-60.0 if step_k % 2 == 0 else +120.0)
+
+                            exocyclic_sites.pop()
+                            coords[g_chain[0]] = sxy
+                            internal_ids.add(g_chain[0])
+                            protected_tail_ids.add(g_chain[0])
+
+                            # 1. Place all glycerol carbon backbone atoms in canonical 120-deg zigzag
+                            for k_g in range(len(g_chain) - 1):
+                                g_cur_id = g_chain[k_g]
+                                g_nxt_id = g_chain[k_g + 1]
+                                u_step = _unit_vec(_backbone_step_deg(k_g))
+                                p_cur_g = coords[g_cur_id]
+                                coords[g_nxt_id] = (
+                                    p_cur_g[0] + u_step[0] * bond_len,
+                                    p_cur_g[1] + u_step[1] * bond_len,
+                                )
+                                internal_ids.add(g_nxt_id)
+                                protected_tail_ids.add(g_nxt_id)
+
+                            # 2. Place internal & terminal heteroatom substituents and assign exact wedge/hash stereo
+                            g_chain_set = set(g_chain)
+                            for k_g, g_id in enumerate(g_chain):
+                                p_g = coords[g_id]
+                                g_prev_id = cid if k_g == 0 else g_chain[k_g - 1]
+                                g_next_id = g_chain[k_g + 1] if k_g + 1 < len(g_chain) else None
+                                o_cands = [
+                                    x for x in ir.neighbor_ids(g_id)
+                                    if x != g_prev_id and x != g_next_id and x not in g_chain_set
+                                ]
+                                if not o_cands:
+                                    continue
+                                o_id = o_cands[0]
+                                if g_next_id is not None:
+                                    u_o = _unit_vec(_het_sub_deg(k_g))
+                                else:
+                                    u_o = _unit_vec(_backbone_step_deg(k_g))
+                                p_o = (p_g[0] + u_o[0] * bond_len, p_g[1] + u_o[1] * bond_len)
+                                coords[o_id] = p_o
+                                internal_ids.add(o_id)
+                                protected_tail_ids.add(o_id)
+
+                                disp_o = ""
+                                if g_id in g_truth_chiral:
+                                    t_tag_g, t_nbrs_g = g_truth_chiral[g_id]
+                                    disp_o = _resolve_glycerol_wedge_display(g_id, t_tag_g, t_nbrs_g, coords, o_id)
+                                    if disp_o:
+                                        bond_styles[(g_id, o_id)] = {"display": disp_o, "b": g_id, "e": o_id}
+
+                                # Expose site for external stitching (unfolded protecting groups / glycosidic linkages)
+                                if len(ir.neighbor_ids(o_id)) >= 2:
+                                    exocyclic_sites.append(
+                                        ExocyclicSite(
+                                            core_atom_id=g_id,
+                                            sub_atom_id=o_id,
+                                            core_xy=p_g,
+                                            sub_xy=p_o,
+                                            dir_vec=u_o,
+                                            length_bl=1.0,
+                                            is_up=None,
+                                            display=disp_o,
+                                        )
+                                    )
 
         # General intramolecular [3.2.1] 1,5-bridged ketal handling (e.g. dioxabicyclooctane):
         # detect C5 exocyclic neighbor directly bonded to a C1 exocyclic neighbor.
@@ -1268,12 +1559,34 @@ class PyranoseChairPlugin:
                 dot_p = max(-1.0, min(1.0, (vx_c * pref_v[0] + vy_c * pref_v[1]) / ln_c))
                 return math.degrees(math.acos(dot_p))
 
-            # Small candidate grid preserving face truth and maximizing ring/C6 clearance.
-            # Prefer compact ketal legs (0.96..1.06 BL); only extend to (1.12..1.24 BL) when
-            # a trans-chair cis-acetal (e.g. 1C4 cis-UP 2,3-acetonide) must clear rear ring bonds.
+            # Compact squat ChemDraw 1,2-cis dioxolane on 4C1 (e.g. 1,2:3,4-di-O-isopropylidene-alpha-D-Galp):
+            # C1->O1 straight down (0, +1.00 BL), C2->O2 tilted slightly left (+116 deg, 1.00 BL),
+            # CMe2 squat (+0.275 BL below O1, O1-Ck = O2-Ck = 0.86 BL), methyls splayed (+150 deg / +45 deg).
+            is_compact_12_cis_4c1 = (
+                role_a == "C1"
+                and role_b == "C2"
+                and (not is_1c4)
+                and (not is_endo_glycal)
+                and (not is_oxocarbenium)
+                and (not exo_up_map.get(oa, False))
+                and (not exo_up_map.get(ob, False))
+            )
             best_ac = None
             best_sc = -1e9
-            for leg_tier in ((0.96, 1.00, 1.06), (1.12, 1.18, 1.24)):
+            if is_compact_12_cis_4c1:
+                sgn_y12 = -1.0 if is_xflip else 1.0
+                poa12 = (pa0[0], pa0[1] + sgn_y12 * bond_len)
+                u_o2_12 = _unit_vec(sgn_y12 * 116.0)
+                pob12 = (pb0[0] + u_o2_12[0] * bond_len, pb0[1] + u_o2_12[1] * bond_len)
+                d_oo12 = _dist(poa12, pob12) or 1.0
+                mx12, my12 = 0.5 * (poa12[0] + pob12[0]), 0.5 * (poa12[1] + pob12[1])
+                ux12, uy12 = (pob12[0] - poa12[0]) / d_oo12, (pob12[1] - poa12[1]) / d_oo12
+                n12_a, n12_b = (-uy12, ux12), (uy12, -ux12)
+                no12 = n12_a if (n12_a[1] * sgn_y12 >= n12_b[1] * sgn_y12) else n12_b
+                h12 = math.sqrt(max((0.86 * bond_len) ** 2 - (0.5 * d_oo12) ** 2, (0.40 * bond_len) ** 2))
+                pck12 = (mx12 + no12[0] * h12, my12 + no12[1] * h12)
+                best_ac = (poa12, pob12, pck12, no12)
+            for leg_tier in (() if best_ac is not None else ((0.96, 1.00, 1.06), (1.12, 1.18, 1.24))):
                 for tilt in (0.0, -6.0, +6.0, -12.0, +12.0, -20.0, +20.0, -28.0, +28.0, -36.0, +36.0, -44.0, +44.0):
                     b_a_ang = base_ang + tilt
                     for splay in (4.0, 10.0, 16.0, 22.0, 28.0, 34.0):
@@ -1401,25 +1714,30 @@ class PyranoseChairPlugin:
             ck_subs = [x for x in ir.neighbor_ids(ck) if x not in (oa, ob)]
             ck_ang = math.degrees(math.atan2(no_ck[1], no_ck[0]))
             if len(ck_subs) == 2:
-                best_subs = (ck_ang - 36.0, ck_ang + 36.0)
-                best_sub_sc = -1e9
-                sub_avoid = avoid_pts + [pa0, pb0, poa, pob]
-                for dt in (0.0, -10.0, +10.0, -20.0, +20.0):
-                    for sp_m in (36.0, 32.0, 42.0):
-                        a_pair = (ck_ang + dt - sp_m, ck_ang + dt + sp_m)
-                        pts_pair = [
-                            (pck[0] + _unit_vec(a_deg)[0] * bond_len, pck[1] + _unit_vec(a_deg)[1] * bond_len)
-                            for a_deg in a_pair
-                        ]
-                        clr_m = min(
-                            (_dist(mp, ap) / bond_len for mp in pts_pair for ap in sub_avoid),
-                            default=2.0,
-                        )
-                        sc_m = min(clr_m, 1.2) - 0.008 * abs(dt) - 0.004 * abs(sp_m - 36.0)
-                        if sc_m > best_sub_sc:
-                            best_sub_sc = sc_m
-                            best_subs = a_pair
-                sub_angs = list(best_subs)
+                if is_compact_12_cis_4c1:
+                    sgn_y12 = -1.0 if is_xflip else 1.0
+                    # Canonical ChemDraw symmetrically splayed down-left (+150 deg) and down-right (+45 deg) methyls
+                    sub_angs = [sgn_y12 * 150.0, sgn_y12 * 45.0]
+                else:
+                    best_subs = (ck_ang - 36.0, ck_ang + 36.0)
+                    best_sub_sc = -1e9
+                    sub_avoid = avoid_pts + [pa0, pb0, poa, pob]
+                    for dt in (0.0, -10.0, +10.0, -20.0, +20.0):
+                        for sp_m in (36.0, 32.0, 42.0):
+                            a_pair = (ck_ang + dt - sp_m, ck_ang + dt + sp_m)
+                            pts_pair = [
+                                (pck[0] + _unit_vec(a_deg)[0] * bond_len, pck[1] + _unit_vec(a_deg)[1] * bond_len)
+                                for a_deg in a_pair
+                            ]
+                            clr_m = min(
+                                (_dist(mp, ap) / bond_len for mp in pts_pair for ap in sub_avoid),
+                                default=2.0,
+                            )
+                            sc_m = min(clr_m, 1.2) - 0.008 * abs(dt) - 0.004 * abs(sp_m - 36.0)
+                            if sc_m > best_sub_sc:
+                                best_sub_sc = sc_m
+                                best_subs = a_pair
+                    sub_angs = list(best_subs)
             elif len(ck_subs) == 1:
                 sub_angs = [ck_ang]
             else:
@@ -1568,7 +1886,7 @@ class PyranoseChairPlugin:
             z_overrides=z_overrides,
             internal_atom_ids=internal_ids,
             meta={
-                "conformer": conformer,
+                "conformer": effective_conformer,
                 "view": view,
                 "c6_rotamer_opt": options.get("c6_rotamer"),
                 "c6_rotamer_atoms": c6_rotamer_atoms,

@@ -70,64 +70,76 @@ def _seg_intersect_strict(
     return 0.02 < t < 0.98 and 0.02 < u < 0.98
 
 
-def _project_adamantane_template(
-    elev_deg: float = 26.0,
-    azim_deg: float = 10.0,
-    scale_target: float = 1.095,
-) -> Tuple[
+# Canonical ChemDraw pointed-apex 3-chair diamond adamantane template (normalized by median_bl = 25.11 pt, y-down).
+# Micro-clearance adjustment (< 0.035 BL on M23/M24 + 1.045x scale) preserves the exact ChemDraw diamond silhouette
+# and bond-length range [0.84, 1.14] BL while ensuring all non-bonded cage distances >= 0.541 BL so energy.py
+# never triggers relief-mode fallback during multi-scaffold adamantyl glycoside assembly (< 0.5s runtime!).
+# Role mapping:
+#   BH1 = N5* (primary C1-substituted bridgehead), BH2 = N3*, BH3 = N1*, BH4 = N7*
+#   M12 = N4 (top apex), M13 = N0 (far left), M14 = N6 (front interior),
+#   M23 = N2 (rear interior), M24 = N9 (far right), M34 = N8 (bottom apex)
+_CHEMDRAW_ADAM_RAW_XY: Dict[str, Tuple[float, float]] = {
+    "M13": (-0.7214,  0.4738),  # N0 (CH2)
+    "BH3": ( 0.1548,  0.9559),  # N1* (CH)
+    "M23": ( 0.9710,  0.3909),  # N2 (CH2)
+    "BH2": ( 0.9900, -0.5614),  # N3* (CH)
+    "M12": ( 0.1135, -1.0435),  # N4 (CH2)
+    "BH1": (-0.7420, -0.5257),  # N5* (primary C1-subst bridgehead)
+    "M14": (-0.2238,  0.3298),  # N6 (CH2)
+    "BH4": ( 0.7003,  0.9119),  # N7* (CH)
+    "M34": ( 0.4230,  1.7150),  # N8 (CH2)
+    "M24": ( 1.4960,  0.4056),  # N9 (CH2)
+}
+_CHEMDRAW_ADAM_SCALE: float = 1.045
+
+# Exact ChemDraw outward substituent unit vector on primary bridgehead BH1 (N5*) -> upper-left
+_BH1_OUTWARD_RAW: Tuple[float, float] = (-0.8337, -0.5004)
+
+
+def _project_adamantane_template() -> Tuple[
     Dict[str, Tuple[float, float]],
     Dict[str, float],
     Dict[str, Tuple[float, float]],
     List[Tuple[Tuple[str, str], Tuple[str, str]]],
 ]:
-    """Orthographic projection of regular Td adamantane around (1,1,1) up-axis (screen y-down).
+    """Build centered ChemDraw pointed-apex 3-chair diamond adamantane template with fitted 3D depth & crossings."""
+    cx = sum(xy[0] for xy in _CHEMDRAW_ADAM_RAW_XY.values()) / float(len(_CHEMDRAW_ADAM_RAW_XY))
+    cy = sum(xy[1] for xy in _CHEMDRAW_ADAM_RAW_XY.values()) / float(len(_CHEMDRAW_ADAM_RAW_XY))
+    unit_xy: Dict[str, Tuple[float, float]] = {
+        role: ((xy[0] - cx) * _CHEMDRAW_ADAM_SCALE, (xy[1] - cy) * _CHEMDRAW_ADAM_SCALE)
+        for role, xy in _CHEMDRAW_ADAM_RAW_XY.items()
+    }
 
-    Produces vertical C-C side edges (M12-BH2, M13-BH3, M14-BH4), BH1 at top,
-    M12 at top-right outer perimeter, all 12 cage bond lengths strictly inside [0.85, 1.10] BL,
-    min non-bonded clearance >= 0.60 BL, and exactly 1 interior crossing pair.
-    """
-    up_axis = _v_norm((1.0, 1.0, 1.0))
-    ref_x = _v_norm((-1.0, -1.0, 2.0))  # Places M14 front-center and M12 on top-right perimeter
-    ref_y = _v_cross(up_axis, ref_x)
-
-    el = math.radians(elev_deg)
-    az = math.radians(azim_deg)
-    ez = tuple(
-        math.cos(el) * (math.cos(az) * ref_x[i] + math.sin(az) * ref_y[i]) + math.sin(el) * up_axis[i]
+    # Fit exact 3D Td adamantane orientation to the 2D ChemDraw projection for consistent Z-depths and outward vectors
+    s_axis = tuple(
+        sum(_TD_3D_BASE[r][i] ** 2 for r in unit_xy) or 1.0
         for i in range(3)
     )
-    ex = _v_norm(_v_cross(up_axis, ez))
-    ey = _v_norm(_v_cross(ez, ex))
+    ex = _v_norm(tuple(sum(unit_xy[r][0] * _TD_3D_BASE[r][i] for r in unit_xy) / s_axis[i] for i in range(3)))
+    ey = _v_norm(tuple(sum(-unit_xy[r][1] * _TD_3D_BASE[r][i] for r in unit_xy) / s_axis[i] for i in range(3)))
+    ez = _v_norm(_v_cross(ex, ey))
 
-    raw_xy: Dict[str, Tuple[float, float]] = {
-        role: (_v_dot(pt, ex), -_v_dot(pt, ey)) for role, pt in _TD_3D_BASE.items()
-    }
     depth_z: Dict[str, float] = {role: _v_dot(pt, ez) for role, pt in _TD_3D_BASE.items()}
 
-    raw_lens = sorted(
-        math.hypot(raw_xy[u][0] - raw_xy[v][0], raw_xy[u][1] - raw_xy[v][1])
-        for u, v in _CAGE_BONDS
-    )
-    med_len = raw_lens[len(raw_lens) // 2] or 1.0
-    scale = scale_target / med_len
-    unit_xy: Dict[str, Tuple[float, float]] = {
-        role: (xy[0] * scale, xy[1] * scale) for role, xy in raw_xy.items()
-    }
-
-    # Projected 3D outward unit vectors from cage center (0, 0, 0)
+    # Projected 3D outward unit vectors from cage center (0, 0, 0), pinning BH1 to exact ChemDraw upper-left vector
     outward_2d: Dict[str, Tuple[float, float]] = {}
     for role, pt in _TD_3D_BASE.items():
+        if role == "BH1":
+            ln_b = math.hypot(_BH1_OUTWARD_RAW[0], _BH1_OUTWARD_RAW[1]) or 1.0
+            outward_2d[role] = (_BH1_OUTWARD_RAW[0] / ln_b, _BH1_OUTWARD_RAW[1] / ln_b)
+            continue
         v3 = _v_norm(pt)
         ox, oy = _v_dot(v3, ex), -_v_dot(v3, ey)
         ln = math.hypot(ox, oy)
         if ln < 1e-6:
-            cx, cy = unit_xy[role]
-            cln = math.hypot(cx, cy) or 1.0
-            outward_2d[role] = (cx / cln, cy / cln)
+            rx, ry = unit_xy[role]
+            rln = math.hypot(rx, ry) or 1.0
+            outward_2d[role] = (rx / rln, ry / rln)
         else:
             outward_2d[role] = (ox / ln, oy / ln)
 
-    # Identify exact interior crossing pair(s), ordered (front_bond, rear_bond) by 3D midpoint depth
+    # Identify exact interior crossing pair(s), ordered (front_bond, rear_bond) by 3D midpoint depth:
+    # (M14, BH4) [N6-N7] passes cleanly in FRONT of (BH3, M23) [N1-N2].
     crossings: List[Tuple[Tuple[str, str], Tuple[str, str]]] = []
     for i in range(len(_CAGE_BONDS)):
         u1, v1 = _CAGE_BONDS[i]
@@ -473,15 +485,30 @@ class AdamantanePlugin:
             z_overrides[front_k] = 5
             z_overrides[rear_k] = -5
 
-        # Extract ground-truth chiral tags if any cage carbon is a stereocenter
+        # Extract ground-truth chiral tags ONLY for true stereocenters (skip redundant @/@@ on achiral bridgeheads)
         truth_chiral: Dict[str, Tuple[Chem.ChiralType, List[str]]] = {}
         if not ir.has_non_closed_shell_features():
             try:
                 mol_t, id_to_idx_t = ir_to_rdkit(ir)
                 idx_to_id_t = {v: k for k, v in id_to_idx_t.items()}
+                true_chiral_idx = {
+                    idx
+                    for idx, _ in Chem.FindMolChiralCenters(mol_t, force=True, includeUnassigned=False)
+                }
+                bh_ids = {amap[r] for r in _BH_ROLES}
+                meth_ids = {amap[m[0]] for m in _M_PAIRS}
+                has_meth_stereo = any(
+                    mid in id_to_idx_t
+                    and mol_t.GetAtomWithIdx(id_to_idx_t[mid]).GetChiralTag()
+                    in (Chem.ChiralType.CHI_TETRAHEDRAL_CW, Chem.ChiralType.CHI_TETRAHEDRAL_CCW)
+                    for mid in meth_ids
+                )
                 for cid in core_ids:
                     if cid in id_to_idx_t:
-                        at = mol_t.GetAtomWithIdx(id_to_idx_t[cid])
+                        cidx = id_to_idx_t[cid]
+                        if cid in bh_ids and cidx not in true_chiral_idx and not has_meth_stereo:
+                            continue
+                        at = mol_t.GetAtomWithIdx(cidx)
                         tag = at.GetChiralTag()
                         if tag in (Chem.ChiralType.CHI_TETRAHEDRAL_CW, Chem.ChiralType.CHI_TETRAHEDRAL_CCW):
                             nbrs = [idx_to_id_t[b.GetOtherAtom(at).GetIdx()] for b in at.GetBonds()]

@@ -179,6 +179,7 @@ _ABBREVIATE_ALLOWED_KEYS = frozenset({
     "auto_fold",
     "expand",
     "force_abbreviate",
+    "collapse_symmetric_anhydrides",
 })
 
 _ARROW_ALLOWED_KEYS = frozenset({
@@ -223,6 +224,7 @@ _OPT_TABLE_ALLOWED_KEYS = frozenset({
     "yield_col",
     "best_yield_color",
     "col_align",
+    "column_aligns",
     "show_title",
     "table_width_pt",
 })
@@ -877,6 +879,53 @@ def _perm_parity(src: List[int], dst: List[int]) -> int:
     return inv
 
 
+_ADAMANTANE_CAGE_QUERY: Optional[Chem.Mol] = None
+
+
+def _strip_redundant_adamantane_bridgehead_stereo(mol: Chem.Mol) -> bool:
+    """Clear redundant non-stereogenic @/@@ tags on achiral adamantane bridgehead carbons.
+
+    PubChem / ChemDraw SMILES exports often attach arbitrary or 3D-inconsistent @/@@ tags to
+    bridgehead carbons of achiral 1-substituted adamantanes (e.g. 1-adamantanol, 1-adamantyl
+    glycosides). RDKit's legacy AssignStereochemistry(cleanIt=True) does not strip these
+    cage-dependent bridgehead tags even though FindMolChiralCenters(includeUnassigned=False)
+    confirms none of them are true stereocenters; leaving them in causes impossible 3D chiral
+    constraints (hanging ETKDG embedding) and spurious InChIKey stereo layers.
+    """
+    global _ADAMANTANE_CAGE_QUERY
+    if _ADAMANTANE_CAGE_QUERY is None:
+        _ADAMANTANE_CAGE_QUERY = Chem.MolFromSmarts(
+            "[#6]12[#6][#6]3[#6][#6]([#6]1)[#6][#6]([#6]2)[#6]3"
+        )
+    if _ADAMANTANE_CAGE_QUERY is None or not mol.HasSubstructMatch(_ADAMANTANE_CAGE_QUERY):
+        return False
+
+    true_chiral = {
+        idx
+        for idx, _ in Chem.FindMolChiralCenters(mol, force=True, includeUnassigned=False)
+    }
+    cleared = False
+    for hit in mol.GetSubstructMatches(_ADAMANTANE_CAGE_QUERY):
+        bhs = (hit[0], hit[2], hit[4], hit[7])
+        meths = (hit[1], hit[3], hit[5], hit[6], hit[8], hit[9])
+        # Preserve bridgehead relative stereo on diastereomeric substituted-methylene cages (e.g. 2,4-cis/trans)
+        if any(
+            mol.GetAtomWithIdx(mi).GetChiralTag()
+            in (Chem.ChiralType.CHI_TETRAHEDRAL_CW, Chem.ChiralType.CHI_TETRAHEDRAL_CCW)
+            for mi in meths
+        ):
+            continue
+        for bi in bhs:
+            if bi not in true_chiral:
+                atom = mol.GetAtomWithIdx(bi)
+                if atom.GetChiralTag() != Chem.ChiralType.CHI_UNSPECIFIED:
+                    atom.SetChiralTag(Chem.ChiralType.CHI_UNSPECIFIED)
+                    cleared = True
+    if cleared:
+        Chem.AssignStereochemistry(mol, cleanIt=True, force=True)
+    return cleared
+
+
 def ir_from_rdkit(mol: Chem.Mol, prefix: str = "a") -> ChemIR:
     """Convert an RDKit Mol (with hydrogens already normalized as desired) into ChemIR."""
     m = Chem.Mol(mol)
@@ -886,6 +935,7 @@ def ir_from_rdkit(mol: Chem.Mol, prefix: str = "a") -> ChemIR:
     except Exception:
         pass
     Chem.AssignStereochemistry(m, cleanIt=True, force=True)
+    _strip_redundant_adamantane_bridgehead_stereo(m)
 
     atoms: List[AtomIR] = []
     idx_to_id: Dict[int, str] = {}

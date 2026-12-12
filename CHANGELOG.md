@@ -4,6 +4,33 @@ All notable changes to **ChemSmith** are documented in this file.
 
 ## [Unreleased]
 
+## [0.3.3] - 2026-12-12
+
+### Added
+- **Native Symmetric Anhydride `(R-C(=O))2O` Curved Parentheses (`layout/mol_assembler.py`, `io/cdxml_writer.py`, `canvas/vector_doc.py`, `render/svg_renderer.py`, `render/png_renderer.py`, `gates/identity_gate.py`)**:
+  - Automatically detects symmetric acyclic carboxylic anhydrides with bulky acyl groups (`|R| >= 4` heavy atoms, e.g. `MNBA`, `Bz2O`, `Boc2O`) and draws textbook curved parentheses `(R-C(=O))2O` (`BracketType="Round"` pair in CDXML, quadratic Bezier `Q` curves in SVG/PNG) with bridging `O` (`NumHydrogens="0"`) cleanly outside `)` and subscript `2`, while leaving small anhydrides (`Ac2O`) and cyclic anhydrides (phthalic/succinic) expanded.
+  - Added full Gate 1 + standalone `verify_file()` roundtrip cloning via proper `180°` in-plane rotation around the bridging oxygen so stereochemistry and exact full-anhydride InChIKey identity verify losslessly; opt out anytime with `abbreviate.collapse_symmetric_anhydrides: false`.
+- **Multi-Hop Superatom Folding & Expanded Built-In Abbreviations (`74` Total) (`abbreviations.json`, `superatom/fragment_engine.py`, `canvas/vector_doc.py`)**:
+  - Added `CCl3` (left-flip `Cl3C`) and terminal diazo `N2` (`[*]=[N+]=[N-]`) to bring built-in standard abbreviations to **`74`**.
+  - Upgraded `fold_superatoms()` to BFS outward across arbitrary hop depths so multi-hop functional groups fold automatically cleanly (`TCAI` `-OC(=NH)CCl3`, `PTFAI` `-OC(=NPh)CF3`, `N6-Boc-Adenine` `NHBoc`, `MNBA` `NO2`, and glycosyl diazoacetates `=N2`).
+- **Gate 2 Hard Structural Guards (`gates/geometry_gate.py`)**:
+  - Added hard `ERROR` checks for `exocyclic_inside_ring` (catching inward-pointing exocyclic double/single bonds on monocyclic/fused 5- and 6-membered rings) and `upside_down_pyranose_chair` (rejecting unintended `180°`-inverted chairs while exempting explicit `x_flip` and symmetric `C1-to-C1` head-to-head partner chairs).
+  - Extended inter-ring glycosidic bridge recognition in Gate 2 to sp3 single-carbon C-glycosidic linkers (`-CHF-`, `-CF2-`, `-CH2-`) while excluding sp/sp2 internal alkynes (`C#C`).
+
+### Changed
+- **ChemDraw Pointed-Apex Adamantane & Redundant Bridgehead Stereo Guard (`scaffolds/adamantane_cage.py`, `core/ir.py`)**:
+  - Upgraded `AdamantanePlugin` to the canonical pointed-apex 3-chair diamond projection with uniform bond lengths and clean interior depth crossing breaks.
+  - Added `_strip_redundant_adamantane_bridgehead_stereo()` in `core/ir.py` so PubChem/ChemDraw SMILES carrying redundant `@`/`@@` tags on achiral adamantane bridgeheads embed and render in `< 2 s` without spurious chiral constraints.
+- **Carbohydrate Conformers, Anomeric Radicals, Ulosonic Glycerol Chains & Upright Disaccharides (`scaffolds/pyranose_chair.py`, `scaffolds/furanose_haworth.py`, `layout/mol_assembler.py`, `canvas/vector_doc.py`, `layout/models.py`)**:
+  - Refined `4H3` / `3H4` oxocarbenium half-chair equatorial priors so `C3-OBn` and `C4-OBn` point cleanly LEFT (never axial straight down) and `C2` axial-UP clears elevated `C5-O5`/`O5+`.
+  - Applied the kinetic anomeric effect to mono-substituted `3°` anomeric radicals: the substituent occupies the equatorial β-face (`-CH2CF3` UP-RIGHT on `4C1`) while a single crisp `•` radical dot sits on the open axial α-face without an opaque `"C"` vertex label.
+  - Compacted `1,2-O-isopropylidene` dioxolane geometry on `4C1` `D-Galp` (`Ck12` drop `<= 0.35 BL` below `O1`), added general `>= 2`-carbon glycerol sidechain stereochemical layout for `Kdo` / `Neu5Ac` (`Kdo-ABz`, `Neu5Ac-ABz`) and `C1`-acyl/carboxamide scoring (`C1-C(=O)N(Me)(2-BrPh)`), and excluded fluorinated `-CHF-` carbons from `C5-CH2OR` scoring so C-glycosidic `-CHF-` disaccharides identify `C1` vs `C5` accurately.
+  - Enforced upright pyranose/furanose chair preservation across multi-scaffold disaccharide assembly (`(1->6)` `Manf-Galp` diacetonide and `(S)-CHF` linked disaccharides).
+  - Fixed `Decoyinine` `C4=CH2` outward exterior-bisector placement, symmetric `±50°` quaternary `C1` Haworth hemiketals with cleanly spaced `C3-BnO`/`C2-OBn`, and widened `[3.3.0]` bicyclic `envelope_330` `O2`/`O3` canopy clearance above `O4+`.
+- **Three-Line Optimization Tables & Failed-Reaction Arrow Clearance (`layout/scene_primitives.py`, `core/ir.py`, `canvas/vector_doc.py`)**:
+  - Centered all columns (headers and data cells) by default in `thesis_clean` three-line `condition_optimization` tables, honoring `col_align` and its `column_aligns` alias on headers as well as body rows.
+  - Added portable crossed `×` strokes with automatic upward/downward caption clearance (`ensure_failed_arrow_label_clearance`, `>= 9.0 pt` above `×`) so reagents such as `+ H2O` never collide with failed-reaction arrows.
+
 ## [0.3.2] - 2026-12-12
 
 ### Added

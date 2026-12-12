@@ -209,29 +209,46 @@ def fold_superatoms(
     folded_atoms: Set[str] = set()
     superatoms: Dict[str, FoldedSuperatom] = {}
 
-    # Inspect every bond from a protected/core atom p -> external candidate root r
-    candidate_roots: List[Tuple[str, str]] = []
+    # BFS outward from protected_atom_ids across all covalent edges to collect every outward
+    # single-bond attachment (parent, child, hop_depth) at any hop depth (e.g. TCAI -C(=NH)-CCl3,
+    # PTFAI -C(=NPh)-CF3, N6-Boc-Adenine, C1-CH2-UDP, C1-CH2-CF3).
+    from collections import deque
+
+    dist: Dict[str, int] = {}
+    q_hop: deque[str] = deque()
     for p in sorted(protected_atom_ids):
-        if p not in adj:
-            continue
-        for nb, _ in adj[p]:
-            if nb not in never_fold:
-                candidate_roots.append((p, nb))
+        if p in adj:
+            dist[p] = 0
+            q_hop.append(p)
 
-    # Also allow folding large terminal branches hanging 1-2 hops off protected atoms (e.g. C1-CH2-UDP)
-    # when protected_atom_ids alone has a 1-carbon spacer before the abbreviation.
-    seen_roots = set(candidate_roots)
-    for p, r in list(candidate_roots):
-        if amap[r].element == "C" and len(adj[r]) == 2:
-            for nb2, _ in adj[r]:
-                if nb2 != p and nb2 not in never_fold and (r, nb2) not in seen_roots:
-                    candidate_roots.append((r, nb2))
-                    seen_roots.add((r, nb2))
+    candidate_roots: List[Tuple[str, str, int]] = []
+    seen_roots: Set[Tuple[str, str]] = set()
+    while q_hop:
+        u = q_hop.popleft()
+        d_u = dist[u]
+        for v, bond in sorted(adj.get(u, []), key=lambda item: item[0]):
+            if bond.kind != "covalent":
+                continue
+            if v not in dist and v not in protected_atom_ids:
+                dist[v] = d_u + 1
+                q_hop.append(v)
+            if v in never_fold:
+                continue
+            b_ord = float(bond.order or 1.0)
+            is_single = abs(b_ord - 1.0) < 0.1
+            is_diazo_double = (
+                abs(b_ord - 2.0) < 0.1
+                and amap[u].element == "C"
+                and amap[v].element == "N"
+            )
+            if dist.get(v) == d_u + 1 and (is_single or is_diazo_double):
+                if (u, v) not in seen_roots:
+                    seen_roots.add((u, v))
+                    candidate_roots.append((u, v, d_u + 1))
 
-    # Also allow folding large substituents directly off non-protected chain carbons when clearly terminal
-    # by doing BFS from each candidate root avoiding p.
-    for p, r in candidate_roots:
-        if r in folded_atoms or r in never_fold:
+    # Inspect candidate outward single-bond attachments in increasing hop-depth order
+    for p, r, hop in candidate_roots:
+        if r in folded_atoms or p in folded_atoms or r in never_fold:
             continue
         # BFS component of r when edge (p, r) is cut
         comp: Set[str] = set()
@@ -258,7 +275,7 @@ def fold_superatoms(
                 if nb not in comp:
                     queue.append(nb)
 
-        if touches_other_core or touches_expand:
+        if touches_other_core or touches_expand or (comp & folded_atoms):
             continue
         if len(comp) < 2 and amap[r].element in ("O", "N", "S", "F", "Cl", "Br", "I"):
             # Simple heteroatom leaf stays an ordinary ChemDraw atom (auto adds H)
@@ -279,8 +296,17 @@ def fold_superatoms(
         if entry.label in force_abbreviate:
             if not force_abbreviate[entry.label]:
                 continue
-        elif not auto_fold or not entry.default_collapse:
-            continue
+        else:
+            if not auto_fold or not entry.default_collapse:
+                continue
+            if hop >= 2:
+                is_het_ph = (
+                    entry.label == "Ph"
+                    and hop >= 3
+                    and amap[p].element in ("N", "S", "P")
+                )
+                if entry.priority < 65 and not is_het_ph:
+                    continue
 
         folded_atoms |= comp
         superatoms[r] = FoldedSuperatom(
@@ -308,7 +334,7 @@ def compute_superatom_text_layout(
     dy_lbl = 0.39 * label_size
     # Non-formula acronyms (UDP, GDP, CMP, Fmoc, etc. that don't start with an attachment-first O/S/N/H2N token)
     # should not be mirrored visually into "DPU"/"PDG"; use Right-justified normal display if on the left.
-    preserve_ltr = label in {"UDP", "GDP", "CMP", "Dipp", "Mes", "All", "Bpin"}
+    preserve_ltr = label in {"UDP", "GDP", "CMP", "Dipp", "Mes", "All", "Bpin", "N3", "N2"}
     if dx > 0.5:
         if preserve_ltr:
             return {

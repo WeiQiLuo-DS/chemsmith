@@ -238,14 +238,36 @@ class TestThesisCleanAndExoskeleton(unittest.TestCase):
             self.assertLess(row2_arr_x, row1_arr_x)
 
             nogo_arrows = [a for a in arrows if a.attrib.get("NoGo") == "Cross"]
-            self.assertEqual(len(nogo_arrows), 1)
+            self.assertEqual(
+                nogo_arrows,
+                [],
+                "Failed arrows should emit portable geometric cross lines without duplicate NoGo='Cross'",
+            )
             line_graphics = [g for g in page.findall("graphic") if g.attrib.get("GraphicType") == "Line"]
-            self.assertEqual(line_graphics, [], "NoGo='Cross' should not emit duplicate <graphic GraphicType='Line'>")
+            self.assertEqual(len(line_graphics), 2, "Expected 2 crisp geometric cross strokes on failed arrow")
+            self.assertTrue(all(g.attrib.get("LineWidth") == "1.60" for g in line_graphics))
 
             vdoc = cdxml_to_vector_doc(cdxml_p)
-            cross_lines = [it for it in vdoc.items if isinstance(it, VLine) and abs(it.z - 51.0) < 1e-3]
+            cross_lines = [it for it in vdoc.items if isinstance(it, VLine) and abs(it.width - 1.60) < 1e-3]
             self.assertEqual(len(cross_lines), 2)
-            self.assertTrue(all(ln.width >= 1.8 for ln in cross_lines))
+
+            # External CDXML files using native <arrow NoGo="Cross"/> must still synthesize 2 VLine strokes
+            ext_nogo_p = Path(tmp) / "external_nogo_cross.cdxml"
+            ext_nogo_p.write_text(
+                '<?xml version="1.0" encoding="UTF-8"?>\n'
+                '<CDXML BondLength="24.0" LabelSize="12.0" LineWidth="1.20" BoldWidth="3.20">\n'
+                '  <colortable><color r="1" g="1" b="1"/><color r="0" g="0" b="0"/></colortable>\n'
+                '  <page id="1" Width="200" Height="100">\n'
+                '    <arrow id="2" Z="2" Tail3D="40 50 0" Head3D="140 50 0" '
+                'ArrowheadHead="Full" ArrowheadType="Solid" HeadSize="1000" NoGo="Cross" color="3"/>\n'
+                '  </page>\n'
+                '</CDXML>\n',
+                encoding="utf-8",
+            )
+            ext_vdoc = cdxml_to_vector_doc(ext_nogo_p)
+            ext_cross_lines = [it for it in ext_vdoc.items if isinstance(it, VLine) and abs(it.z - 51.0) < 1e-3]
+            self.assertEqual(len(ext_cross_lines), 2)
+            self.assertTrue(all(ln.width >= 1.8 for ln in ext_cross_lines))
 
     def test_minimal_scope_grid_with_legend_and_unsuccessful(self) -> None:
         recipe = {

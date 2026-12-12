@@ -9,7 +9,7 @@ from xml.sax.saxutils import escape
 
 from ..core.rich_text import parse_atom_label, parse_rich_text, resolve_atom_label_layout
 from ..layout.models import AssembledMolecule, AssembledScene
-from ..layout.scene_primitives import scene_bbox
+from ..layout.scene_primitives import ensure_failed_arrow_label_clearance, scene_bbox
 
 
 def _hex_to_rgb01(hx: str) -> Tuple[float, float, float]:
@@ -71,6 +71,8 @@ def scene_to_cdxml_text(scene: AssembledScene) -> str:
 
     colors_dict: Dict[str, str] = style.get("colors", {"bg": "#FFFFFF", "fg": "#000000"})
     cidx_map: Dict[str, int] = style.get("color_indices", {"bg": 2, "fg": 3})
+
+    ensure_failed_arrow_label_clearance(scene, style)
 
     scene_meta = getattr(scene, "meta", {}) or {}
     has_slide_frame = bool(scene_meta.get("has_slide_frame"))
@@ -379,6 +381,7 @@ def scene_to_cdxml_text(scene: AssembledScene) -> str:
                     has_special_bond
                     or el in (1, 5, 13, 31)
                     or (el not in (6, 7, 8, 9, 15, 16, 17, 35, 53))
+                    or (el in (7, 8, 15, 16) and nh_spec == 0)
                     or len(inc_bds) == 0
                     or chg_v
                     or rad_v
@@ -531,8 +534,15 @@ def scene_to_cdxml_text(scene: AssembledScene) -> str:
                         if gap_a > best_gap:
                             best_gap = gap_a
                             open_ang = a_curr + 0.5 * gap_a
-                has_lbl = bool(nd.get("custom_text") or nd.get("explicit_label") or int(nd.get("element", 6)) != 6)
-                dot_dist = (0.52 if has_lbl else 0.34) * bond_len
+                has_lbl = bool(
+                    nd.get("custom_text")
+                    or nd.get("explicit_label")
+                    or int(nd.get("element", 6)) != 6
+                    or int(nd.get("charge") or 0) != 0
+                    or int(nd.get("isotope") or 0) != 0
+                    or len(nbr_angs) == 0
+                )
+                dot_dist = (0.52 * bond_len) if has_lbl else max(5.5, min(6.5, 0.24 * bond_len))
                 rx = nd["x"] + dot_dist * _math.cos(open_ang)
                 ry = nd["y"] + dot_dist * _math.sin(open_ang)
                 rcol = int(nd.get("color_idx", 3))
@@ -559,6 +569,75 @@ def scene_to_cdxml_text(scene: AssembledScene) -> str:
                 f'p="{sx(sp.cx)} {sy(sp.cy + 0.34 * (label_size * 0.85))}" '
                 f'CaptionJustification="Center" Justification="Center" LabelJustification="Center">'
                 f'<s font="{label_font_id}" size="{label_size * 0.85:.1f}" face="1" color="{sp.text_color_idx}">{escape(sp.label)}</s></t>'
+            )
+
+        # 5b. Per-molecule graphics (e.g. symmetric anhydride curved parentheses) & captions (e.g. subscript "2")
+        for gr in getattr(mol, "graphics", []):
+            gkind = gr.get("kind", "")
+            gcol = int(gr.get("color_idx", 3))
+            glw = float(gr.get("line_width", 1.2))
+            if gkind == "orbital_lobe":
+                cx_m, cy_m = gr["center"]
+                tx_om, ty_om = gr["tip"]
+                otype = gr.get("orbital_type", "pFilled")
+                lines.append(
+                    f'  <graphic id="{idg.next_id()}" Z="{idg.next_z()}" GraphicType="Orbital" '
+                    f'OrbitalType="{escape(str(otype))}" '
+                    f'Center3D="{sx(cx_m)} {sy(cy_m)} 0" MajorAxisEnd3D="{sx(tx_om)} {sy(ty_om)} 0" '
+                    f'BoundingBox="{sx(tx_om)} {sy(ty_om)} {sx(cx_m)} {sy(cy_m)}" '
+                    f'color="{gcol}" LineWidth="{glw:.2f}"/>'
+                )
+            elif gkind == "bracket":
+                p1_m, p2_m = gr["p1"], gr["p2"]
+                btype = gr.get("bracket_type", "Square")
+                lip_m = float(gr.get("lip_size", 60.0))
+                lines.append(
+                    f'  <graphic id="{idg.next_id()}" Z="{idg.next_z()}" GraphicType="Bracket" '
+                    f'BracketType="{escape(str(btype))}" LipSize="{lip_m:.0f}" '
+                    f'BoundingBox="{sx(p1_m[0])} {sy(p1_m[1])} {sx(p2_m[0])} {sy(p2_m[1])}" '
+                    f'color="{gcol}" LineWidth="{glw:.2f}"/>'
+                )
+            elif gkind == "arc":
+                p1_m, p2_m = gr["p1"], gr["p2"]
+                ang_m = float(gr.get("angular_size", 180.0))
+                lines.append(
+                    f'  <graphic id="{idg.next_id()}" Z="{idg.next_z()}" GraphicType="Arc" '
+                    f'AngularSize="{ang_m:.1f}" '
+                    f'BoundingBox="{sx(p1_m[0])} {sy(p1_m[1])} {sx(p2_m[0])} {sy(p2_m[1])}" '
+                    f'color="{gcol}" LineWidth="{glw:.2f}"/>'
+                )
+            elif gkind == "symbol":
+                cx_sm, cy_sm = gr["center"]
+                stype_m = str(gr.get("symbol_type", "Electron"))
+                sz_sm = float(gr.get("radius", 10.0))
+                lines.append(
+                    f'  <graphic id="{idg.next_id()}" Z="{idg.next_z()}" GraphicType="Symbol" '
+                    f'SymbolType="{escape(stype_m)}" '
+                    f'BoundingBox="{sx(cx_sm)} {sy(cy_sm)} {sx(cx_sm + sz_sm)} {sy(cy_sm)}" '
+                    f'color="{gcol}"/>'
+                )
+        for cap in getattr(mol, "captions", []):
+            just_mc = cap.get("justification", "Center")
+            ccol_mc = int(cap.get("color_idx", 3))
+            csz_mc = float(cap.get("size", label_size))
+            cface_mc = int(cap.get("face", 0))
+            cfont_mc = int(cap.get("font_id", label_font_id))
+            spans_mc = parse_rich_text(
+                cap["text"],
+                default_color_idx=ccol_mc,
+                default_size=csz_mc,
+                default_face=cface_mc,
+                label_font_id=cfont_mc,
+                symbol_font_id=symbol_font_id,
+                style=style,
+            )
+            lh_mc = ' LineHeight="auto"' if any("\n" in sp["text"] for sp in spans_mc) else ""
+            lines.append(
+                f'  <t id="{idg.next_id()}" Z="{idg.next_z()}" '
+                f'p="{sx(cap["x"])} {sy(cap["y"])}" '
+                f'CaptionJustification="{just_mc}" Justification="{just_mc}" LabelJustification="{just_mc}"{lh_mc}>'
+                + _spans_to_s_xml(spans_mc)
+                + "</t>"
             )
 
     # 6. Scene arrows (linear, curved, dashed, retrosynthetic, double-headed, no-go) and multi-span captions
@@ -589,13 +668,24 @@ def scene_to_cdxml_text(scene: AssembledScene) -> str:
                 f' MinorAxisEnd3D="{sx(nx_a)} {sy(my_mn)} 0"'
                 f' AngularSize="{float(arr["angular_size"]):.2f}"'
             )
-        nogo_val = arr.get("no_go") or ("Cross" if arr.get("slash_lines") else "")
-        nogo_attr = f' NoGo="{escape(str(nogo_val))}"' if nogo_val else ""
+        slash_lines = list(arr.get("slash_lines") or [])
+        nogo_val = str(arr.get("no_go") or "").strip()
+        if not slash_lines and nogo_val.lower() == "cross":
+            from ..layout.scene_primitives import make_no_go_slashes
+            slash_lines = make_no_go_slashes((tx, ty), (hx, hy))
+        # Emit portable geometric <graphic GraphicType="Line"/> strokes instead of NoGo="Cross"
+        # so CDXML-to-CDX converters preserve the cross cleanly without desktop ChemDraw double-drawing.
+        nogo_attr = f' NoGo="{escape(nogo_val)}"' if (nogo_val and not slash_lines) else ""
         lines.append(
             f'  <arrow id="{idg.next_id()}" Z="{idg.next_z()}" '
             f'Tail3D="{sx(tx)} {sy(ty)} 0" Head3D="{sx(hx)} {sy(hy)} 0"{curve_attrs}'
             f'{ht_attr}{tt_attr} ArrowheadType="{astyle}" HeadSize="{hsize}"{sp_attr}{lt_attr}{lw_attr}{nogo_attr} color="{acol}"/>'
         )
+        for sp1, sp2 in slash_lines:
+            lines.append(
+                f'  <graphic id="{idg.next_id()}" Z="{idg.next_z()}" GraphicType="Line" '
+                f'LineWidth="1.60" BoundingBox="{sx(sp1[0])} {sy(sp1[1])} {sx(sp2[0])} {sy(sp2[1])}" color="{acol}"/>'
+            )
     for cap in scene.captions:
         just = cap.get("justification", "Center")
         ccol = int(cap.get("color_idx", 3))

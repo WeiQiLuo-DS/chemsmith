@@ -401,13 +401,32 @@ def render_png(
                 ux, uy = dx / L, dy / L
                 nx, ny = -uy, ux
                 lip = item.lip * s
-                pts_br = [
-                    (x1 + nx * lip, y1 + ny * lip),
-                    (x1, y1),
-                    (x2, y2),
-                    (x2 + nx * lip, y2 + ny * lip),
-                ]
-                draw.line(pts_br, fill=_hex_to_rgba(item.stroke, 255), width=max(1, int(round(item.width * s))))
+                sw_b = max(1, int(round(item.width * s)))
+                col_b = _hex_to_rgba(item.stroke, 255)
+                if str(item.style or "Square").strip().lower() in ("round", "roundpair", "curved", "parenthesis"):
+                    p0 = (x1 + nx * lip, y1 + ny * lip)
+                    p1 = (x2 + nx * lip, y2 + ny * lip)
+                    mx_b = 0.5 * (x1 + x2)
+                    my_b = 0.5 * (y1 + y2)
+                    pc = (mx_b - nx * (1.15 * lip), my_b - ny * (1.15 * lip))
+                    n_seg = 24
+                    pts_q = []
+                    for k_b in range(n_seg + 1):
+                        t = k_b / float(n_seg)
+                        mt = 1.0 - t
+                        pts_q.append((
+                            mt * mt * p0[0] + 2.0 * mt * t * pc[0] + t * t * p1[0],
+                            mt * mt * p0[1] + 2.0 * mt * t * pc[1] + t * t * p1[1],
+                        ))
+                    draw.line(pts_q, fill=col_b, width=sw_b, joint="curve")
+                else:
+                    pts_br = [
+                        (x1 + nx * lip, y1 + ny * lip),
+                        (x1, y1),
+                        (x2, y2),
+                        (x2 + nx * lip, y2 + ny * lip),
+                    ]
+                    draw.line(pts_br, fill=col_b, width=sw_b)
 
         elif isinstance(item, VOrbital):
             cx, cy = px(item.cx), py(item.cy)

@@ -169,11 +169,11 @@ class TestStep1Refinements(unittest.TestCase):
             self.assertFalse(g2_bad["ok"])
             self.assertTrue(any(e["code"] == "label_bond_overlap" and e["label"] == "OH" for e in g2_bad["errors"]))
 
-    def test_seventy_two_abbreviations_and_silyl_groups(self) -> None:
+    def test_seventy_four_abbreviations_and_silyl_groups(self) -> None:
         reg = AbbreviationRegistry(load_packs(include_user_packs=False))
-        self.assertEqual(len(reg.entries), 72)
+        self.assertEqual(len(reg.entries), 74)
         labels = {e.label for e in reg.entries}
-        self.assertTrue({"OTIPS", "OTES", "TIPS", "TES"}.issubset(labels))
+        self.assertTrue({"OTIPS", "OTES", "TIPS", "TES", "CCl3", "N2"}.issubset(labels))
         with tempfile.TemporaryDirectory() as tmp:
             tmp_p = Path(tmp)
             for tag, smi in [

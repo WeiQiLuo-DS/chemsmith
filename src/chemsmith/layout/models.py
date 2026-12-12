@@ -8,8 +8,10 @@ from typing import Any, Dict, List, Optional, Set, Tuple
 
 from ..core.ir import ChemIR
 from ..core.rich_text import (
+    estimate_spans_bbox,
     estimate_spans_width_height,
     parse_atom_label,
+    parse_rich_text,
     resolve_atom_label_layout,
 )
 from ..scaffolds import default_scaffold_registry
@@ -61,6 +63,8 @@ class AssembledMolecule:
     boxes: List[BoxGraphic] = field(default_factory=list)
     halos: List[AtomHaloGraphic] = field(default_factory=list)
     extra_lines: List[Dict[str, Any]] = field(default_factory=list)
+    graphics: List[Dict[str, Any]] = field(default_factory=list)
+    captions: List[Dict[str, Any]] = field(default_factory=list)
     diagnostics: List[Dict[str, Any]] = field(default_factory=list)
     ball_stitch_info: Optional[Dict[str, Any]] = None
     energy_report: Optional[Dict[str, Any]] = None
@@ -118,8 +122,15 @@ class AssembledMolecule:
                         if (a_next - a_curr) > best_gap:
                             best_gap = a_next - a_curr
                             open_ang = a_curr + 0.5 * best_gap
-                has_lbl = bool(n.get("custom_text") or n.get("explicit_label") or int(n.get("element", 6)) != 6)
-                dot_dist = (0.52 if has_lbl else 0.34) * 25.2
+                has_lbl = bool(
+                    n.get("custom_text")
+                    or n.get("explicit_label")
+                    or int(n.get("element", 6)) != 6
+                    or int(n.get("charge") or 0) != 0
+                    or int(n.get("isotope") or 0) != 0
+                    or len(n_angs) == 0
+                )
+                dot_dist = (0.52 * 25.2) if has_lbl else max(5.5, min(6.5, 0.24 * 25.2))
                 rx = float(n["x"]) + dot_dist * math.cos(open_ang)
                 ry = float(n["y"]) + dot_dist * math.sin(open_ang)
                 rad_pad = 0.35 * 14.0 + (2.1 if rad_v >= 2 else 0.0)
@@ -137,6 +148,34 @@ class AssembledMolecule:
         for ln in self.extra_lines:
             xs.extend([ln["p1"][0], ln["p2"][0]])
             ys.extend([ln["p1"][1], ln["p2"][1]])
+        for gr in self.graphics:
+            if "center" in gr:
+                r_g = float(gr.get("radius", 0.0) or 0.0)
+                xs.extend([gr["center"][0] - r_g, gr["center"][0] + r_g])
+                ys.extend([gr["center"][1] - r_g, gr["center"][1] + r_g])
+            if "tip" in gr:
+                xs.append(gr["tip"][0])
+                ys.append(gr["tip"][1])
+            if "p1" in gr and "p2" in gr:
+                p1_g, p2_g = gr["p1"], gr["p2"]
+                xs.extend([p1_g[0], p2_g[0]])
+                ys.extend([p1_g[1], p2_g[1]])
+                if gr.get("kind") == "bracket":
+                    lip_pt = max(4.5, min(10.0, float(gr.get("lip_size", 60.0)) / 9.0))
+                    dx_b, dy_b = p2_g[0] - p1_g[0], p2_g[1] - p1_g[1]
+                    L_b = math.hypot(dx_b, dy_b)
+                    if L_b > 1e-4:
+                        nx_b, ny_b = -dy_b / L_b, dx_b / L_b
+                        xs.extend([p1_g[0] + nx_b * lip_pt, p2_g[0] + nx_b * lip_pt])
+                        ys.extend([p1_g[1] + ny_b * lip_pt, p2_g[1] + ny_b * lip_pt])
+        for cap in self.captions:
+            sz_c = float(cap.get("size", 14.0))
+            fc_c = int(cap.get("face", 0))
+            cidx_c = int(cap.get("color_idx", 3))
+            sp_c = parse_rich_text(cap["text"], default_color_idx=cidx_c, default_size=sz_c, default_face=fc_c)
+            cb = estimate_spans_bbox(sp_c, float(cap["x"]), float(cap["y"]), cap.get("justification", "Center"), sz_c)
+            xs.extend([cb[0], cb[2]])
+            ys.extend([cb[1], cb[3]])
         for child in self.affiliated_assemblies:
             cx0, cy0, cx1, cy1 = child.bbox(pad=0.0)
             xs.extend([cx0, cx1])
@@ -171,6 +210,18 @@ class AssembledMolecule:
         for ln in self.extra_lines:
             ln["p1"] = (ln["p1"][0] + dx, ln["p1"][1] + dy)
             ln["p2"] = (ln["p2"][0] + dx, ln["p2"][1] + dy)
+        for gr in self.graphics:
+            if "center" in gr:
+                gr["center"] = (gr["center"][0] + dx, gr["center"][1] + dy)
+            if "tip" in gr:
+                gr["tip"] = (gr["tip"][0] + dx, gr["tip"][1] + dy)
+            if "p1" in gr:
+                gr["p1"] = (gr["p1"][0] + dx, gr["p1"][1] + dy)
+            if "p2" in gr:
+                gr["p2"] = (gr["p2"][0] + dx, gr["p2"][1] + dy)
+        for cap in self.captions:
+            cap["x"] = float(cap["x"]) + dx
+            cap["y"] = float(cap["y"]) + dy
         if self.ball_stitch_info:
             for item in self.ball_stitch_info.get("balls", []):
                 # Legend node coordinates shifted in place since they live in self.nodes!

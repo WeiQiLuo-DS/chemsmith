@@ -208,6 +208,8 @@ def make_no_go_slashes(
     size: float = 6.5,
 ) -> List[Tuple[Tuple[float, float], Tuple[float, float]]]:
     """Return two crossed 'X' line segments centered on an arrow midpoint in its local (ux, uy)/(nx, ny) frame."""
+    # Cap cross half-height cleanly (~6.5-7.2 pt) so it remains crisp without crowding reagent labels.
+    sz = max(4.0, min(7.2, float(size)))
     mx = 0.5 * (tail[0] + head[0])
     my = 0.5 * (tail[1] + head[1])
     dx, dy = head[0] - tail[0], head[1] - tail[1]
@@ -218,9 +220,87 @@ def make_no_go_slashes(
         ux, uy = 1.0, 0.0
     nx, ny = -uy, ux
     return [
-        ((mx - size * ux - size * nx, my - size * uy - size * ny), (mx + size * ux + size * nx, my + size * uy + size * ny)),
-        ((mx - size * ux + size * nx, my - size * uy + size * ny), (mx + size * ux - size * nx, my + size * uy - size * ny)),
+        ((mx - sz * ux - sz * nx, my - sz * uy - sz * ny), (mx + sz * ux + sz * nx, my + sz * uy + sz * ny)),
+        ((mx - sz * ux + sz * nx, my - sz * uy + sz * ny), (mx + sz * ux - sz * nx, my + sz * uy - sz * ny)),
     ]
+
+
+def ensure_failed_arrow_label_clearance(
+    scene: Any,
+    style: Optional[Dict[str, Any]] = None,
+    *,
+    min_above_gap_pt: float = 9.5,
+    min_below_gap_pt: float = 6.5,
+) -> None:
+    """Ensure captions above/below failed-reaction arrows stay cleanly clear of the X cross strokes (idempotent)."""
+    arrows = getattr(scene, "arrows", None) or []
+    captions = getattr(scene, "captions", None) or []
+    if not arrows or not captions:
+        return
+    st = style if style is not None else (getattr(scene, "style", None) or {})
+    label_size = float(st.get("label_size", 14.0))
+
+    failed_boxes: List[Tuple[float, float, float, float, float]] = []  # (x0, y0, x1, y1, mid_y)
+    for arr in arrows:
+        slashes = list(arr.get("slash_lines") or [])
+        nogo_v = str(arr.get("no_go") or "").strip().lower()
+        if not slashes and nogo_v == "cross":
+            slashes = make_no_go_slashes(arr["tail"], arr["head"])
+        if not slashes:
+            continue
+        xs_s = [pt[0] for seg in slashes for pt in seg]
+        ys_s = [pt[1] for seg in slashes for pt in seg]
+        if not xs_s:
+            continue
+        # Account for 1.6 pt stroke half-width
+        stroke_half = 0.85
+        tx, ty = arr["tail"]
+        hx, hy = arr["head"]
+        x_lo = min(min(xs_s) - 6.0, min(tx, hx))
+        x_hi = max(max(xs_s) + 6.0, max(tx, hx))
+        y_top = min(ys_s) - stroke_half
+        y_bot = max(ys_s) + stroke_half
+        mid_y = 0.5 * (y_top + y_bot)
+        failed_boxes.append((x_lo, y_top, x_hi, y_bot, mid_y))
+
+    if not failed_boxes:
+        return
+
+    for cap in captions:
+        txt = cap.get("text")
+        if not txt:
+            continue
+        csz = float(cap.get("size", label_size))
+        cface = int(cap.get("face", 0))
+        ccol = int(cap.get("color_idx", 3))
+        just = str(cap.get("justification", "Center"))
+        spans = parse_rich_text(txt, default_color_idx=ccol, default_size=csz, default_face=cface, style=st)
+        cx0, cy0, cx1, cy1 = estimate_spans_bbox(spans, float(cap["x"]), float(cap["y"]), just, csz)
+        # Account for subscript descenders (e.g. "+ H2O") extending slightly below standard alphabetic bbox
+        has_sub = any(int(sp.get("face", 0)) & 32 for sp in spans)
+        eff_cy1 = cy1 + (0.14 * csz if has_sub else 0.0)
+        cap_mid_y = 0.5 * (cy0 + eff_cy1)
+        for fx0, fy_top, fx1, fy_bot, fmid_y in failed_boxes:
+            if cx1 < fx0 or cx0 > fx1:
+                continue
+            if abs(cap_mid_y - fmid_y) > 48.0:
+                continue
+            if cap_mid_y < fmid_y:
+                gap = fy_top - eff_cy1
+                if gap < min_above_gap_pt:
+                    shift_up = min_above_gap_pt - gap
+                    cap["y"] = float(cap["y"]) - shift_up
+                    cy0 -= shift_up
+                    eff_cy1 -= shift_up
+                    cap_mid_y -= shift_up
+            else:
+                gap = cy0 - fy_bot
+                if gap < min_below_gap_pt:
+                    shift_dn = min_below_gap_pt - gap
+                    cap["y"] = float(cap["y"]) + shift_dn
+                    cy0 += shift_dn
+                    eff_cy1 += shift_dn
+                    cap_mid_y += shift_dn
 
 
 def _find_bond_pair(mol: Any, bond_spec: Any) -> Optional[Tuple[str, str]]:
@@ -778,7 +858,7 @@ def apply_annotations(
                 )
             scene.arrows.append(arr)
             if ann.get("label"):
-                off = float(ann.get("label_offset_bl", 0.45)) * bond_len
+                off = float(ann.get("label_offset_bl", 0.45)) * bond_len + (8.0 if is_blocked else 0.0)
                 scene.captions.append({
                     "text": ann["label"],
                     "x": apex[0] + out_dir[0] * off + float(ann.get("label_dx_bl", 0.0)) * bond_len,
@@ -1179,19 +1259,29 @@ def _build_three_line_optimization_table(
         col_bounds.append((acc_x, acc_x + cw))
         acc_x += cw
 
-    for (cx0, cx1), htxt in zip(col_bounds, headers):
+    aligns = _resolve_col_align(
+        table_spec.get("col_align") or table_spec.get("column_aligns"),
+        headers,
+        n_cols,
+    )
+    for (cx0, cx1), htxt, j_str in zip(col_bounds, headers, aligns):
         if htxt:
+            if j_str == "Left":
+                tx_h = cx0 + 6.0
+            elif j_str == "Right":
+                tx_h = cx1 - 6.0
+            else:
+                tx_h = 0.5 * (cx0 + cx1)
             captions.append({
                 "text": htxt,
-                "x": 0.5 * (cx0 + cx1),
+                "x": tx_h,
                 "y": hdr_base_y,
-                "justification": "Center",
+                "justification": j_str,
                 "color_idx": fg_col,
                 "face": 1,
                 "size": hdr_size,
             })
 
-    aligns = _resolve_col_align(table_spec.get("col_align"), headers, n_cols)
     row_h = 1.72 * cell_size
     pad_top_rows = 0.22 * cell_size
     pad_bot_rows = 0.28 * cell_size
@@ -2482,7 +2572,8 @@ def layout_catalytic_cycle(
             "line_type": "Dashed" if is_dashed else "",
             "line_width": float(sb.get("line_width", 1.5)),
         }
-        if sb.get("blocked") or sb.get("style") == "no_go":
+        is_blocked_sb = bool(sb.get("blocked") or sb.get("style") == "no_go" or sb.get("failed") or sb.get("cross"))
+        if is_blocked_sb:
             arr_d["slash_lines"] = make_no_go_slashes(t_pt, h_pt)
         arrows.append(arr_d)
 
@@ -2495,7 +2586,8 @@ def layout_catalytic_cycle(
             want_below = str(sb.get("label_side", "above")).lower() == "below"
             if (want_below and py_perp < 0) or ((not want_below) and py_perp > 0):
                 px_perp, py_perp = -px_perp, -py_perp
-            perp_dist = (0.5 * lh_sb + 1.15 * l_sz) if want_below else (lh_sb + 0.55 * l_sz)
+            extra_sb = (8.5 if not want_below else 6.5) if is_blocked_sb else 0.0
+            perp_dist = ((0.5 * lh_sb + 1.15 * l_sz) if want_below else (lh_sb + 0.55 * l_sz)) + extra_sb
             mx = 0.5 * (t_pt[0] + h_pt[0]) + px_perp * perp_dist + float(sb.get("label_dx_bl", 0.0)) * bond_len
             my = 0.5 * (t_pt[1] + h_pt[1]) + py_perp * perp_dist + float(sb.get("label_dy_bl", 0.0)) * bond_len
             captions.append({

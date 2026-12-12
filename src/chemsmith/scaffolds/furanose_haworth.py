@@ -15,6 +15,38 @@ from .pyranose_chair import _detect_up_down_via_3d_embed, _ir_to_proxy_rdkit, ir
 from .templates import HAWORTH_FURANOSE_LEFT_REL, HAWORTH_FURANOSE_REL
 
 
+def _outward_ring_bisector(
+    coords: Dict[str, Tuple[float, float]],
+    ring_order: Tuple[str, ...],
+    vertex_id: str,
+) -> Tuple[float, float]:
+    """Return unit exterior angle bisector at vertex_id pointing strictly away from ring centroid."""
+    idx = ring_order.index(vertex_id)
+    n = len(ring_order)
+    px, py = coords[vertex_id]
+    p_prev = coords[ring_order[(idx - 1) % n]]
+    p_next = coords[ring_order[(idx + 1) % n]]
+    rcx = sum(coords[r][0] for r in ring_order) / float(n)
+    rcy = sum(coords[r][1] for r in ring_order) / float(n)
+    out_x, out_y = px - rcx, py - rcy
+    out_ln = math.hypot(out_x, out_y) or 1.0
+    out_u = (out_x / out_ln, out_y / out_ln)
+
+    v1x, v1y = p_prev[0] - px, p_prev[1] - py
+    v2x, v2y = p_next[0] - px, p_next[1] - py
+    n1 = math.hypot(v1x, v1y) or 1.0
+    n2 = math.hypot(v2x, v2y) or 1.0
+    bx = -(v1x / n1 + v2x / n2)
+    by = -(v1y / n1 + v2y / n2)
+    bln = math.hypot(bx, by)
+    if bln < 1e-6:
+        return out_u
+    bu = (bx / bln, by / bln)
+    if bu[0] * out_u[0] + bu[1] * out_u[1] < 0.0:
+        bu = (-bu[0], -bu[1])
+    return bu
+
+
 def _find_5_ring_with_o(
     ir: ChemIR, amap: Dict[str, str]
 ) -> Optional[Dict[str, str]]:
@@ -284,46 +316,13 @@ class FuranoseHaworthPlugin:
             return {}
         idx_to_id = {v: k for k, v in id_to_idx.items()}
         ring_ordered = [id_to_idx[amap[r]] for r in ("O4", "C1", "C2", "C3", "C4")]
-        # Reuse 3D normal check (works identically for 5-ring clockwise O4->C1->C2->C3->C4!)
-        from rdkit.Chem import AllChem
-        m3 = Chem.AddHs(Chem.Mol(mol))
-        params = AllChem.ETKDGv3()
-        params.randomSeed = 42
-        rc = AllChem.EmbedMolecule(m3, params)
-        if rc != 0:
-            rc = AllChem.EmbedMolecule(m3, randomSeed=42, useRandomCoords=True)
-        if rc != 0:
-            return {}
-        conf = m3.GetConformer()
-
-        def p3(ix: int):
-            q = conf.GetAtomPosition(ix)
-            return (q.x, q.y, q.z)
-
-        def sub(a, b):
-            return (a[0] - b[0], a[1] - b[1], a[2] - b[2])
-
-        def cross(a, b):
-            return (a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0])
-
-        def dot(a, b):
-            return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
-
-        rset = set(ring_ordered)
+        # Reuse bounded 3D normal check (works identically for 5-ring clockwise O4->C1->C2->C3->C4!)
+        up_map = _detect_up_down_via_3d_embed(mol, ring_ordered, id_to_idx)
         out: Dict[str, bool] = {}
-        for k in range(1, 5):
-            c = ring_ordered[k]
-            pp = p3(ring_ordered[(k - 1) % 5])
-            pc = p3(c)
-            pn = p3(ring_ordered[(k + 1) % 5])
-            nrm = cross(sub(pp, pc), sub(pn, pc))
-            atom = m3.GetAtomWithIdx(c)
-            for b in atom.GetBonds():
-                nb = b.GetOtherAtom(atom).GetIdx()
-                if nb in rset or m3.GetAtomWithIdx(nb).GetAtomicNum() == 1:
-                    continue
+        for _, lst in up_map.items():
+            for nb, is_up in lst:
                 if nb in idx_to_id:
-                    out[idx_to_id[nb]] = dot(sub(p3(nb), pc), nrm) > 0.0
+                    out[idx_to_id[nb]] = is_up
         return out
 
     def layout_2d(
@@ -424,6 +423,17 @@ class FuranoseHaworthPlugin:
         has_c1_tet_h = (c1_st_h is not None) and (c1_st_h.value in ("R", "S"))
         c1_ir_h = ir.atom_by_id(c1)
         is_c1_rad_h = (c1_ir_h.radical > 0) or (c1_ir_h.charge > 0)
+        ring_order_h = (o4, c1, c2, c3, c4)
+
+        # Detect whether C2 and C3 share a cis-DOWN 2,3-acetal before placing C2/C3 exocyclic bonds
+        _o2_pre = [n for n in ir.neighbor_ids(c2) if n not in ring_ids]
+        _o3_pre = [n for n in ir.neighbor_ids(c3) if n not in ring_ids]
+        has_cis_down_23_h = False
+        if len(_o2_pre) == 1 and len(_o3_pre) == 1:
+            _comm_pre = (set(ir.neighbor_ids(_o2_pre[0])) & set(ir.neighbor_ids(_o3_pre[0]))) - ring_ids
+            _v2u = (not exo_up.get(_o2_pre[0], True)) if is_left else exo_up.get(_o2_pre[0], True)
+            _v3u = (not exo_up.get(_o3_pre[0], True)) if is_left else exo_up.get(_o3_pre[0], True)
+            has_cis_down_23_h = (len(_comm_pre) == 1) and (not _v2u) and (not _v3u)
 
         for role in ("C1", "C2", "C3", "C4"):
             cid = amap[role]
@@ -445,12 +455,20 @@ class FuranoseHaworthPlugin:
                         ExocyclicSite(core_atom_id=cid, sub_atom_id=nb, core_xy=(cx, cy), sub_xy=sxy, dir_vec=uv_h, length_bl=1.0, is_up=None, display="")
                     )
                 continue
+            is_quat_c1_chiral = (
+                role == "C1"
+                and (not spiro_pair)
+                and len(nbs) == 2
+                and all(b_ord_map.get((cid, x), 1.0) < 2.0 for x in nbs)
+            )
             for nb in nbs:
                 is_dbl = b_ord_map.get((cid, nb), 1.0) >= 2.0
                 is_u = exo_up.get(nb, False)
                 vis_up = None if is_dbl else ((not is_u) if is_left else is_u)
                 if is_dbl:
-                    uv_n = (-1.0 if is_left else +1.0, 0.0)
+                    # Any exocyclic double bond (e.g. Decoyinine C4=CH2, C1=O, C1=CH2) MUST point strictly
+                    # outward along the exterior angle bisector away from the furanose ring centroid!
+                    uv_n = _outward_ring_bisector(coords, ring_order_h, cid)
                 elif spiro_pair:
                     # Fan quaternary spiro substituents cleanly outward (±54 deg) so 3D normal sign
                     # stays unambiguous AND spiro bisector is non-degenerate!
@@ -458,6 +476,13 @@ class FuranoseHaworthPlugin:
                         (-126.0 if vis_up else +126.0) if is_left else (-54.0 if vis_up else +54.0)
                     )
                     uv_n = (math.cos(ang_sp), math.sin(ang_sp))
+                elif is_quat_c1_chiral:
+                    # Symmetrize quaternary chiral C1 UP/DOWN substituents cleanly outward (±50 deg)
+                    # so 1-C-aryl hemiketals & gem-C,C-glycosides stay balanced while preserving 3D UP/DOWN lift!
+                    ang_q1 = math.radians(
+                        (-130.0 if vis_up else +130.0) if is_left else (-50.0 if vis_up else +50.0)
+                    )
+                    uv_n = (math.cos(ang_q1), math.sin(ang_q1))
                 elif role == "C1" and anom_style in ("wavy", "plain") and len(nbs) == 1:
                     # Canonical Haworth furanose C1 wavy/plain substituent angle
                     ang_w = math.radians(-155.0 if is_left else -25.0)
@@ -477,6 +502,13 @@ class FuranoseHaworthPlugin:
                             uv_n = (math.cos(ang_c5), math.sin(ang_c5))
                         else:
                             uv_n = (0.0, -1.0 if vis_up else +1.0)
+                    elif role in ("C2", "C3") and (not has_cis_down_23_h) and vis_up is False:
+                        # Subtle 4-deg outward splay on downward C2/C3 keeps left-vertex C3-BnO left-facing
+                        # and right-vertex C2-OBn right-facing with crisp spacing under the C3-C2 bold edge,
+                        # without pushing upward C3-OH (e.g. D-Manf) into the C4-C5 sidechain!
+                        x_out = -1.0 if cx < 0.0 else +1.0
+                        tilt_rad = math.radians(4.0)
+                        uv_n = (x_out * math.sin(tilt_rad), math.cos(tilt_rad))
                     else:
                         uv_n = (0.0, -1.0 if vis_up else +1.0)
                 cross_key = None
@@ -488,7 +520,7 @@ class FuranoseHaworthPlugin:
                     extra_crossings.append(((cid, nb), (o4, c1)))
                     z_overrides[(cid, nb)] = 5
                     z_overrides[(o4, c1)] = -5
-                elif not spiro_pair and vis_up and role == "C3" and abs(cx) < abs(coords[c4][0]):
+                elif (not is_dbl) and not spiro_pair and vis_up and role == "C3" and abs(cx) < abs(coords[c4][0]):
                     cross_key = (o4, c4)
                     z_boost = 5
                     extra_crossings.append(((cid, nb), (o4, c4)))
@@ -1018,11 +1050,11 @@ class FuranoseHaworthPlugin:
         o4, c1, c2, c3, c4 = amap["O4"], amap["C1"], amap["C2"], amap["C3"], amap["C4"]
         ring_ids = {o4, c1, c2, c3, c4}
         rel = {
-            "O4": (0.00, -0.48),
-            "C1": (+1.28, +0.02),
-            "C2": (+0.72, +0.52),
-            "C3": (-0.72, +0.52),
-            "C4": (-1.28, +0.02),
+            "O4": (0.00, -0.26),
+            "C1": (+1.26, +0.02),
+            "C2": (+0.72, +0.44),
+            "C3": (-0.72, +0.44),
+            "C4": (-1.26, +0.02),
         }
         coords: Dict[str, Tuple[float, float]] = {
             amap[r]: (rel[r][0] * bond_len, rel[r][1] * bond_len)
@@ -1041,7 +1073,8 @@ class FuranoseHaworthPlugin:
         internal_ids: Set[str] = set(ring_ids)
         protected_tail_ids: Set[str] = set(ring_ids)
 
-        # Upward-folded cis-2,3-acetonide canopy (O2, O3 above C2, C3 crossing rear O4-C1 and O4-C4)
+        # Upward-folded cis-2,3-acetonide canopy (O2, O3 cleanly elevated & widened above O4+ so
+        # O3 / O4+ / O2 have >= 0.93 BL separation with zero label crowding)
         c2_nbs = [n for n in ir.neighbor_ids(c2) if n not in ring_ids]
         c3_nbs = [n for n in ir.neighbor_ids(c3) if n not in ring_ids]
         has_up_23 = False
@@ -1051,8 +1084,8 @@ class FuranoseHaworthPlugin:
             if len(common23) == 1:
                 has_up_23 = True
                 ck23 = next(iter(common23))
-                coords[o2] = (+0.72 * bond_len, -0.62 * bond_len)
-                coords[o3] = (-0.72 * bond_len, -0.62 * bond_len)
+                coords[o2] = (+0.82 * bond_len, -0.70 * bond_len)
+                coords[o3] = (-0.82 * bond_len, -0.70 * bond_len)
                 coords[ck23] = (0.00, -1.32 * bond_len)
                 extra_crossings.append(((c2, o2), (o4, c1)))
                 extra_crossings.append(((c3, o3), (o4, c4)))
@@ -1107,8 +1140,15 @@ class FuranoseHaworthPlugin:
                     internal_ids.update(ck_subs)
                     protected_tail_ids.update(ck_subs)
 
-        # C4-C5 sidechain on upper-left beta face + canonical 5,6-dioxolane
+        # C4-C5 sidechain on upper-left beta face + canonical 5,6-dioxolane (or outward C4=CH2 double bond)
+        b_ord_env = {(b.a, b.b): b.order for b in ir.bonds} | {(b.b, b.a): b.order for b in ir.bonds}
+        ring_order_env = (o4, c1, c2, c3, c4)
         for nb in [n for n in ir.neighbor_ids(c4) if n not in ring_ids]:
+            if b_ord_env.get((c4, nb), 1.0) >= 2.0:
+                u45 = _outward_ring_bisector(coords, ring_order_env, c4)
+                coords[nb] = (coords[c4][0] + u45[0] * bond_len, coords[c4][1] + u45[1] * bond_len)
+                exocyclic_sites.append(ExocyclicSite(core_atom_id=c4, sub_atom_id=nb, core_xy=coords[c4], sub_xy=coords[nb], dir_vec=u45, length_bl=1.0, is_up=None))
+                continue
             isu = exo_up.get(nb, True)
             u45 = (math.cos(math.radians(-125.0 if isu else +125.0)), math.sin(math.radians(-125.0 if isu else +125.0)))
             coords[nb] = (coords[c4][0] + u45[0] * bond_len, coords[c4][1] + u45[1] * bond_len)
@@ -1176,7 +1216,6 @@ class FuranoseHaworthPlugin:
                 exocyclic_sites.append(ExocyclicSite(core_atom_id=c4, sub_atom_id=nb, core_xy=coords[c4], sub_xy=coords[nb], dir_vec=u45, length_bl=1.0, is_up=isu))
 
         # C1 substituents: straight right (0 deg) for oxocarbenium/planar sp2 -> keeps bottom alpha-convex face completely open!
-        b_ord_env = {(b.a, b.b): b.order for b in ir.bonds} | {(b.b, b.a): b.order for b in ir.bonds}
         c1_st = next((st for st in ir.stereo if st.kind == "tetrahedral" and st.atoms and st.atoms[0] == c1), None)
         has_c1_tet = (c1_st is not None) and (c1_st.value in ("R", "S"))
         c1_nbs = [n for n in ir.neighbor_ids(c1) if n not in ring_ids]

@@ -279,9 +279,9 @@ class TestAuditAndMidtermRegressions(unittest.TestCase):
             out_r = render_png(v_rect, Path(td) / "dash_fill.png")
             self.assertTrue(out_r.is_file())
 
-        # P2-5: 72+ abbreviations (dynamic registry) & pure-LF shell scripts
+        # P2-5: 74+ abbreviations (dynamic registry) & pure-LF shell scripts
         reg = AbbreviationRegistry()
-        self.assertGreaterEqual(len(reg.entries), 72)
+        self.assertGreaterEqual(len(reg.entries), 74)
         for req in ("Ac", "Bz", "Bn", "TBS", "PMB", "Boc", "Fmoc", "Tf", "TBDPS", "TMS"):
             self.assertIsNotNone(reg.get(req), f"Missing abbreviation {req}")
         for sh_name in ("install.sh", "uninstall.sh"):

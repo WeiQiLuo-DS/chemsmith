@@ -43,7 +43,7 @@ dsh plugin add "github:WeiQiLuo-HIAS/chemsmith#path:dsh-bundle"
 - `mcp__chemsmith__chem_draw`（绘制 `.cdxml` / `.svg` / `.png` 并自动过化学结构与几何碰撞质检，支持 `standard_acs` / `rsc` / `angew` / `thesis_clean` 预设）
 - `mcp__chemsmith__chem_verify`（校验结构或已有 `.cdxml`）
 - `mcp__chemsmith__chem_read`（从 `.cdxml` 反读结构、SMILES 与化学式）
-- `mcp__chemsmith__chem_catalog`（查看支持的期刊样式、糖环模板、72 个标准缩写、排版场景与 5 大设计剧本含 `lab_notebook`）
+- `mcp__chemsmith__chem_catalog`（查看支持的期刊样式、糖环模板、74 个标准缩写、排版场景与 5 大设计剧本含 `lab_notebook`）
 - `mcp__chemsmith__chem_stoich`（纯本地 RDKit 化学计量与产率计算：自动核算分子式、MW、当量、`mol%`、投料质量/体积、理论产量与实际收率）
 
 ## 与 `dsh-exoskeleton`（DSH 外骨骼工作台 / `workbench-v2`）与 `ShellMind` 生态联动

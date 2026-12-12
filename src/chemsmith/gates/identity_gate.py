@@ -181,17 +181,138 @@ def _extract_expanded_graph(
     pages = root.findall("page") or [root]
     fidx = 0
     all_lines: List[ET.Element] = []
+    all_round_brackets: List[Tuple[float, float, float, float]] = []
+    all_sub2_pts: List[Tuple[float, float]] = []
+
+    def _collect_page_graphics_and_sub2(container: ET.Element) -> None:
+        for ch in container:
+            if ch.tag == "graphic":
+                gtype = ch.attrib.get("GraphicType", "")
+                if gtype == "Line":
+                    all_lines.append(ch)
+                elif gtype == "Bracket":
+                    btype = str(ch.attrib.get("BracketType", "")).strip().lower()
+                    if btype in ("round", "roundpair", "curved", "parenthesis"):
+                        bb = ch.attrib.get("BoundingBox", "").split()
+                        if len(bb) >= 4:
+                            all_round_brackets.append(tuple(map(float, bb[:4])))
+            elif ch.tag == "t":
+                txt_t = "".join(s.text or "" for s in ch.findall(".//s")).strip()
+                if txt_t == "2":
+                    all_sub2_pts.append(_parse_xy(ch.attrib.get("p")))
+            elif ch.tag == "group":
+                _collect_page_graphics_and_sub2(ch)
+
     for page in pages:
         top_frags = _collect_fragments(page)
         for frag in top_frags:
             walk_fragment(frag, fidx)
             fidx += 1
-        all_lines.extend(g for g in page.findall("graphic") if g.attrib.get("GraphicType") == "Line")
+        _collect_page_graphics_and_sub2(page)
 
     # Rewire main bonds pointing to expanded superatoms
     for b in bonds:
         b["b"] = rewire.get(b["b"], b["b"])
         b["e"] = rewire.get(b["e"], b["e"])
+
+    # Reconstruct symmetric anhydrides (R-C(=O))2O drawn with curved parentheses + subscript "2" + bridging O (NumHydrogens="0")
+    has_anh_hint = bool(ball_stitch_info and ball_stitch_info.get("symmetric_anhydride"))
+    has_disk_anh_cues = (len(all_round_brackets) >= 2 and len(all_sub2_pts) >= 1)
+    if has_anh_hint or has_disk_anh_cues:
+        anh_adj: Dict[str, List[Tuple[str, Dict[str, Any]]]] = {nid: [] for nid in nodes}
+        for b in bonds:
+            if b["b"] in anh_adj and b["e"] in anh_adj:
+                anh_adj[b["b"]].append((b["e"], b))
+                anh_adj[b["e"]].append((b["b"], b))
+
+        matched_anh_bridges: List[Tuple[str, str]] = []
+        for nid, nd in sorted(nodes.items()):
+            if int(nd.get("element", 0)) != 8 or int(nd.get("charge", 0) or 0) != 0:
+                continue
+            if nd.get("num_h") != 0:
+                continue
+            inc = anh_adj.get(nid, [])
+            if len(inc) != 1:
+                continue
+            c_id, b_co = inc[0]
+            if str(b_co.get("kind", "covalent")) != "covalent" or abs(float(b_co.get("order", 1.0)) - 1.0) >= 0.1:
+                continue
+            c_nd = nodes.get(c_id)
+            if not c_nd or int(c_nd.get("element", 0)) != 6 or int(c_nd.get("charge", 0) or 0) != 0:
+                continue
+            c_inc = anh_adj.get(c_id, [])
+            has_term_carbonyl_o = any(
+                nb != nid
+                and str(bd.get("kind", "covalent")) == "covalent"
+                and abs(float(bd.get("order", 1.0)) - 2.0) < 0.1
+                and int(nodes[nb].get("element", 0)) == 8
+                and int(nodes[nb].get("charge", 0) or 0) == 0
+                and len(anh_adj.get(nb, [])) == 1
+                for nb, bd in c_inc
+            )
+            has_r_branch = any(
+                nb != nid
+                and str(bd.get("kind", "covalent")) == "covalent"
+                and abs(float(bd.get("order", 1.0)) - 1.0) < 0.1
+                for nb, bd in c_inc
+            )
+            if not (has_term_carbonyl_o and has_r_branch):
+                continue
+            if not has_anh_hint:
+                ox_n, oy_n = float(nd["x"]), float(nd["y"])
+                cx_n, cy_n = float(c_nd["x"]), float(c_nd["y"])
+                mid_y_co = 0.5 * (oy_n + cy_n)
+                near_br = False
+                for bx0, by0, bx1, by1 in all_round_brackets:
+                    bx_m = 0.5 * (bx0 + bx1)
+                    by_lo, by_hi = min(by0, by1), max(by0, by1)
+                    if (min(cx_n, ox_n) - 8.0 <= bx_m <= max(cx_n, ox_n) + 8.0) and (by_lo - 8.0 <= mid_y_co <= by_hi + 8.0):
+                        if any(math.hypot(tx2 - bx_m, ty2 - by_hi) <= 50.0 for tx2, ty2 in all_sub2_pts):
+                            near_br = True
+                            break
+                if not near_br:
+                    continue
+            matched_anh_bridges.append((nid, c_id))
+
+        for o_br_id, c_a_id in matched_anh_bridges:
+            comp_ids: Set[str] = set()
+            q_a = [c_a_id]
+            while q_a:
+                cur = q_a.pop()
+                if cur in comp_ids or cur == o_br_id:
+                    continue
+                comp_ids.add(cur)
+                for nb, _ in anh_adj.get(cur, []):
+                    if nb not in comp_ids and nb != o_br_id:
+                        q_a.append(nb)
+            ox_b, oy_b = float(nodes[o_br_id]["x"]), float(nodes[o_br_id]["y"])
+            # Clone the half-molecule with a 180-deg proper in-plane rotation (det=+1) around bridging O
+            # so 2D wedge/hash stereochemistry, E/Z bonds, and 3D scaffold lifts are preserved 100% losslessly!
+            for cid in sorted(comp_ids):
+                orig_nd = nodes[cid]
+                clone_id = f"{cid}__anh2"
+                nodes[clone_id] = {
+                    **orig_nd,
+                    "id": clone_id,
+                    "x": 2.0 * ox_b - float(orig_nd["x"]),
+                    "y": 2.0 * oy_b - float(orig_nd["y"]),
+                }
+            orig_comp_bonds = [b for b in bonds if b["b"] in comp_ids and b["e"] in comp_ids]
+            for ob in orig_comp_bonds:
+                bonds.append({
+                    **ob,
+                    "id": f"{ob['id']}__anh2",
+                    "b": f"{ob['b']}__anh2",
+                    "e": f"{ob['e']}__anh2",
+                })
+            bonds.append({
+                "id": f"__b_anh2_{o_br_id}",
+                "b": o_br_id,
+                "e": f"{c_a_id}__anh2",
+                "order": 1.0,
+                "kind": "covalent",
+                "display": "",
+            })
 
     # Handle DisplayIntent.balls legend box stitching (works whether in 1 <fragment> or multiple!)
     pending_stitches: List[Tuple[str, str, str]] = []  # (stub_id, legend_root_id, main_attach_id)

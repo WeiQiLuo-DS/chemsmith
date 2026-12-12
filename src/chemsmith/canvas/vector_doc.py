@@ -24,7 +24,7 @@ from ..core.rich_text import (
     resolve_atom_label_layout,
 )
 from ..layout.models import AssembledMolecule, AssembledScene
-from ..layout.scene_primitives import make_no_go_slashes, scene_bbox
+from ..layout.scene_primitives import ensure_failed_arrow_label_clearance, make_no_go_slashes, scene_bbox
 
 
 @dataclass(frozen=True)
@@ -387,7 +387,7 @@ def _seg_intersect_param(
 
 
 _PRESERVE_LTR_FRAGMENTS = {
-    "UDP", "GDP", "CMP", "Dipp", "Mes", "All", "Bpin", "Me", "Et", "Ph", "Bn", "tBu", "Ts", "N3",
+    "UDP", "GDP", "CMP", "Dipp", "Mes", "All", "Bpin", "Me", "Et", "Ph", "Bn", "tBu", "Ts", "N3", "N2",
     "Boc", "Cbz", "Ns", "Ms",
 }
 
@@ -408,6 +408,7 @@ _LEFT_FORMULA_FLIPS = {
     "CO2H": "HO2C",
     "CH2CF3": "F3CCH2",
     "CF3": "F3C",
+    "CCl3": "Cl3C",
     "OCF3": "F3CO",
     "SCF3": "F3CS",
     "SF5": "F5S",
@@ -470,7 +471,7 @@ def _heteroatom_display(
     explicit_lbl = nd.get("explicit_label")
     suppress_chg = bool(nd.get("suppress_inline_charge"))
 
-    if el == 6 and not chg and not rad and not iso and not explicit_lbl:
+    if el == 6 and not chg and not iso and not explicit_lbl and (not rad or len(inc_bonds) > 0):
         return None
     if el == 0 and not explicit_lbl:
         return None
@@ -952,6 +953,8 @@ def scene_to_vector_doc(scene: AssembledScene, pad: float = 18.0) -> VectorDoc:
     ctable = _color_table_from_style(style)
     bg_hex = ctable.get(2, "#FFFFFF")
 
+    ensure_failed_arrow_label_clearance(scene, style)
+
     scene_meta = getattr(scene, "meta", {}) or {}
     has_slide_frame = bool(scene_meta.get("has_slide_frame"))
     tight_canvas = bool(scene_meta.get("tight_canvas", style.get("tight_canvas", False))) and not has_slide_frame
@@ -1389,8 +1392,15 @@ def scene_to_vector_doc(scene: AssembledScene, pad: float = 18.0) -> VectorDoc:
                         if (a_next - a_curr) > best_gap:
                             best_gap = a_next - a_curr
                             open_ang = a_curr + 0.5 * best_gap
-                has_lbl = bool(nd.get("custom_text") or nd.get("explicit_label") or int(nd.get("element", 6)) != 6)
-                dot_dist = (0.52 if has_lbl else 0.34) * bond_len
+                has_lbl = bool(
+                    nd.get("custom_text")
+                    or nd.get("explicit_label")
+                    or int(nd.get("element", 6)) != 6
+                    or int(nd.get("charge") or 0) != 0
+                    or int(nd.get("isotope") or 0) != 0
+                    or len(nbr_angs) == 0
+                )
+                dot_dist = (0.52 * bond_len) if has_lbl else max(5.5, min(6.5, 0.24 * bond_len))
                 rx_d = nd["x"] + dot_dist * math.cos(open_ang)
                 ry_d = nd["y"] + dot_dist * math.sin(open_ang)
                 rcol = _resolve_color_hex(int(nd.get("color_idx", 3)), ctable)
@@ -1429,6 +1439,78 @@ def scene_to_vector_doc(scene: AssembledScene, pad: float = 18.0) -> VectorDoc:
                     z=41.0,
                 )
             )
+
+        # 4h. Per-molecule graphics (e.g. symmetric anhydride parentheses) & captions (e.g. subscript "2")
+        for gr in getattr(mol, "graphics", []):
+            gkind = gr.get("kind", "")
+            gcol = _resolve_color_hex(int(gr.get("color_idx", 3)), ctable)
+            glw = float(gr.get("line_width", 1.2))
+            if gkind == "orbital_lobe":
+                cx_m, cy_m = gr["center"]
+                tx_om, ty_om = gr["tip"]
+                otype = str(gr.get("orbital_type", "pFilled")).lower()
+                is_filled = "filled" in otype or "shaded" in otype
+                items.append(
+                    VOrbital(
+                        cx=sx(cx_m), cy=sy(cy_m), tip_x=sx(tx_om), tip_y=sy(ty_om),
+                        lobe_width=0.38, fill=gcol if is_filled else None,
+                        stroke=gcol, stroke_width=glw, z=18.0,
+                    )
+                )
+            elif gkind == "bracket":
+                p1_m, p2_m = gr["p1"], gr["p2"]
+                btype = str(gr.get("bracket_type", "Square"))
+                lip_pt = max(4.5, min(10.0, float(gr.get("lip_size", 60.0)) / 9.0))
+                items.append(
+                    VBracket(
+                        x1=sx(p1_m[0]), y1=sy(p1_m[1]), x2=sx(p2_m[0]), y2=sy(p2_m[1]),
+                        lip=lip_pt, stroke=gcol, width=max(1.2, glw), style=btype, z=48.0,
+                    )
+                )
+            elif gkind == "arc":
+                p1_m, p2_m = gr["p1"], gr["p2"]
+                ang_m = float(gr.get("angular_size", 180.0))
+                cx_am, cy_am = 0.5 * (p1_m[0] + p2_m[0]), 0.5 * (p1_m[1] + p2_m[1])
+                rx_am = abs(p2_m[0] - p1_m[0]) * 0.5 or 14.0
+                ry_am = abs(p2_m[1] - p1_m[1]) * 0.5 or rx_am
+                steps_m = max(16, int(abs(ang_m) / 6.0))
+                pts_am = tuple(
+                    (
+                        sx(cx_am + rx_am * math.cos(math.radians(-90.0 + ang_m * k / float(steps_m)))),
+                        sy(cy_am + ry_am * math.sin(math.radians(-90.0 + ang_m * k / float(steps_m)))),
+                    )
+                    for k in range(steps_m + 1)
+                )
+                items.append(VArc(points=pts_am, stroke=gcol, width=glw, head_style="", z=46.0))
+            elif gkind == "symbol":
+                cx_sm, cy_sm = gr["center"]
+                _emit_symbol_items(
+                    items, sx(cx_sm), sy(cy_sm),
+                    str(gr.get("symbol_type", "Electron")),
+                    float(gr.get("radius", 10.0)), gcol, z=42.0,
+                )
+        for cap in getattr(mol, "captions", []):
+            csz_mc = float(cap.get("size", label_size))
+            spans_mc = parse_rich_text(
+                cap["text"],
+                default_color_idx=int(cap.get("color_idx", 3)),
+                default_size=csz_mc,
+                default_face=int(cap.get("face", 0)),
+                label_font_id=int(cap.get("font_id", style.get("label_font_id", 3))),
+                symbol_font_id=symbol_font_id,
+                style=style,
+            )
+            runs_mc = _runs_from_spans(spans_mc, ctable, label_font_name, symbol_font_id, symbol_font_name)
+            if runs_mc:
+                items.append(
+                    VText(
+                        x=sx(float(cap["x"])),
+                        y=sy(float(cap["y"])),
+                        lines=runs_mc,
+                        align=str(cap.get("justification", "Center")).lower(),
+                        z=54.0,
+                    )
+                )
 
     # 5. Scene arrows (straight, equilibrium HalfLeft, retro/hollow, no_go slashes, and curved arcs!)
     for arr in scene.arrows:
@@ -1685,6 +1767,11 @@ def _render_cdxml_page_into(
                     global_cdxml_bond_z[bid] = float(b_el.attrib.get("Z", "1"))
 
     explicit_electron_pts: List[Tuple[float, float]] = []
+    for pc in page_children:
+        if pc.tag == "graphic" and pc.attrib.get("GraphicType") == "Symbol":
+            if "electron" in pc.attrib.get("SymbolType", "Electron").lower():
+                ex0, ey0, _, _ = _parse_bbox_str(pc.attrib.get("BoundingBox"))
+                explicit_electron_pts.append((sx(ex0), sy(ey0)))
     # Collect fragments for label-bond-halo support (including grouped elements!)
     for child in page_children:
         z_el = float(child.attrib.get("Z", "1"))
@@ -1753,7 +1840,8 @@ def _render_cdxml_page_into(
             elif gtype == "Bracket":
                 x0, y0, x1, y1 = _parse_bbox_str(child.attrib.get("BoundingBox"))
                 lip_pt = max(4.5, min(10.0, float(child.attrib.get("LipSize", "60")) / 9.0))
-                items.append(VBracket(sx(x0), sy(y0), sx(x1), sy(y1), lip=lip_pt, stroke=col_c, width=lw_g, z=48.0))
+                bstyle_c = child.attrib.get("BracketType", "Square")
+                items.append(VBracket(sx(x0), sy(y0), sx(x1), sy(y1), lip=lip_pt, stroke=col_c, width=lw_g, style=bstyle_c, z=48.0))
             elif gtype == "Arc":
                 x0, y0, x1, y1 = _parse_bbox_str(child.attrib.get("BoundingBox"))
                 ang = float(child.attrib.get("AngularSize", "180"))
@@ -2002,8 +2090,14 @@ def _render_cdxml_page_into(
                                 if an - ac > best_g:
                                     best_g = an - ac
                                     open_a = ac + 0.5 * best_g
-                        has_lbl_f = (nd["t_elem"] is not None) or int(nd.get("element", 6)) != 6
-                        ddist = (0.52 if has_lbl_f else 0.34) * bond_len
+                        has_lbl_f = (
+                            (nd["t_elem"] is not None)
+                            or int(nd.get("element", 6)) != 6
+                            or int(nd.get("charge") or 0) != 0
+                            or int(nd.get("isotope") or 0) != 0
+                            or len(nbr_angs_f) == 0
+                        )
+                        ddist = (0.52 * bond_len) if has_lbl_f else max(5.5, min(6.5, 0.24 * bond_len))
                         rx_f = nx_s + ddist * math.cos(open_a)
                         ry_f = ny_s + ddist * math.sin(open_a)
                         rcol_f = _resolve_color_hex(nd["color_idx"], ctable)

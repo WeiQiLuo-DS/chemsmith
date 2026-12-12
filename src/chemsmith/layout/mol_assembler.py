@@ -759,6 +759,430 @@ def assemble_molecule(
 
 
 
+def _try_assemble_symmetric_anhydride(
+    ir: ChemIR,
+    intent: DisplayIntent,
+    style: Dict[str, Any],
+    abbr_registry: AbbreviationRegistry,
+    scaffold_registry,
+    bond_len: float,
+    label_size: float,
+) -> Optional[AssembledMolecule]:
+    """Detect symmetric acyclic carboxylic anhydride (R-C(=O))2O (|R| >= 4 heavy atoms) and emit curved parentheses."""
+    auto_fold = bool(intent.abbreviate.get("auto_fold", True))
+    if not auto_fold or intent.abbreviate.get("collapse_symmetric_anhydrides") is False:
+        return None
+    if intent.abbreviate.get("expand") or intent.face_toward or ir.has_non_closed_shell_features():
+        return None
+    if intent.orientations and any(k != "align_core" for k in intent.orientations):
+        return None
+    if len(ir.atoms) < 13:  # minimum: O_br + 2*(C=O) + 2*4 = 13 heavy atoms (e.g. Piv2O)
+        return None
+
+    from ..core.rich_text import estimate_spans_bbox, parse_atom_label, parse_rich_text, resolve_atom_label_layout
+    from ..superatom.fragment_engine import _branch_to_star_mol, _build_adj, compute_superatom_text_layout
+
+    amap, adj = _build_adj(ir)
+    all_ids = set(amap.keys())
+
+    def _carbonyl_info(c_id: str, bridge_id: str) -> Optional[Tuple[str, str]]:
+        air_c = amap[c_id]
+        if air_c.element != "C" or air_c.charge != 0 or air_c.radical != 0:
+            return None
+        nbs = adj.get(c_id, [])
+        if len(nbs) != 3:
+            return None
+        o_carb: Optional[str] = None
+        r_root: Optional[str] = None
+        for nb, bd in nbs:
+            if nb == bridge_id:
+                continue
+            if bd.kind != "covalent":
+                return None
+            ord_v = float(bd.order or 1.0)
+            if abs(ord_v - 2.0) < 0.1 and amap[nb].element == "O" and amap[nb].charge == 0 and len(adj.get(nb, [])) == 1:
+                if o_carb is not None:
+                    return None
+                o_carb = nb
+            elif abs(ord_v - 1.0) < 0.1:
+                if r_root is not None:
+                    return None
+                r_root = nb
+            else:
+                return None
+        if o_carb is None or r_root is None:
+            return None
+        return (o_carb, r_root)
+
+    def _bfs_side(start_id: str, blocked_id: str) -> Set[str]:
+        comp: Set[str] = set()
+        q = [start_id]
+        while q:
+            cur = q.pop()
+            if cur in comp or cur == blocked_id:
+                continue
+            comp.add(cur)
+            for nb, _ in adj.get(cur, []):
+                if nb not in comp and nb != blocked_id:
+                    q.append(nb)
+        return comp
+
+    matched: Optional[Tuple[str, str, str, str, Set[str], Set[str]]] = None
+    for a in ir.atoms:
+        if a.element != "O" or a.charge != 0 or a.radical != 0 or a.isotope is not None:
+            continue
+        nbs_o = adj.get(a.id, [])
+        if len(nbs_o) != 2:
+            continue
+        if any(bd.kind != "covalent" or abs(float(bd.order or 1.0) - 1.0) >= 0.1 for _, bd in nbs_o):
+            continue
+        c_a, c_b = nbs_o[0][0], nbs_o[1][0]
+        if c_a == c_b:
+            continue
+        info_a = _carbonyl_info(c_a, a.id)
+        info_b = _carbonyl_info(c_b, a.id)
+        if info_a is None or info_b is None:
+            continue
+        o_carb_a, r_root_a = info_a
+        o_carb_b, r_root_b = info_b
+        comp_a = _bfs_side(c_a, a.id)
+        if c_b in comp_a:
+            continue  # cyclic anhydride (e.g. succinic / phthalic)
+        comp_b = _bfs_side(c_b, a.id)
+        if (comp_a & comp_b) or (comp_a | comp_b | {a.id}) != all_ids:
+            continue
+        ra_ids = comp_a - {c_a, o_carb_a}
+        rb_ids = comp_b - {c_b, o_carb_b}
+        if len(ra_ids) < 4 or len(ra_ids) != len(rb_ids):
+            continue
+        mol_a = _branch_to_star_mol(c_a, r_root_a, ra_ids, amap, ir)
+        mol_b = _branch_to_star_mol(c_b, r_root_b, rb_ids, amap, ir)
+        if mol_a is None or mol_b is None:
+            continue
+        if Chem.MolToSmiles(mol_a, isomericSmiles=True) != Chem.MolToSmiles(mol_b, isomericSmiles=True):
+            continue
+        matched = (a.id, c_a, o_carb_a, r_root_a, comp_a, comp_b)
+        break
+
+    if matched is None:
+        return None
+
+    o_br, c_a, o_carb_a, r_root_a, comp_a, comp_b = matched
+
+    # Do not drop comp_b if explicit highlights reference atoms inside comp_b
+    for hl in intent.highlights or []:
+        if any(str(at) in comp_b for at in hl.get("atoms", [])):
+            return None
+
+    half_ids = comp_a | {o_br}
+    half_atoms: List[AtomIR] = []
+    for a in ir.atoms:
+        if a.id not in half_ids:
+            continue
+        if a.id == o_br:
+            half_atoms.append(
+                AtomIR(
+                    id=o_br,
+                    element="O",
+                    charge=0,
+                    radical=0,
+                    isotope=None,
+                    explicit_h=0,
+                    label=None,
+                    role="anhydride_bridge",
+                )
+            )
+        else:
+            half_atoms.append(a)
+    half_bonds = [b for b in ir.bonds if b.a in half_ids and b.b in half_ids]
+    half_stereo: List[StereoIR] = []
+    for st in ir.stereo:
+        if not all(aid in half_ids for aid in st.atoms):
+            continue
+        nbr_ord = st.params.get("nbr_order")
+        if nbr_ord and not all(aid in half_ids for aid in nbr_ord):
+            continue
+        half_stereo.append(st)
+
+    half_ir = ChemIR(atoms=half_atoms, bonds=half_bonds, stereo=half_stereo)
+    half_intent = DisplayIntent(
+        style_pack=intent.style_pack,
+        abbreviate={
+            **intent.abbreviate,
+            "collapse_symmetric_anhydrides": False,
+            "expand": list(intent.abbreviate.get("expand", [])) + [c_a, o_carb_a, o_br],
+        },
+        highlights=list(intent.highlights or []),
+        annotations=[],
+        orientations={},
+    )
+    mol_asm = _assemble_core(half_ir, half_intent, style, abbr_registry, scaffold_registry, bond_len, label_size)
+    if not ({c_a, o_carb_a, o_br, r_root_a} <= set(mol_asm.nodes.keys())):
+        return None
+
+    parent_of: Dict[str, str] = {}
+    for bd in mol_asm.bonds:
+        b_id, e_id = bd["b"], bd["e"]
+        if b_id in mol_asm.nodes and e_id in mol_asm.nodes:
+            parent_of.setdefault(b_id, e_id)
+            parent_of.setdefault(e_id, b_id)
+
+    orig_nodes = {
+        nid: {
+            "x": float(nd["x"]),
+            "y": float(nd["y"]),
+            "inner": (
+                [(float(inn["x"]), float(inn["y"])) for inn in nd["fragment_data"]["inner_nodes"]]
+                if nd.get("fragment_data")
+                else None
+            ),
+            "inner_disp": (
+                [str(ib.get("display", "")) for ib in nd["fragment_data"]["inner_bonds"]]
+                if nd.get("fragment_data")
+                else None
+            ),
+        }
+        for nid, nd in mol_asm.nodes.items()
+    }
+    orig_bond_disp = [str(bd.get("display", "")) for bd in mol_asm.bonds]
+    orig_halos = [(float(hl.cx), float(hl.cy)) for hl in mol_asm.halos]
+    orig_lines = [(tuple(ln["p1"]), tuple(ln["p2"])) for ln in mol_asm.extra_lines]
+
+    def _swap_stereo_disp(d: str) -> str:
+        return {
+            "WedgeBegin": "WedgedHashBegin",
+            "WedgedHashBegin": "WedgeBegin",
+            "WedgeEnd": "WedgedHashEnd",
+            "WedgedHashEnd": "WedgeEnd",
+        }.get(d, d)
+
+    def _apply_pose(mode: str, y_flip: bool) -> Tuple[bool, float]:
+        """Orient half-anhydride; returns (ok, score) where higher score is cleaner."""
+        ca0 = (orig_nodes[c_a]["x"], orig_nodes[c_a]["y"])
+        if mode == "textbook_up":
+            rr0 = (orig_nodes[r_root_a]["x"], orig_nodes[r_root_a]["y"])
+            dtheta = math.pi - math.atan2(rr0[1] - ca0[1], rr0[0] - ca0[0])
+        else:
+            ob0 = (orig_nodes[o_br]["x"], orig_nodes[o_br]["y"])
+            dtheta = -math.atan2(ob0[1] - ca0[1], ob0[0] - ca0[0])
+        ct, st = math.cos(dtheta), math.sin(dtheta)
+
+        def _xf(px: float, py: float) -> Tuple[float, float]:
+            dx, dy = px - ca0[0], py - ca0[1]
+            rx = ct * dx - st * dy
+            ry = st * dx + ct * dy
+            if y_flip:
+                ry = -ry
+            return (rx, ry)
+
+        for nid, nd in mol_asm.nodes.items():
+            nx, ny = _xf(orig_nodes[nid]["x"], orig_nodes[nid]["y"])
+            nd["x"], nd["y"] = nx, ny
+            fd = nd.get("fragment_data")
+            if fd and orig_nodes[nid]["inner"] is not None:
+                for inn, (ix0, iy0) in zip(fd["inner_nodes"], orig_nodes[nid]["inner"]):
+                    inn["x"], inn["y"] = _xf(ix0, iy0)
+                for ib, d0 in zip(fd["inner_bonds"], orig_nodes[nid]["inner_disp"] or []):
+                    ib["display"] = _swap_stereo_disp(d0) if y_flip else d0
+        for bd, d0 in zip(mol_asm.bonds, orig_bond_disp):
+            bd["display"] = _swap_stereo_disp(d0) if y_flip else d0
+            if {bd["b"], bd["e"]} == {c_a, o_carb_a}:
+                bd["double_position"] = "Center" if mode == "textbook_up" else bd.get("double_position")
+        for hl, (hx0, hy0) in zip(mol_asm.halos, orig_halos):
+            hl.cx, hl.cy = _xf(hx0, hy0)
+        for ln, (lp1, lp2) in zip(mol_asm.extra_lines, orig_lines):
+            ln["p1"] = _xf(lp1[0], lp1[1])
+            ln["p2"] = _xf(lp2[0], lp2[1])
+
+        if mode == "textbook_up":
+            mol_asm.nodes[c_a]["x"], mol_asm.nodes[c_a]["y"] = 0.0, 0.0
+            mol_asm.nodes[o_carb_a]["x"], mol_asm.nodes[o_carb_a]["y"] = 0.0, -bond_len
+            mol_asm.nodes[o_br]["x"], mol_asm.nodes[o_br]["y"] = bond_len, 0.0
+
+        for nid, nd in mol_asm.nodes.items():
+            fd = nd.get("fragment_data")
+            if fd and nid in parent_of and parent_of[nid] in mol_asm.nodes:
+                par = mol_asm.nodes[parent_of[nid]]
+                fd["text_layout"] = compute_superatom_text_layout(
+                    fd["label"],
+                    (float(nd["x"]), float(nd["y"])),
+                    (float(par["x"]), float(par["y"])),
+                    label_size=label_size,
+                )
+
+        # Evaluate steric clearance, bond crossings, and right-parenthesis clearance
+        x_ca_p = float(mol_asm.nodes[c_a]["x"])
+        x_obr_p = float(mol_asm.nodes[o_br]["x"])
+        x_rb_p = 0.52 * x_ca_p + 0.48 * x_obr_p
+        p_oc = (float(mol_asm.nodes[o_carb_a]["x"]), float(mol_asm.nodes[o_carb_a]["y"]))
+        p_ob = (float(mol_asm.nodes[o_br]["x"]), float(mol_asm.nodes[o_br]["y"]))
+        ra_nodes = [nid for nid in mol_asm.nodes if nid not in (c_a, o_carb_a, o_br)]
+        min_clr = min(
+            (
+                min(
+                    _dist_pt((float(mol_asm.nodes[nid]["x"]), float(mol_asm.nodes[nid]["y"])), p_oc),
+                    _dist_pt((float(mol_asm.nodes[nid]["x"]), float(mol_asm.nodes[nid]["y"])), p_ob),
+                )
+                for nid in ra_nodes
+            ),
+            default=2.0 * bond_len,
+        )
+        cross_cnt = 0
+        b_list = mol_asm.bonds
+        for i_b in range(len(b_list)):
+            u1, v1 = b_list[i_b]["b"], b_list[i_b]["e"]
+            p1, p2 = (mol_asm.nodes[u1]["x"], mol_asm.nodes[u1]["y"]), (mol_asm.nodes[v1]["x"], mol_asm.nodes[v1]["y"])
+            for j_b in range(i_b + 1, len(b_list)):
+                u2, v2 = b_list[j_b]["b"], b_list[j_b]["e"]
+                if {u1, v1} & {u2, v2}:
+                    continue
+                p3, p4 = (mol_asm.nodes[u2]["x"], mol_asm.nodes[u2]["y"]), (mol_asm.nodes[v2]["x"], mol_asm.nodes[v2]["y"])
+                if _seg_intersect(p1, p2, p3, p4):
+                    cross_cnt += 1
+
+        max_ra_x = max((float(mol_asm.nodes[nid]["x"]) for nid in ra_nodes), default=-bond_len)
+        # Also penalize any right-extending fragment label protruding into x_rb
+        max_lbl_x = max_ra_x
+        for nid in ra_nodes:
+            nd = mol_asm.nodes[nid]
+            fd = nd.get("fragment_data")
+            if fd:
+                tl = fd["text_layout"]
+                tw = max(12.0, len(fd["label"]) * 0.62 * label_size)
+                rx_e = tl["x"] if tl["justification"] == "Right" else (tl["x"] + tw)
+                max_lbl_x = max(max_lbl_x, rx_e)
+
+        ok_pose = (
+            cross_cnt == 0
+            and min_clr >= 0.72 * bond_len
+            and max_ra_x < x_rb_p - 4.0
+            and max_lbl_x < x_rb_p - 1.5
+        )
+        # Prefer textbook_up pose with C=O UP (y < y_ca), max clearance from O_carb/O_br, and bulky labels below C=O
+        carb_up_bonus = 20.0 if p_oc[1] < float(mol_asm.nodes[c_a]["y"]) - 5.0 else 0.0
+        mode_bonus = 50.0 if mode == "textbook_up" else 0.0
+        frag_oc_clr = min(
+            (
+                _dist_pt((float(mol_asm.nodes[nid]["x"]), float(mol_asm.nodes[nid]["y"])), p_oc)
+                for nid in ra_nodes
+                if mol_asm.nodes[nid].get("fragment_data")
+            ),
+            default=2.0 * bond_len,
+        )
+        score = mode_bonus + carb_up_bonus + min(min_clr, 2.0 * bond_len) + 0.5 * min(frag_oc_clr, 3.0 * bond_len) - 200.0 * cross_cnt - max(0.0, max_lbl_x - (x_rb_p - 2.0)) * 20.0
+        return ok_pose, score
+
+    best_cfg: Tuple[str, bool] = ("textbook_up", False)
+    best_key = (-1, -1e9)
+    for mode_c in ("textbook_up", "rigid_rot"):
+        for yf_c in (False, True):
+            ok_c, sc_c = _apply_pose(mode_c, yf_c)
+            key_c = (1 if ok_c else 0, sc_c)
+            if key_c > best_key:
+                best_key = key_c
+                best_cfg = (mode_c, yf_c)
+    _apply_pose(best_cfg[0], best_cfg[1])
+
+    # Mark bridging O explicitly as neutral zero-H "O" (never "OH"!)
+    mol_asm.nodes[o_br]["num_h"] = 0
+    mol_asm.nodes[o_br]["explicit_label"] = "O"
+
+    # Compute exact visual bounding box of all atoms/labels LEFT of bridging O (and collect all label rects for clearance!)
+    nbr_xs_m: Dict[str, List[float]] = {}
+    for bd in mol_asm.bonds:
+        u, v = bd["b"], bd["e"]
+        if u in mol_asm.nodes and v in mol_asm.nodes:
+            nbr_xs_m.setdefault(u, []).append(float(mol_asm.nodes[v]["x"]))
+            nbr_xs_m.setdefault(v, []).append(float(mol_asm.nodes[u]["x"]))
+
+    left_xs: List[float] = []
+    left_ys: List[float] = []
+    all_node_label_rects: List[Tuple[float, float, float, float]] = []
+    for nid, nd in mol_asm.nodes.items():
+        nx, ny = float(nd["x"]), float(nd["y"])
+        rect_n: Optional[Tuple[float, float, float, float]] = None
+        if nd.get("fragment_data"):
+            fd = nd["fragment_data"]
+            tl = fd["text_layout"]
+            lbl_s = fd["label"]
+            sp_n = parse_atom_label(lbl_s, default_size=label_size, style=style)
+            rect_n = estimate_spans_bbox(sp_n, float(tl["x"]), float(tl["y"]), str(tl.get("justification", "Left")), label_size)
+        elif nd.get("custom_text") or nd.get("explicit_label"):
+            dlbl, just_n, tx_n, ty_n = resolve_atom_label_layout(nd, nbr_xs_m.get(nid, []), bond_len=bond_len, label_size=label_size)
+            sp_n = parse_atom_label(dlbl, default_size=label_size, style=style)
+            rect_n = estimate_spans_bbox(sp_n, tx_n, ty_n, just_n, label_size)
+        elif int(nd.get("element", 6)) != 6:
+            sym_n = str(nd.get("symbol") or "O")
+            rect_n = _estimate_label_rect(sym_n, nx, ny + 0.35 * label_size, "Center", label_size * 0.95)
+        if rect_n is not None:
+            all_node_label_rects.append(rect_n)
+        if nid != o_br:
+            left_xs.extend([nx - 3.0, nx + 3.0])
+            left_ys.extend([ny - 3.0, ny + 3.0])
+            if rect_n is not None:
+                left_xs.extend([rect_n[0], rect_n[2]])
+                left_ys.extend([rect_n[1], rect_n[3]])
+
+    x_ca = float(mol_asm.nodes[c_a]["x"])
+    y_ca = float(mol_asm.nodes[c_a]["y"])
+    x_obr = float(mol_asm.nodes[o_br]["x"])
+
+    min_x_left = min(left_xs) if left_xs else (x_ca - bond_len)
+    min_y_left = min(left_ys) if left_ys else (y_ca - bond_len)
+    max_y_left = max(left_ys) if left_ys else (y_ca + bond_len)
+
+    x_lb = min_x_left - 5.0
+    x_rb = min(0.52 * x_ca + 0.48 * x_obr, x_obr - 0.44 * label_size - 2.0)
+    y_top = min(min_y_left - 5.0, y_ca - 22.0)
+    y_bot = max(max_y_left + 5.0, y_ca + 22.0)
+
+    sub_size = round(0.78 * label_size, 1)
+    x_sub = x_rb + 3.5
+    y_sub = y_bot + 3.5
+    sp_sub = parse_rich_text("2", default_size=sub_size, style=style)
+    for _ in range(12):
+        r_sub = estimate_spans_bbox(sp_sub, x_sub, y_sub, "Left", sub_size)
+        min_sub_clr = min((_rects_clearance(r_sub, nr) for nr in all_node_label_rects), default=20.0)
+        bond_gap = r_sub[1] - (y_ca + 1.5)
+        if min_sub_clr >= 2.5 and bond_gap >= 2.5:
+            break
+        y_bot += 4.0
+        y_sub = y_bot + 3.5
+
+    base_mol_col = int(mol_asm.nodes[c_a].get("color_idx", 3))
+    mol_asm.graphics.extend([
+        {
+            "kind": "bracket",
+            "bracket_type": "Round",
+            "p1": (x_lb, y_bot),
+            "p2": (x_lb, y_top),
+            "color_idx": base_mol_col,
+            "lip_size": 60.0,
+            "line_width": 1.3,
+        },
+        {
+            "kind": "bracket",
+            "bracket_type": "Round",
+            "p1": (x_rb, y_top),
+            "p2": (x_rb, y_bot),
+            "color_idx": base_mol_col,
+            "lip_size": 60.0,
+            "line_width": 1.3,
+        },
+    ])
+    mol_asm.captions.append({
+        "text": "2",
+        "x": x_sub,
+        "y": y_sub,
+        "justification": "Left",
+        "color_idx": base_mol_col,
+        "size": sub_size,
+    })
+    mol_asm.ir = ir
+    mol_asm.ball_stitch_info = {"symmetric_anhydride": {"bridge_o_id": o_br, "carbonyl_c_id": c_a}}
+    return mol_asm
+
+
 def _assemble_core(
     ir: ChemIR,
     intent: DisplayIntent,
@@ -768,6 +1192,12 @@ def _assemble_core(
     bond_len: float,
     label_size: float,
 ) -> AssembledMolecule:
+    anh_asm = _try_assemble_symmetric_anhydride(
+        ir, intent, style, abbr_registry, scaffold_registry, bond_len, label_size
+    )
+    if anh_asm is not None:
+        return anh_asm
+
     diagnostics: List[Dict[str, Any]] = []
     highlights = list(intent.highlights or [])
 
@@ -831,9 +1261,12 @@ def _assemble_core(
     for _, m in scaffold_hits:
         if m.plugin_name not in ("pyranose", "furanose"):
             continue
-        # Protect C6 carbon if in atom_map so O6-sub folds into OBz/OBn, not C6 itself!
+        # Protect C6 carbon and any multi-carbon glycerol sidechain carbons (Kdo C7-C8, Neu5Ac C7-C8-C9)
+        # so protecting groups on O7/O8/O9 fold cleanly into crisp OAc/OBn/OBz superatoms!
         if "C6" in m.atom_map:
             protected_ids.add(m.atom_map["C6"])
+        for g_cid in m.params.get("glycerol_carbons", ()):
+            protected_ids.add(g_cid)
         if m.plugin_name == "furanose" and "C5" in m.atom_map:
             protected_ids.add(m.atom_map["C5"])
         # Protect cyclic acetal ring atoms (both explicit acetals and auto-detected 2,3 / 3,4 / 4,6 / 5,6 rings)
@@ -877,7 +1310,7 @@ def _assemble_core(
             protected_ids.add(aid)
 
     # 2. Superatom folding (including non-sugar organic/organometallic molecules)!
-    if not scaffold_hits and auto_fold and len(ir.atoms) >= 5:
+    if not scaffold_hits and (auto_fold or force_abbr) and len(ir.atoms) >= 5:
         _non_metals = {1, 5, 6, 7, 8, 9, 14, 15, 16, 17, 34, 35, 53}
         special_core: Set[str] = {
             a.id for a in ir.atoms
@@ -926,7 +1359,11 @@ def _assemble_core(
                 entry = abbr_registry.match_branch(bmol)
                 if entry is None:
                     continue
+                if entry.label == "N2" and amap_ns[p].element != "C":
+                    continue
                 if force_abbr.get(entry.label) is False:
+                    continue
+                if not auto_fold and force_abbr.get(entry.label) is not True:
                     continue
                 if entry.priority < 65 and force_abbr.get(entry.label) is not True:
                     continue
@@ -1697,7 +2134,16 @@ def _stitch_external_subgraphs(
         ]
         core_anchors_in_sites = {s.core_atom_id for s in touched_sites}
 
-        if len(core_anchors_in_sites) == 1:
+        is_placed_bridge_leaf = False
+        if len(comp) == 1:
+            _only_leaf = next(iter(comp))
+            _placed_parents = [nb for nb in adj.get(_only_leaf, []) if nb in placed]
+            if len(_placed_parents) == 1:
+                _pp = _placed_parents[0]
+                if len([nb for nb in adj.get(_pp, []) if nb in placed and nb != _only_leaf]) >= 2:
+                    is_placed_bridge_leaf = True
+
+        if len(core_anchors_in_sites) == 1 and not is_placed_bridge_leaf:
             core_anchor = next(iter(core_anchors_in_sites))
             site_subs = [s for s in touched_sites if s.core_atom_id == core_anchor]
             ring_ref: Optional[str] = None
@@ -1868,14 +2314,107 @@ def _stitch_external_subgraphs(
                             bond_styles[bk] = bv
         else:
             anchor_map = {k: coords[k] for k in placed if any(nb in comp for nb in adj.get(k, []))}
-            sub_graph_ids = set(comp) | set(anchor_map.keys())
-            ext_coords, ext_styles = layout_subgraph_coordgen(ir, sub_graph_ids, bond_len=bond_len, coord_map=anchor_map)
-            for k in comp:
-                coords[k] = ext_coords[k]
-                stitched_frozen.add(k)
-            for bk, bv in ext_styles.items():
-                if bk[0] in comp or bk[1] in comp:
-                    bond_styles[bk] = bv
+            # When stitching a single substituent (e.g. F on a chiral -CHF- glycosidic bridge) onto a placed
+            # bridge atom with >=2 placed neighbors, place it cleanly along the open bisector and compute exact stereo!
+            handled_chiral_bridge_leaf = False
+            if len(anchor_map) == 1 and len(comp) == 1:
+                b_anchor = next(iter(anchor_map.keys()))
+                leaf_id = next(iter(comp))
+                placed_nbs = [nb for nb in adj.get(b_anchor, []) if nb in placed and nb != leaf_id]
+                if len(placed_nbs) >= 2:
+                    pa = coords[b_anchor]
+                    u_vecs = []
+                    for pnb in placed_nbs[:2]:
+                        vx, vy = coords[pnb][0] - pa[0], coords[pnb][1] - pa[1]
+                        ln = math.hypot(vx, vy) or 1.0
+                        u_vecs.append((vx / ln, vy / ln))
+                    bx_sum = u_vecs[0][0] + u_vecs[1][0]
+                    by_sum = u_vecs[0][1] + u_vecs[1][1]
+                    bn = math.hypot(bx_sum, by_sum)
+                    if bn > 1e-4:
+                        out_u = (-bx_sum / bn, -by_sum / bn)
+                    else:
+                        out_u = (-u_vecs[0][1], u_vecs[0][0])
+                    # Choose the higher-clearance side between outward bisector and its opposite
+                    cand_pts_b = [
+                        (pa[0] + out_u[0] * bond_len, pa[1] + out_u[1] * bond_len),
+                        (pa[0] - out_u[0] * bond_len, pa[1] - out_u[1] * bond_len),
+                    ]
+                    best_leaf_pt = max(
+                        cand_pts_b,
+                        key=lambda pt: min((_dist_pt(pt, coords[ok]) for ok in placed if ok != b_anchor), default=bond_len * 2.0),
+                    )
+                    coords[leaf_id] = best_leaf_pt
+                    stitched_frozen.add(leaf_id)
+                    # Compute exact WedgeBegin/WedgedHashBegin on (b_anchor, leaf_id) from ChemIR tetrahedral stereo
+                    for st_ir in ir.stereo:
+                        if st_ir.kind == "tetrahedral" and st_ir.atoms and st_ir.atoms[0] == b_anchor:
+                            sub_ids_br = {b_anchor, leaf_id, placed_nbs[0], placed_nbs[1]}
+                            cmap_br = {nid_b: coords[nid_b] for nid_b in sub_ids_br}
+                            _, br_styles = layout_subgraph_coordgen(ir, sub_ids_br, bond_len=bond_len, coord_map=cmap_br)
+                            # Re-evaluate wedge strictly on pinned coordinates
+                            from rdkit.Geometry import Point3D
+                            from ..core.ir import _perm_parity
+                            rw_br = Chem.RWMol()
+                            idx_m: Dict[str, int] = {}
+                            for nid_b in sorted(sub_ids_br):
+                                air_b = ir.atom_by_id(nid_b)
+                                idx_m[nid_b] = rw_br.AddAtom(Chem.Atom(max(1, _element_z(air_b.element))))
+                            for pnb_b in (placed_nbs[0], placed_nbs[1], leaf_id):
+                                rw_br.AddBond(idx_m[b_anchor], idx_m[pnb_b], Chem.BondType.SINGLE)
+                            mol_br = rw_br.GetMol()
+                            conf_br = Chem.Conformer(mol_br.GetNumAtoms())
+                            for nid_b, ix_b in idx_m.items():
+                                conf_br.SetAtomPosition(ix_b, Point3D(coords[nid_b][0], -coords[nid_b][1], 0.0))
+                            mol_br.AddConformer(conf_br, assignId=True)
+                            parity_b = st_ir.params.get("parity")
+                            nbr_ord_b = st_ir.params.get("nbr_order")
+                            if parity_b in ("CW", "CCW") and nbr_ord_b:
+                                mapped_b = [idx_m.get(n) for n in nbr_ord_b if n in idx_m]
+                                c_at_b = mol_br.GetAtomWithIdx(idx_m[b_anchor])
+                                act_b = [b.GetOtherAtom(c_at_b).GetIdx() for b in c_at_b.GetBonds()]
+                                if len(mapped_b) == len(act_b) == 3 and set(mapped_b) == set(act_b):
+                                    tag_b = Chem.ChiralType.CHI_TETRAHEDRAL_CW if parity_b == "CW" else Chem.ChiralType.CHI_TETRAHEDRAL_CCW
+                                    if _perm_parity(mapped_b, act_b) % 2 == 1:
+                                        tag_b = Chem.ChiralType.CHI_TETRAHEDRAL_CCW if tag_b == Chem.ChiralType.CHI_TETRAHEDRAL_CW else Chem.ChiralType.CHI_TETRAHEDRAL_CW
+                                    c_at_b.SetChiralTag(tag_b)
+                                    Chem.SanitizeMol(mol_br)
+                                    Chem.WedgeMolBonds(mol_br, mol_br.GetConformer(0))
+                                    # Check if RDKit wedged the leaf bond; if RDKit wedged a ring bond instead, compute leaf wedge directly
+                                    disp_leaf = ""
+                                    for rb in mol_br.GetBonds():
+                                        if {rb.GetBeginAtomIdx(), rb.GetEndAtomIdx()} == {idx_m[b_anchor], idx_m[leaf_id]}:
+                                            bd_dir = rb.GetBondDir()
+                                            if bd_dir == Chem.BondDir.BEGINWEDGE:
+                                                disp_leaf = "WedgeBegin"
+                                            elif bd_dir == Chem.BondDir.BEGINDASH:
+                                                disp_leaf = "WedgedHashBegin"
+                                    if not disp_leaf:
+                                        for cand_disp, rd_dir in (("WedgeBegin", Chem.BondDir.BEGINWEDGE), ("WedgedHashBegin", Chem.BondDir.BEGINDASH)):
+                                            m_test = Chem.RWMol(mol_br)
+                                            m_test.GetAtomWithIdx(idx_m[b_anchor]).SetChiralTag(Chem.ChiralType.CHI_UNSPECIFIED)
+                                            for rb in m_test.GetBonds():
+                                                rb.SetBondDir(Chem.BondDir.NONE)
+                                            rb_l = m_test.GetBondBetweenAtoms(idx_m[b_anchor], idx_m[leaf_id])
+                                            rb_l.SetBondDir(rd_dir)
+                                            mt_mol = m_test.GetMol()
+                                            Chem.AssignChiralTypesFromBondDirs(mt_mol, 0)
+                                            if mt_mol.GetAtomWithIdx(idx_m[b_anchor]).GetChiralTag() == tag_b:
+                                                disp_leaf = cand_disp
+                                                break
+                                    if disp_leaf:
+                                        bond_styles[(b_anchor, leaf_id)] = {"b": b_anchor, "e": leaf_id, "display": disp_leaf}
+                            break
+                    handled_chiral_bridge_leaf = True
+            if not handled_chiral_bridge_leaf:
+                sub_graph_ids = set(comp) | set(anchor_map.keys())
+                ext_coords, ext_styles = layout_subgraph_coordgen(ir, sub_graph_ids, bond_len=bond_len, coord_map=anchor_map)
+                for k in comp:
+                    coords[k] = ext_coords[k]
+                    stitched_frozen.add(k)
+                for bk, bv in ext_styles.items():
+                    if bk[0] in comp or bk[1] in comp:
+                        bond_styles[bk] = bv
 
     return stitched_frozen
 
@@ -1952,28 +2491,36 @@ def _assemble_multi_scaffolds(
     roots = [i for i in range(len(base_locked)) if i not in donors_set]
     root_idx = roots[0] if roots else len(base_locked) - 1
 
-    # Detect true branched pyranose acceptors (>=2 acceptor sites) eligible for automatic 3D x_flip evaluation
+    # Hard carbohydrate rule: never auto-flip pyranose/furanose chairs upside down (x_flip)
+    # unless explicitly requested by the user in intent.orientations.
     acc_sites_per_scaffold: Dict[int, Set[str]] = {i: set() for i in range(len(base_locked))}
     for acc_i, acc_c, _, _, _ in edges:
         acc_sites_per_scaffold[acc_i].add(acc_c)
 
-    branched_candidates: List[int] = [
-        i for i, (_, m) in enumerate(scaffold_hits)
-        if m.plugin_name == "pyranose"
-        and len(acc_sites_per_scaffold[i]) >= 2
-        and "view" not in intent.orientations.get(m.match_id, {})
-    ]
     view_configs: List[Dict[int, str]] = [{}]
-    for bi in branched_candidates[:3]:
-        view_configs.append({bi: "x_flip"})
-    # Also evaluate 3D x_flip for pyranose donors/acceptors in multi-atom-linked oligomers (keeps horizontal reading!)
+    # Only for rigid linear C1-C#C-C1 head-to-head pyranose alkyne dimers: allow x_flip (+180 deg = Y-axis flip)
+    # so the second chair faces left with O5 upright at top and exact 180.0 deg alkyne collinearity.
     if not edges and len(scaffold_hits) >= 2:
-        for i, (_, m) in enumerate(scaffold_hits):
-            if m.plugin_name == "pyranose" and "view" not in intent.orientations.get(m.match_id, {}):
-                cfg_x = {i: "x_flip"}
-                if cfg_x not in view_configs:
-                    view_configs.append(cfg_x)
+        sp_c_ids = {
+            aid_s
+            for b_s in ir.bonds
+            if float(b_s.order or 1.0) >= 2.5
+            for aid_s in (b_s.a, b_s.b)
+        }
+        if sp_c_ids:
+            c1_touching_sp = [
+                i for i, (_, m) in enumerate(scaffold_hits)
+                if m.plugin_name == "pyranose"
+                and m.atom_map.get("C1")
+                and any(nb in sp_c_ids for nb in adj.get(m.atom_map["C1"], []))
+                and "view" not in intent.orientations.get(m.match_id, {})
+            ]
+            if len(c1_touching_sp) >= 2:
+                for ci_sp in c1_touching_sp:
+                    if ci_sp != root_idx:
+                        view_configs.append({ci_sp: "x_flip"})
     # Prefer standard right-to-left horizontal view_configs with root=furanose placed horizontally alongside pyranose
+    # (left_anomer keeps O4 upright at top and bold front C2-C3 at bottom).
     for acc_i, acc_c, _, _, _ in edges:
         if (
             scaffold_hits[acc_i][1].plugin_name == "furanose"
@@ -2002,7 +2549,9 @@ def _assemble_multi_scaffolds(
                 break
         if site.is_up is None:
             loc_deg = math.degrees(math.atan2(site.dir_vec[1], site.dir_vec[0]))
-            return role_name, ((loc_deg,), False), None
+            # Exocyclic sp3 C6-CH2 freely rotates; allow both standard left (-180 deg) and up-left (-135 deg)
+            # lobes so (1->6) disaccharides clear bulky 3,4-protecting groups cleanly with upright chairs.
+            return role_name, ((loc_deg, loc_deg + 45.0), False), None
         if lk.match.plugin_name == "pyranose":
             c_conf, c_view = _effective_conf_view(lk)
             lobes_tbl = chair_exo_lobes(c_conf, c_view)
@@ -2015,10 +2564,19 @@ def _assemble_multi_scaffolds(
         if lk.match.plugin_name == "furanose":
             if role_name in ("C1", "C4"):
                 is_left_f = (lk.meta or {}).get("view") == "left_anomer"
-                # Allow natural outward-fanned bridging angle on anomeric/corner furanose sites
-                sign_f = +1.0 if ((is_left_f and site.dir_vec[1] > 0) or ((not is_left_f) and site.dir_vec[1] < 0)) else -1.0
+                # Fan outward cleanly within the SAME anomeric face (never crossing horizontal into the opposite face!)
+                if not is_left_f:
+                    if site.dir_vec[1] >= 0:  # alpha / down face (+20..+90 deg)
+                        sec_deg = loc_deg + 42.0 if loc_deg < 55.0 else loc_deg - 42.0
+                    else:  # beta / up face (-90..-18 deg)
+                        sec_deg = loc_deg - 42.0 if loc_deg > -55.0 else loc_deg + 42.0
+                else:
+                    if site.dir_vec[1] >= 0:  # left_anomer down face (+90..+160 deg)
+                        sec_deg = loc_deg - 42.0 if loc_deg > 125.0 else loc_deg + 42.0
+                    else:  # left_anomer up face (-160..-90 deg)
+                        sec_deg = loc_deg + 42.0 if loc_deg < -125.0 else loc_deg - 42.0
                 opp_v = ((-site.dir_vec[0], -site.dir_vec[1]),)
-                return role_name, ((loc_deg, loc_deg + sign_f * 42.0), False), opp_v
+                return role_name, ((loc_deg, sec_deg), False), opp_v
             is_vert_fur = abs(site.dir_vec[0]) < 0.15
             return role_name, ((loc_deg,), is_vert_fur), ((-site.dir_vec[0], -site.dir_vec[1]),)
         return role_name, ((loc_deg,), False), ((-site.dir_vec[0], -site.dir_vec[1]),)
@@ -2030,9 +2588,18 @@ def _assemble_multi_scaffolds(
         relief_mode: bool = False,
     ) -> Tuple[Tuple[float, int], ...]:
         if is_unpinned_c6:
-            return tuple((f_lobes[0] + d, 0) for d in (0.0, -14.0, +14.0, -28.0, +28.0, -45.0, +45.0))
+            cands_c6: List[Tuple[float, int]] = []
+            seen_c6: Set[int] = set()
+            for l_idx, base_a in enumerate(f_lobes):
+                for d in (0.0, -14.0, +14.0, -28.0, +28.0, -45.0, +45.0):
+                    ang = base_a + d
+                    key = round(((ang + 180.0) % 360.0 - 180.0) * 2)
+                    if key not in seen_c6:
+                        seen_c6.add(key)
+                        cands_c6.append((ang, l_idx))
+            return tuple(cands_c6)
         if is_axial:
-            return tuple((f_lobes[0] + d, 0) for d in (0.0, -8.0, +8.0, -15.0, +15.0, -18.0, +18.0))
+            return tuple((f_lobes[0] + d, 0) for d in (0.0, -7.0, +7.0, -12.0, +12.0, -17.0, +17.0))
         cands: List[Tuple[float, int]] = []
         seen_a: Set[int] = set()
         deltas = (0.0, -14.0, +14.0, -26.0, +26.0) if relief_mode else (0.0, -12.0, +12.0, -22.0, +22.0)
@@ -2049,6 +2616,8 @@ def _assemble_multi_scaffolds(
         locked_list: List[LockedSubgraph],
         root_rot_deg: float,
         relief_mode: bool = False,
+        rot_override_by_idx: Optional[Dict[int, float]] = None,
+        reverse_edges: bool = False,
     ) -> Tuple[bool, EnergyReport, Dict[str, Tuple[float, float]], Dict[Tuple[str, str], Dict[str, Any]], List[Any], Dict[Tuple[str, str], int], Dict[str, Dict[str, Any]]]:
         local_h_map: Dict[str, Dict[str, Any]] = {}
         local_adj: Dict[str, List[str]] = {k: list(v) for k, v in adj.items()}
@@ -2076,7 +2645,7 @@ def _assemble_multi_scaffolds(
         placed_rot: Dict[int, float] = {root_idx: root_rad}
         placed_bridges: List[BridgeSpec] = []
         frozen_linker_ids: Set[str] = set()
-        remaining_edges = list(edges)
+        remaining_edges = list(reversed(edges)) if reverse_edges else list(edges)
 
         # Precompute scaffold ownership for multi-atom linker discovery
         local_atom_owner: Dict[str, int] = {}
@@ -2168,10 +2737,29 @@ def _assemble_multi_scaffolds(
                 m_lobe_vecs_loc = ((-1.0, 0.0), (1.0, 0.0))
                 moving_opp_local = None
 
-            rot_cands = [0.0, 180.0] if horizontal_only else [0.0, 180.0, -90.0, +90.0]
+            sp_atoms_pre = {
+                aid_sp
+                for b_sp in ir.bonds
+                if float(b_sp.order or 1.0) >= 2.5
+                for aid_sp in (b_sp.a, b_sp.b)
+            }
+            is_head_to_head_alkyne = (
+                l_first in sp_atoms_pre
+                and l_last in sp_atoms_pre
+                and fixed_c == fixed_lk.match.atom_map.get("C1")
+                and moving_c == moving_lk.match.atom_map.get("C1")
+                and (moving_lk.meta or {}).get("view") == "x_flip"
+            )
             mov_pref = intent.orientations.get(moving_lk.match.match_id, {})
+            is_carb_mov = moving_lk.match.plugin_name in ("pyranose", "furanose")
             if "rotate_deg" in mov_pref:
                 rot_cands = [float(mov_pref["rotate_deg"])]
+            elif mov_pref.get("auto_rotate") is False:
+                rot_cands = [0.0]
+            elif is_carb_mov and not is_head_to_head_alkyne:
+                rot_cands = [0.0, -15.0, +15.0, -25.0, +25.0]
+            else:
+                rot_cands = [0.0, 180.0] if horizontal_only else [0.0, 180.0, -90.0, +90.0]
 
             existing_atoms = {k: v for k, v in c_coords.items() if k not in l_atoms}
             existing_boxes = [rc for _, _, rc in collect_label_rects(existing_atoms, ir, local_adj, superatoms, label_size=label_size)]
@@ -2217,7 +2805,13 @@ def _assemble_multi_scaffolds(
                     return None
                 mov_bxs = [rc for _, _, rc in collect_label_rects(new_pts, ir, local_adj, superatoms, label_size=label_size)]
                 min_box_clr = min((_rects_clearance(b1, b2) for b1 in mov_bxs for b2 in existing_boxes), default=20.0)
-                e_s = 500.0 * crossings + 0.1 * (f_lidx + m_lidx) + (25.0 if abs(rot_deg_c) > 1.0 else 0.0)
+                rot_pen = 0.0 if (is_head_to_head_alkyne and abs(rot_deg_c - 180.0) < 1.0) else (25.0 if abs(rot_deg_c) > 1.0 else 0.0)
+                f_loc_a = math.degrees(f_w_ang - fixed_rot_rad)
+                m_loc_a = math.degrees(m_w_ang - math.radians(rot_deg_c))
+                f_l_dev = min(abs((f_loc_a - fa + 180.0) % 360.0 - 180.0) for fa in f_lobes) if fixed_site is not None else 0.0
+                m_l_dev = min(abs((m_loc_a - ma + 180.0) % 360.0 - 180.0) for ma in m_lobes) if moving_site is not None else 0.0
+                ang_dev_pen = 0.04 * (f_l_dev * f_l_dev + m_l_dev * m_l_dev)
+                e_s = 500.0 * crossings + 0.1 * (f_lidx + m_lidx) + rot_pen + ang_dev_pen
                 if min_clr_bl < 0.72:
                     e_s += 5.0 * ((0.72 - min_clr_bl) / 0.18) ** 2 + (120.0 if min_clr_bl < 0.54 else 0.0)
                 if min_box_clr < 3.5:
@@ -2264,7 +2858,7 @@ def _assemble_multi_scaffolds(
                                 c_a = max(-1.0, min(1.0, ux_d * ux_m + uy_d * uy_m))
                                 bend_deg = math.degrees(math.acos(c_a))
                                 if l_last_sp:
-                                    if bend_deg < 165.0:
+                                    if bend_deg < 179.5:
                                         continue
                                 elif not (70.0 <= bend_deg <= 155.0):
                                     continue
@@ -2328,7 +2922,7 @@ def _assemble_multi_scaffolds(
                                 c_a = max(-1.0, min(1.0, -(ux_in * ux_m + uy_in * uy_m)))
                                 bend_deg = math.degrees(math.acos(c_a))
                                 if l_last_sp:
-                                    if bend_deg < 165.0:
+                                    if bend_deg < 179.5:
                                         continue
                                 elif not (65.0 <= bend_deg <= 165.0):
                                     continue
@@ -2386,17 +2980,27 @@ def _assemble_multi_scaffolds(
                 m_lobe_vecs_loc = tuple((math.cos(math.radians(a)), math.sin(math.radians(a))) for a in m_lobes)
                 fixed_exts = ring_ext_angles(fixed_lk, fixed_c, fixed_rot_rad)
 
-                if relief_mode:
+                mov_pref = intent.orientations.get(moving_lk.match.match_id, {})
+                is_carb_mov = moving_lk.match.plugin_name in ("pyranose", "furanose")
+                if "rotate_deg" in mov_pref:
+                    rot_candidates = [float(mov_pref["rotate_deg"])]
+                elif rot_override_by_idx and moving_i in rot_override_by_idx:
+                    rot_candidates = [float(rot_override_by_idx[moving_i])]
+                elif mov_pref.get("auto_rotate") is False:
+                    rot_candidates = [0.0]
+                elif is_carb_mov:
+                    if relief_mode:
+                        rot_candidates = [0.0, -25.0, +25.0]
+                    elif horizontal_only:
+                        rot_candidates = [0.0]
+                    else:
+                        rot_candidates = [0.0, -15.0, +15.0, -25.0, +25.0]
+                elif relief_mode:
                     rot_candidates = [-30.0, 30.0, -55.0, 55.0, -90.0, 90.0, 150.0, -150.0, 0.0, 180.0]
                 elif horizontal_only:
                     rot_candidates = [0.0, 180.0]
                 else:
                     rot_candidates = [0.0, 180.0, -90.0, +90.0, -45.0, +45.0, -135.0, +135.0]
-                mov_pref = intent.orientations.get(moving_lk.match.match_id, {})
-                if "rotate_deg" in mov_pref:
-                    rot_candidates = [float(mov_pref["rotate_deg"])]
-                elif mov_pref.get("auto_rotate") is False:
-                    rot_candidates = [0.0]
 
                 known_edge_cross = {
                     tuple(sorted((tuple(sorted(p1)), tuple(sorted(p2)))))
@@ -2420,8 +3024,8 @@ def _assemble_multi_scaffolds(
                             fixed_c6_states.append((c6_sub, r_xy, 0.10))
 
                 if relief_mode:
-                    fixed_lens = (1.00, 1.15, 1.28, 1.45, 1.60)
-                    moving_lens = (1.00, 1.15, 1.28, 1.45, 1.60)
+                    fixed_lens = (1.00, 1.15, 1.32, 1.48)
+                    moving_lens = (1.00, 1.15, 1.32, 1.48)
                     both_ax = fixed_is_ax and moving_is_ax
                     max_v = 158.0 if both_ax else 168.0
                     lobe_margin = 0.05
@@ -2433,7 +3037,7 @@ def _assemble_multi_scaffolds(
                     lobe_margin = 0.25
 
                 # Precompute rotated moving points & label boxes once per candidate rotation
-                rot_cache: Dict[float, Tuple[float, Dict[str, Tuple[float, float]], List[Tuple[str, str, Tuple[float, float, float, float]]], List[Tuple[str, str]], float, Tuple[float, ...], Tuple[float, float]]] = {}
+                rot_cache: Dict[float, Tuple[float, Dict[str, Tuple[float, float]], List[Tuple[str, str, Tuple[float, float, float, float]]], List[Tuple[str, str]], float, Tuple[float, ...], Tuple[float, float], float]] = {}
                 for rot_deg in rot_candidates:
                     rot_rad_c = math.radians(rot_deg)
                     pts_r = {k: _rot_xy(xy, rot_rad_c) for k, xy in moving_lk.coords.items() if k != bridge_id}
@@ -2448,11 +3052,21 @@ def _assemble_multi_scaffolds(
                     mov_cx_r = sum(pts_r[a][0] for a in moving_lk.match.core_atom_ids if a in pts_r) / max(1, len(moving_lk.match.core_atom_ids))
                     rot_cache[rot_deg] = (rot_rad_c, pts_r, bxf_r, cb_r, min_self_r, mex_r, (pts_r[moving_c][0], pts_r[moving_c][1]), mov_cx_r)
 
+                is_fur_left_edge = (
+                    (moving_lk.match.plugin_name == "furanose" and (moving_lk.meta or {}).get("view") == "left_anomer")
+                    or (fixed_lk.match.plugin_name == "furanose" and (fixed_lk.meta or {}).get("view") == "left_anomer")
+                )
+                fur_def_pen = 1.0 if (fixed_lk.match.plugin_name == "furanose" and fixed_lk.meta.get("view") == "default" and len(edges) == 1) else 0.0
+                inv_bl = 1.0 / bond_len
+                d2_054 = (0.54 * bond_len) ** 2
+
                 def _score_pose(
                     existing_atoms: Dict[str, Tuple[float, float]],
+                    existing_pts_vals: List[Tuple[float, float]],
                     existing_boxes_full: List[Tuple[str, str, Tuple[float, float, float, float]]],
                     existing_boxes: List[Tuple[float, float, float, float]],
                     placed_bonds: List[Tuple[str, str]],
+                    placed_bonds_xy: List[Tuple[str, str, Tuple[float, float], Tuple[float, float]]],
                     f_w_ang: float,
                     f_len: float,
                     f_lidx: int,
@@ -2461,32 +3075,37 @@ def _assemble_multi_scaffolds(
                     m_lidx: int,
                     rot_deg: float,
                     c6_pen: float,
+                    prune_e: float = 1e12,
+                    pre_bridge: Optional[Tuple[Tuple[float, float], float, Optional[Tuple[float, float, float, float]], float]] = None,
                 ) -> Optional[Tuple[float, Tuple[float, float], Dict[str, Tuple[float, float]], Tuple[float, float]]]:
                     rot_rad, pts_r, bxf_r, cand_bonds, min_self_box_clr, moving_exts, mov_c_rot, mov_cx_r = rot_cache[rot_deg]
-                    if is_collinear_with_ring(f_w_ang, fixed_exts, min_sep_deg=16.0):
-                        return None
-                    if is_collinear_with_ring(m_w_ang, moving_exts, min_sep_deg=16.0):
-                        return None
+                    if pre_bridge is None:
+                        if is_collinear_with_ring(f_w_ang, fixed_exts, min_sep_deg=16.0):
+                            return None
+                        if is_collinear_with_ring(m_w_ang, moving_exts, min_sep_deg=16.0):
+                            return None
 
                     f_loc_ang = f_w_ang - fixed_rot_rad
                     v_f_loc = (math.cos(f_loc_ang), math.sin(f_loc_ang))
                     dot_fs = max(v_f_loc[0] * lv[0] + v_f_loc[1] * lv[1] for lv in f_lobe_vecs_loc)
-                    if fixed_opp_local is not None:
-                        dot_fo = max(v_f_loc[0] * ov[0] + v_f_loc[1] * ov[1] for ov in fixed_opp_local)
-                        if dot_fs <= dot_fo + lobe_margin:
+                    if pre_bridge is None:
+                        if fixed_opp_local is not None:
+                            dot_fo = max(v_f_loc[0] * ov[0] + v_f_loc[1] * ov[1] for ov in fixed_opp_local)
+                            if dot_fs <= dot_fo + lobe_margin:
+                                return None
+                        elif dot_fs < lobe_margin:
                             return None
-                    elif dot_fs < lobe_margin:
-                        return None
 
                     m_loc_ang = m_w_ang - rot_rad
                     v_m_loc = (math.cos(m_loc_ang), math.sin(m_loc_ang))
                     dot_ms = max(v_m_loc[0] * lv[0] + v_m_loc[1] * lv[1] for lv in m_lobe_vecs_loc)
-                    if moving_opp_local is not None:
-                        dot_mo = max(v_m_loc[0] * ov[0] + v_m_loc[1] * ov[1] for ov in moving_opp_local)
-                        if dot_ms <= dot_mo + lobe_margin:
+                    if pre_bridge is None:
+                        if moving_opp_local is not None:
+                            dot_mo = max(v_m_loc[0] * ov[0] + v_m_loc[1] * ov[1] for ov in moving_opp_local)
+                            if dot_ms <= dot_mo + lobe_margin:
+                                return None
+                        elif dot_ms < lobe_margin:
                             return None
-                    elif dot_ms < lobe_margin:
-                        return None
 
                     ux_f, uy_f = math.cos(f_w_ang), math.sin(f_w_ang)
                     ux_m, uy_m = math.cos(m_w_ang), math.sin(m_w_ang)
@@ -2495,80 +3114,7 @@ def _assemble_multi_scaffolds(
                     if not (55.0 <= v_deg <= max_v):
                         return None
 
-                    cand_bridge_xy = (
-                        fixed_c_world[0] + ux_f * f_len * bond_len,
-                        fixed_c_world[1] + uy_f * f_len * bond_len,
-                    )
-                    br_clr_bl = min(
-                        (_dist_pt(cand_bridge_xy, ep) for eid, ep in existing_atoms.items() if eid != fixed_c),
-                        default=bond_len * 2.0,
-                    ) / bond_len
-                    if br_clr_bl < 0.48:
-                        return None
-                    for u2, v2 in placed_bonds:
-                        if fixed_c in (u2, v2):
-                            continue
-                        ck_br = tuple(sorted((tuple(sorted((fixed_c, bridge_id))), tuple(sorted((u2, v2))))))
-                        if ck_br not in known_edge_cross and _seg_intersect(fixed_c_world, cand_bridge_xy, existing_atoms[u2], existing_atoms[v2]):
-                            return None
-
-                    mov_c_world = (
-                        cand_bridge_xy[0] - ux_m * m_len * bond_len,
-                        cand_bridge_xy[1] - uy_m * m_len * bond_len,
-                    )
-                    sx, sy = (mov_c_world[0] - mov_c_rot[0], mov_c_world[1] - mov_c_rot[1])
-                    cand_pts = {k: (px + sx, py + sy) for k, (px, py) in pts_r.items()}
-
-                    min_atom_bl = min(
-                        min((_dist_pt(p, ep) for p in cand_pts.values() for ep in existing_atoms.values()), default=bond_len * 2.0) / bond_len,
-                        br_clr_bl,
-                    )
-                    for k, p in cand_pts.items():
-                        if k != moving_c:
-                            min_atom_bl = min(min_atom_bl, _dist_pt(p, cand_bridge_xy) / bond_len)
-
-                    cand_crossings = 0
-                    for u1, v1 in cand_bonds:
-                        p1, p2 = cand_pts[u1], cand_pts[v1]
-                        for u2, v2 in placed_bonds:
-                            if u1 == u2 or u1 == v2 or v1 == u2 or v1 == v2:
-                                continue
-                            if _seg_intersect(p1, p2, existing_atoms[u2], existing_atoms[v2]):
-                                cand_crossings += 1
-                        if moving_c not in (u1, v1):
-                            ck_mv = tuple(sorted((tuple(sorted((u1, v1))), tuple(sorted((fixed_c, bridge_id))))))
-                            if ck_mv not in known_edge_cross and _seg_intersect(p1, p2, fixed_c_world, cand_bridge_xy):
-                                cand_crossings += 1
-                    for u2, v2 in placed_bonds:
-                        if fixed_c not in (u2, v2):
-                            ck_mc = tuple(sorted((tuple(sorted((moving_c, bridge_id))), tuple(sorted((u2, v2))))))
-                            if ck_mc not in known_edge_cross and _seg_intersect(mov_c_world, cand_bridge_xy, existing_atoms[u2], existing_atoms[v2]):
-                                cand_crossings += 1
-
-                    br_box = (
-                        _estimate_label_rect(bridge_el, cand_bridge_xy[0], cand_bridge_xy[1] + 0.35 * label_size, "Center", label_size * 0.9)
-                        if bridge_el != "C"
-                        else None
-                    )
-                    cand_boxes_full = [(oid, otxt, (r0 + sx, r1 + sy, r2 + sx, r3 + sy)) for oid, otxt, (r0, r1, r2, r3) in bxf_r]
-                    min_box_clr = min((_rects_clearance(br_box, eb) for eb in existing_boxes), default=20.0) if br_box else 20.0
-                    for _, _, b1 in cand_boxes_full:
-                        for b2 in existing_boxes:
-                            min_box_clr = min(min_box_clr, _rects_clearance(b1, b2))
-                        if br_box is not None:
-                            min_box_clr = min(min_box_clr, _rects_clearance(b1, br_box))
-
-                    all_cand_pts = {**existing_atoms, **cand_pts, bridge_id: cand_bridge_xy}
-                    all_cand_bonds = placed_bonds + cand_bonds + [(fixed_c, bridge_id), (moving_c, bridge_id)]
-                    label_graph_hits = 0
-                    for oid, otxt, obx in cand_boxes_full:
-                        if oid in superatoms and len(otxt) >= 2 and _label_hits_graph(obx, oid, all_cand_pts, all_cand_bonds, pad=2.5):
-                            label_graph_hits += 1
-                    for oid, otxt, obx in existing_boxes_full:
-                        if oid in superatoms and len(otxt) >= 2 and _label_hits_graph(obx, oid, all_cand_pts, all_cand_bonds, pad=2.5):
-                            label_graph_hits += 1
-
-                    # Unified 5-term energy score (lower = better)
+                    # Cheap base energy terms first — prune immediately if already >= prune_e
                     f_dev = math.degrees(math.acos(max(-1.0, min(1.0, dot_fs))))
                     m_dev = math.degrees(math.acos(max(-1.0, min(1.0, dot_ms))))
                     e_prior = 0.10 * (f_lidx + m_lidx) + c6_pen
@@ -2583,31 +3129,143 @@ def _assemble_multi_scaffolds(
                             e_corner += 2.5 * ((22.0 - sep) / 8.0) ** 2
 
                     e_ether = 1.0 * ((f_len - 1.0) ** 2 + (m_len - 1.0) ** 2) + 0.9 * (f_len - m_len) ** 2
+                    if min(f_len, m_len) < 0.70 or max(f_len, m_len) > 1.50:
+                        e_ether += 100.0
+                    if v_deg < 58.0:
+                        e_ether += 100.0
                     if both_ax and v_deg > 145.0:
-                        e_ether += 2.5 * ((v_deg - 145.0) / 8.0) ** 2
+                        e_ether += 2.5 * ((v_deg - 145.0) / 8.0) ** 2 + (100.0 if v_deg > 152.0 else 0.0)
                     elif (not both_ax) and v_deg > 158.0:
-                        e_ether += 1.5 * ((v_deg - 158.0) / 8.0) ** 2
+                        e_ether += 1.5 * ((v_deg - 158.0) / 8.0) ** 2 + (100.0 if v_deg > 166.0 else 0.0)
 
-                    e_clr = 500.0 * cand_crossings + 140.0 * label_graph_hits
-                    if min_atom_bl < 0.70:
-                        e_clr += 3.5 * ((0.70 - min_atom_bl) / 0.18) ** 2 + (120.0 if min_atom_bl < 0.54 else 0.0)
-                    for bc in (min_box_clr, min_self_box_clr):
-                        if bc < 3.5:
-                            e_clr += 2.5 * ((3.5 - bc) / 2.0) ** 2 + (50.0 if bc < 1.5 else 0.0) + (200.0 if bc < 0.0 else 0.0)
+                    e_base = e_prior + e_corner + e_ether + (25.0 if abs(rot_deg) > 1.0 else 0.0) + fur_def_pen
+                    if min_self_box_clr < 3.5:
+                        e_base += 2.5 * ((3.5 - min_self_box_clr) / 2.0) ** 2 + (50.0 if min_self_box_clr < 1.5 else 0.0) + (200.0 if min_self_box_clr < 0.0 else 0.0)
+                    if e_base >= prune_e:
+                        return None
+
+                    if pre_bridge is not None:
+                        cand_bridge_xy, br_clr_bl, br_box, br_box_clr = pre_bridge
+                    else:
+                        cand_bridge_xy = (
+                            fixed_c_world[0] + ux_f * f_len * bond_len,
+                            fixed_c_world[1] + uy_f * f_len * bond_len,
+                        )
+                        br_clr_bl = min(
+                            (_dist_pt(cand_bridge_xy, ep) for eid, ep in existing_atoms.items() if eid != fixed_c),
+                            default=bond_len * 2.0,
+                        ) * inv_bl
+                        if br_clr_bl < 0.48:
+                            return None
+                        for u2, v2, ep1, ep2 in placed_bonds_xy:
+                            if fixed_c in (u2, v2):
+                                continue
+                            ck_br = tuple(sorted((tuple(sorted((fixed_c, bridge_id))), tuple(sorted((u2, v2))))))
+                            if ck_br not in known_edge_cross and _seg_intersect(fixed_c_world, cand_bridge_xy, ep1, ep2):
+                                return None
+                        br_box = (
+                            _estimate_label_rect(bridge_el, cand_bridge_xy[0], cand_bridge_xy[1] + 0.35 * label_size, "Center", label_size * 0.9)
+                            if bridge_el != "C"
+                            else None
+                        )
+                        br_box_clr = min((_rects_clearance(br_box, eb) for eb in existing_boxes), default=20.0) if br_box else 20.0
+
+                    mov_c_world = (
+                        cand_bridge_xy[0] - ux_m * m_len * bond_len,
+                        cand_bridge_xy[1] - uy_m * m_len * bond_len,
+                    )
+                    sx, sy = (mov_c_world[0] - mov_c_rot[0], mov_c_world[1] - mov_c_rot[1])
 
                     mov_cx = mov_cx_r + sx
-                    e_flow = 25.0 if abs(rot_deg) > 1.0 else 0.0
-                    # Extra preference for textbook horizontal placement of 1<->2 furanose acceptors (left_anomer)
-                    is_fur_left = (moving_lk.match.plugin_name == "furanose" and (moving_lk.meta or {}).get("view") == "left_anomer") or (fixed_lk.match.plugin_name == "furanose" and (fixed_lk.meta or {}).get("view") == "left_anomer")
+                    e_flow_dir = 0.0
                     if moving_is_donor and mov_cx > fixed_cx - 1.0 * bond_len:
-                        e_flow += 3.0 if is_fur_left else 1.5
+                        e_flow_dir = 3.0 if is_fur_left_edge else 1.5
                     elif (not moving_is_donor) and mov_cx < fixed_cx + 1.0 * bond_len:
-                        e_flow += 3.0 if is_fur_left else 1.5
-                    if fixed_lk.match.plugin_name == "furanose" and fixed_lk.meta.get("view") == "default" and len(edges) == 1:
-                        # Prefer left_anomer on furanose C1 acceptors over vertical stacking
-                        e_flow += 1.0
+                        e_flow_dir = 3.0 if is_fur_left_edge else 1.5
+                    e_cur = e_base + e_flow_dir
+                    if e_cur >= prune_e:
+                        return None
 
-                    total_e = e_prior + e_corner + e_ether + e_clr + e_flow
+                    cand_pts = {k: (px + sx, py + sy) for k, (px, py) in pts_r.items()}
+
+                    # Fast squared-distance atom clearance check with early prune
+                    min_d2 = (br_clr_bl * bond_len) ** 2
+                    bx_br, by_br = cand_bridge_xy
+                    for k, (px, py) in cand_pts.items():
+                        if k != moving_c:
+                            d2 = (px - bx_br) ** 2 + (py - by_br) ** 2
+                            if d2 < min_d2:
+                                min_d2 = d2
+                        for ex, ey in existing_pts_vals:
+                            d2 = (px - ex) ** 2 + (py - ey) ** 2
+                            if d2 < min_d2:
+                                min_d2 = d2
+                        if min_d2 < d2_054 and e_cur + 120.0 >= prune_e:
+                            return None
+                    min_atom_bl = math.sqrt(min_d2) * inv_bl
+                    e_atom = 0.0
+                    if min_atom_bl < 0.70:
+                        e_atom = 3.5 * ((0.70 - min_atom_bl) / 0.18) ** 2 + (120.0 if min_atom_bl < 0.54 else 0.0)
+                    if e_cur + e_atom >= prune_e:
+                        return None
+
+                    cand_crossings = 0
+                    for u1, v1 in cand_bonds:
+                        p1, p2 = cand_pts[u1], cand_pts[v1]
+                        for u2, v2, ep1, ep2 in placed_bonds_xy:
+                            if u1 == u2 or u1 == v2 or v1 == u2 or v1 == v2:
+                                continue
+                            if _seg_intersect(p1, p2, ep1, ep2):
+                                cand_crossings += 1
+                                if e_cur + e_atom + 500.0 * cand_crossings >= prune_e:
+                                    return None
+                        if moving_c not in (u1, v1):
+                            ck_mv = tuple(sorted((tuple(sorted((u1, v1))), tuple(sorted((fixed_c, bridge_id))))))
+                            if ck_mv not in known_edge_cross and _seg_intersect(p1, p2, fixed_c_world, cand_bridge_xy):
+                                cand_crossings += 1
+                                if e_cur + e_atom + 500.0 * cand_crossings >= prune_e:
+                                    return None
+                    for u2, v2, ep1, ep2 in placed_bonds_xy:
+                        if fixed_c not in (u2, v2):
+                            ck_mc = tuple(sorted((tuple(sorted((moving_c, bridge_id))), tuple(sorted((u2, v2))))))
+                            if ck_mc not in known_edge_cross and _seg_intersect(mov_c_world, cand_bridge_xy, ep1, ep2):
+                                cand_crossings += 1
+                                if e_cur + e_atom + 500.0 * cand_crossings >= prune_e:
+                                    return None
+
+                    cand_boxes_full = [(oid, otxt, (r0 + sx, r1 + sy, r2 + sx, r3 + sy)) for oid, otxt, (r0, r1, r2, r3) in bxf_r]
+                    min_box_clr = br_box_clr
+                    for _, _, b1 in cand_boxes_full:
+                        for b2 in existing_boxes:
+                            c_cl = _rects_clearance(b1, b2)
+                            if c_cl < min_box_clr:
+                                min_box_clr = c_cl
+                        if br_box is not None:
+                            c_cl = _rects_clearance(b1, br_box)
+                            if c_cl < min_box_clr:
+                                min_box_clr = c_cl
+                    e_box = 0.0
+                    if min_box_clr < 3.5:
+                        e_box = 2.5 * ((3.5 - min_box_clr) / 2.0) ** 2 + (50.0 if min_box_clr < 1.5 else 0.0) + (200.0 if min_box_clr < 0.0 else 0.0)
+                    e_partial = e_cur + e_atom + 500.0 * cand_crossings + e_box
+                    if e_partial >= prune_e:
+                        return None
+
+                    all_cand_pts = {**existing_atoms, **cand_pts, bridge_id: cand_bridge_xy}
+                    all_cand_bonds = placed_bonds + cand_bonds + [(fixed_c, bridge_id), (moving_c, bridge_id)]
+                    label_graph_hits = 0
+                    for oid, otxt, obx in cand_boxes_full:
+                        if oid in superatoms and len(otxt) >= 2 and _label_hits_graph(obx, oid, all_cand_pts, all_cand_bonds, pad=2.5):
+                            label_graph_hits += 1
+                            if e_partial + 140.0 * label_graph_hits >= prune_e:
+                                return None
+                    for oid, otxt, obx in existing_boxes_full:
+                        if oid in superatoms and len(otxt) >= 2 and _label_hits_graph(obx, oid, all_cand_pts, all_cand_bonds, pad=2.5):
+                            label_graph_hits += 1
+                            if e_partial + 140.0 * label_graph_hits >= prune_e:
+                                return None
+
+                    total_e = e_partial + 140.0 * label_graph_hits
                     return total_e, cand_bridge_xy, cand_pts, (sx, sy)
 
                 best_e = 1e12
@@ -2616,10 +3274,14 @@ def _assemble_multi_scaffolds(
                     existing_atoms = {k: v for k, v in c_coords.items() if k != bridge_id}
                     if c6_sub_ov and c6_xy_ov is not None:
                         existing_atoms[c6_sub_ov] = c6_xy_ov
+                    existing_pts_vals = list(existing_atoms.values())
                     existing_boxes_full = collect_label_rects(existing_atoms, ir, local_adj, superatoms, label_size=label_size)
                     existing_boxes = [rc for _, _, rc in existing_boxes_full]
                     placed_bonds = [(u, v) for u, v in local_bond_pairs if u in existing_atoms and v in existing_atoms]
+                    placed_bonds_xy = [(u, v, existing_atoms[u], existing_atoms[v]) for u, v in placed_bonds]
 
+                    # Pre-filter valid (f_ang_loc, f_lidx, f_len) bridge candidates once per c6 state
+                    valid_f_cands = []
                     for f_ang_loc, f_lidx in f_ang_cands:
                         f_w_ang = math.radians(f_ang_loc) + fixed_rot_rad
                         if is_collinear_with_ring(f_w_ang, fixed_exts, min_sep_deg=16.0):
@@ -2634,40 +3296,80 @@ def _assemble_multi_scaffolds(
                         elif dot_fs_chk < lobe_margin:
                             continue
                         ux_f_chk, uy_f_chk = math.cos(f_w_ang), math.sin(f_w_ang)
-                        for rot_deg in rot_candidates:
-                            rot_rad = math.radians(rot_deg)
-                            moving_exts_chk = rot_cache[rot_deg][5]
-                            for m_ang_loc, m_lidx in m_ang_cands:
-                                m_w_ang = math.radians(m_ang_loc) + rot_rad
-                                if is_collinear_with_ring(m_w_ang, moving_exts_chk, min_sep_deg=16.0):
+                        valid_flens = []
+                        for f_len in fixed_lens:
+                            c_bxy = (
+                                fixed_c_world[0] + ux_f_chk * f_len * bond_len,
+                                fixed_c_world[1] + uy_f_chk * f_len * bond_len,
+                            )
+                            b_clr = min(
+                                (_dist_pt(c_bxy, ep) for eid, ep in existing_atoms.items() if eid != fixed_c),
+                                default=bond_len * 2.0,
+                            ) * inv_bl
+                            if b_clr < 0.48:
+                                continue
+                            b_cross = False
+                            for u2, v2, ep1, ep2 in placed_bonds_xy:
+                                if fixed_c in (u2, v2):
                                     continue
-                                m_loc_ang = m_w_ang - rot_rad
-                                v_m_loc = (math.cos(m_loc_ang), math.sin(m_loc_ang))
-                                dot_ms_chk = max(v_m_loc[0] * lv[0] + v_m_loc[1] * lv[1] for lv in m_lobe_vecs_loc)
-                                if moving_opp_local is not None:
-                                    dot_mo_chk = max(v_m_loc[0] * ov[0] + v_m_loc[1] * ov[1] for ov in moving_opp_local)
-                                    if dot_ms_chk <= dot_mo_chk + lobe_margin:
-                                        continue
-                                elif dot_ms_chk < lobe_margin:
+                                ck_br = tuple(sorted((tuple(sorted((fixed_c, bridge_id))), tuple(sorted((u2, v2))))))
+                                if ck_br not in known_edge_cross and _seg_intersect(fixed_c_world, c_bxy, ep1, ep2):
+                                    b_cross = True
+                                    break
+                            if b_cross:
+                                continue
+                            b_bx = (
+                                _estimate_label_rect(bridge_el, c_bxy[0], c_bxy[1] + 0.35 * label_size, "Center", label_size * 0.9)
+                                if bridge_el != "C"
+                                else None
+                            )
+                            b_bx_clr = min((_rects_clearance(b_bx, eb) for eb in existing_boxes), default=20.0) if b_bx else 20.0
+                            valid_flens.append((f_len, (c_bxy, b_clr, b_bx, b_bx_clr)))
+                        if valid_flens:
+                            valid_f_cands.append((f_w_ang, f_lidx, ux_f_chk, uy_f_chk, valid_flens))
+
+                    # Pre-filter valid (rot_deg, m_w_ang, m_lidx, ux_m, uy_m) once
+                    valid_m_cands = []
+                    for rot_deg in rot_candidates:
+                        rot_rad = math.radians(rot_deg)
+                        moving_exts_chk = rot_cache[rot_deg][5]
+                        for m_ang_loc, m_lidx in m_ang_cands:
+                            m_w_ang = math.radians(m_ang_loc) + rot_rad
+                            if is_collinear_with_ring(m_w_ang, moving_exts_chk, min_sep_deg=16.0):
+                                continue
+                            m_loc_ang = m_w_ang - rot_rad
+                            v_m_loc = (math.cos(m_loc_ang), math.sin(m_loc_ang))
+                            dot_ms_chk = max(v_m_loc[0] * lv[0] + v_m_loc[1] * lv[1] for lv in m_lobe_vecs_loc)
+                            if moving_opp_local is not None:
+                                dot_mo_chk = max(v_m_loc[0] * ov[0] + v_m_loc[1] * ov[1] for ov in moving_opp_local)
+                                if dot_ms_chk <= dot_mo_chk + lobe_margin:
                                     continue
-                                ux_m_chk, uy_m_chk = math.cos(m_w_ang), math.sin(m_w_ang)
-                                cos_v_chk = max(-1.0, min(1.0, (-ux_f_chk) * (-ux_m_chk) + (-uy_f_chk) * (-uy_m_chk)))
-                                v_deg_chk = math.degrees(math.acos(cos_v_chk))
-                                if not (55.0 <= v_deg_chk <= max_v):
-                                    continue
-                                for f_len in fixed_lens:
-                                    for m_len in moving_lens:
-                                        scored = _score_pose(
-                                            existing_atoms, existing_boxes_full, existing_boxes, placed_bonds,
+                            elif dot_ms_chk < lobe_margin:
+                                continue
+                            valid_m_cands.append((rot_deg, rot_rad, m_w_ang, m_lidx, math.cos(m_w_ang), math.sin(m_w_ang)))
+
+                    for f_w_ang, f_lidx, ux_f_chk, uy_f_chk, valid_flens in valid_f_cands:
+                        for rot_deg, rot_rad, m_w_ang, m_lidx, ux_m_chk, uy_m_chk in valid_m_cands:
+                            cos_v_chk = max(-1.0, min(1.0, (-ux_f_chk) * (-ux_m_chk) + (-uy_f_chk) * (-uy_m_chk)))
+                            v_deg_chk = math.degrees(math.acos(cos_v_chk))
+                            if not (55.0 <= v_deg_chk <= max_v):
+                                continue
+                            for f_len, pre_br in valid_flens:
+                                for m_len in moving_lens:
+                                    scored = _score_pose(
+                                        existing_atoms, existing_pts_vals, existing_boxes_full, existing_boxes,
+                                        placed_bonds, placed_bonds_xy,
+                                        f_w_ang, f_len, f_lidx, m_w_ang, m_len, m_lidx, rot_deg, c6_pen,
+                                        prune_e=best_e, pre_bridge=pre_br,
+                                    )
+                                    if scored is not None and scored[0] < best_e:
+                                        best_e = scored[0]
+                                        best_tuple = (
+                                            scored[1], scored[2], rot_rad, c6_sub_ov, c6_xy_ov,
+                                            existing_atoms, existing_pts_vals, existing_boxes_full, existing_boxes,
+                                            placed_bonds, placed_bonds_xy,
                                             f_w_ang, f_len, f_lidx, m_w_ang, m_len, m_lidx, rot_deg, c6_pen,
                                         )
-                                        if scored is not None and scored[0] < best_e:
-                                            best_e = scored[0]
-                                            best_tuple = (
-                                                scored[1], scored[2], rot_rad, c6_sub_ov, c6_xy_ov,
-                                                existing_atoms, existing_boxes_full, existing_boxes, placed_bonds,
-                                                f_w_ang, f_len, f_lidx, m_w_ang, m_len, m_lidx, rot_deg, c6_pen,
-                                            )
 
                 if best_tuple is None:
                     return (
@@ -2681,7 +3383,7 @@ def _assemble_multi_scaffolds(
                     )
                 (
                     best_bridge_xy, best_cand_pts, rot_rad, c6_sub_ov, c6_xy_ov,
-                    ex_at, ex_bxf, ex_bx, pl_bd,
+                    ex_at, ex_pv, ex_bxf, ex_bx, pl_bd, pl_bd_xy,
                     bf_ang, bf_len, bf_li, bm_ang, bm_len, bm_li, b_rdeg, b_c6p,
                 ) = best_tuple
 
@@ -2693,10 +3395,10 @@ def _assemble_multi_scaffolds(
                                 if df_a == 0.0 and dm_a == 0.0 and df_l == 0.0 and dm_l == 0.0:
                                     continue
                                 sc = _score_pose(
-                                    ex_at, ex_bxf, ex_bx, pl_bd,
+                                    ex_at, ex_pv, ex_bxf, ex_bx, pl_bd, pl_bd_xy,
                                     bf_ang + math.radians(df_a), bf_len + df_l, bf_li,
                                     bm_ang + math.radians(dm_a), bm_len + dm_l, bm_li,
-                                    b_rdeg, b_c6p,
+                                    b_rdeg, b_c6p, prune_e=best_e - 1e-4,
                                 )
                                 if sc is not None and sc[0] < best_e - 1e-4:
                                     best_e = sc[0]
@@ -2802,13 +3504,18 @@ def _assemble_multi_scaffolds(
         hard_fail = any(float(h.get("energy", 0.0)) >= 45.0 for h in rep.hotspots)
         return (not hard_fail), rep, c_coords, c_bstyles, c_cross, c_zov, local_h_map
 
-    if horizontal_only:
+    root_pref = intent.orientations.get(base_locked[root_idx].match.match_id, {})
+    is_carb_root = base_locked[root_idx].match.plugin_name in ("pyranose", "furanose")
+    if "rotate_deg" in root_pref:
+        root_rot_list = [float(root_pref["rotate_deg"])]
+    elif root_pref.get("auto_rotate") is False:
+        root_rot_list = [0.0]
+    elif is_carb_root:
+        root_rot_list = [0.0] if horizontal_only else [0.0, -15.0, +15.0, -25.0, +25.0]
+    elif horizontal_only:
         root_rot_list = [0.0, 180.0]
     else:
         root_rot_list = [0.0, 180.0, +90.0, -90.0, -45.0, +45.0]
-    root_pref = intent.orientations.get(base_locked[root_idx].match.match_id, {})
-    if "rotate_deg" in root_pref:
-        root_rot_list = [float(root_pref["rotate_deg"])]
 
     best_overall = None
     best_key = None
@@ -2832,26 +3539,61 @@ def _assemble_multi_scaffolds(
                 break
 
     assert best_overall is not None
-    has_branched_acceptor = any(len(sites) >= 2 for sites in acc_sites_per_scaffold.values())
-    if (not best_overall[0]) and has_branched_acceptor:
+    if not best_overall[0]:
+        # Relief pass keeps carbohydrate scaffolds strictly upright (no auto x_flip, |rot_deg| <= 25 deg)
+        # while expanding upright left_anomer on furanose donors, edge ordering, and gentle fan-out tilts on branched acceptors.
+        relief_vcfgs: List[Dict[int, str]] = list(view_configs)
+        for _, _, _, don_i, _ in edges:
+            don_m = scaffold_hits[don_i][1]
+            if (
+                don_m.plugin_name == "furanose"
+                and "view" not in intent.orientations.get(don_m.match_id, {})
+            ):
+                # Prefer upright bicyclic [3.3.0] envelope_330 for cis-2,3-acetal furanoses (keeps O4 at top!)
+                for vw_cand in ("envelope_330", "left_anomer"):
+                    if vw_cand == "left_anomer" and (don_m.params.get("acetals") or any(
+                        "C2" in don_m.atom_map and "C3" in don_m.atom_map
+                        and set(adj.get(don_m.atom_map["C2"], [])) - set(don_m.core_atom_ids)
+                        and set(adj.get(don_m.atom_map["C3"], [])) - set(don_m.core_atom_ids)
+                        for _ in (0,)
+                    )):
+                        continue
+                    for base_vc in list(view_configs):
+                        nvc = {**base_vc, don_i: vw_cand}
+                        if nvc not in relief_vcfgs:
+                            relief_vcfgs.append(nvc)
+
         branched_donors = [
             don_i
             for acc_i, _, _, don_i, _ in edges
             if len(acc_sites_per_scaffold[acc_i]) >= 2
-            and scaffold_hits[don_i][1].plugin_name == "pyranose"
-            and "view" not in intent.orientations.get(scaffold_hits[don_i][1].match_id, {})
+            and "rotate_deg" not in intent.orientations.get(scaffold_hits[don_i][1].match_id, {})
         ]
-        relief_vcfgs: List[Dict[int, str]] = list(view_configs)
-        for di_b in branched_donors[:2]:
-            for base_vc in list(view_configs)[:2]:
-                nvc = {**base_vc, di_b: "x_flip"}
-                if nvc not in relief_vcfgs:
-                    relief_vcfgs.append(nvc)
+        # Tuple of (rot_override_by_idx, reverse_edges, use_relief_mode)
+        relief_plans: List[Tuple[Optional[Dict[int, float]], bool, bool]] = []
         if len(branched_donors) >= 2:
-            for base_vc in list(view_configs)[:2]:
-                nvc = {**base_vc, branched_donors[0]: "x_flip", branched_donors[1]: "x_flip"}
-                if nvc not in relief_vcfgs:
-                    relief_vcfgs.append(nvc)
+            d0, d1 = branched_donors[0], branched_donors[1]
+            relief_plans.extend([
+                ({d0: +25.0, d1: -25.0}, False, False),
+                ({d0: -25.0, d1: +25.0}, False, False),
+                ({d0: +20.0, d1: -20.0}, False, False),
+                ({d0: -20.0, d1: +20.0}, False, False),
+            ])
+        relief_plans.append((None, False, True))
+        if len(edges) >= 2:
+            relief_plans.append((None, True, True))
+        if len(branched_donors) >= 2:
+            d0, d1 = branched_donors[0], branched_donors[1]
+            relief_plans.extend([
+                ({d0: +25.0, d1: -25.0}, False, True),
+                ({d0: -25.0, d1: +25.0}, False, True),
+            ])
+
+        relief_root_rots = (
+            list(root_rot_list)
+            if ("rotate_deg" in root_pref or root_pref.get("auto_rotate") is False or not is_carb_root)
+            else [0.0, +25.0, -25.0]
+        )
         for vcfg in relief_vcfgs:
             locked_for_cfg = []
             for idx, (plug, m) in enumerate(scaffold_hits):
@@ -2859,16 +3601,31 @@ def _assemble_multi_scaffolds(
                 if idx in vcfg:
                     opts["view"] = vcfg[idx]
                 locked_for_cfg.append(plug.layout_2d(ir, m, bond_len=bond_len, options=opts))
-            for rr in root_rot_list:
-                cand = _solve_from_root(locked_for_cfg, rr, relief_mode=True)
-                fur_bonus = 0.8 if any(v == "left_anomer" for v in vcfg.values()) else 0.0
-                cand_key = (1 if cand[0] else 0, -(cand[1].total - fur_bonus))
-                if cand_key > best_key:
-                    best_key = cand_key
-                    best_overall = cand
-                if cand[0] and not cand[1].hotspots:
+            # Prefer testing default relief_mode=False first for newly added upright left_anomer furanose configs
+            vcfg_plans = (
+                [(None, False, False)] + relief_plans
+                if vcfg not in view_configs
+                else relief_plans
+            )
+            for rr in relief_root_rots:
+                for rot_ov, rev_e, use_rel in vcfg_plans:
+                    cand = _solve_from_root(
+                        locked_for_cfg,
+                        rr,
+                        relief_mode=use_rel,
+                        rot_override_by_idx=rot_ov,
+                        reverse_edges=rev_e,
+                    )
+                    fur_bonus = 0.8 if any(v == "left_anomer" for v in vcfg.values()) else 0.0
+                    cand_key = (1 if cand[0] else 0, -(cand[1].total - fur_bonus))
+                    if cand_key > best_key:
+                        best_key = cand_key
+                        best_overall = cand
+                    if cand[0] and (not cand[1].hotspots or cand[1].total < 5.0):
+                        break
+                if best_overall[0] and (not best_overall[1].hotspots or best_overall[1].total < 5.0):
                     break
-            if best_overall[0] and not best_overall[1].hotspots:
+            if best_overall[0] and (not best_overall[1].hotspots or best_overall[1].total < 5.0):
                 break
 
     chosen_ok, final_rep, c_coords, c_bstyles, c_cross, c_zov, win_h_map = best_overall
