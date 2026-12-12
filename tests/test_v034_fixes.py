@@ -124,8 +124,9 @@ class TestV034Fixes(unittest.TestCase):
             c2_eq_sites = [s for s in lk_a.exocyclic_sites if s.core_atom_id == c2_id]
             self.assertEqual(len(c1_ax_sites), 1)
             self.assertEqual(len(c2_eq_sites), 1)
-            # Bulky axial C1-naphthyl leans slightly right (+dx > 0) while C2-OBn leans left (-dx < 0)
-            self.assertGreater(c1_ax_sites[0].dir_vec[0], 0.08, "Axial C1-naphthyl should gently deflect right")
+            # Bulky axial C1-naphthyl stays strictly vertical (dx == 0, +dy > 0.99) while C2-OBn locks down-left (-dx < 0)
+            self.assertLess(abs(c1_ax_sites[0].dir_vec[0]), 1e-4, "Axial C1-naphthyl must stay strictly vertical (dx=0)")
+            self.assertGreater(c1_ax_sites[0].dir_vec[1], 0.99, "Axial C1-naphthyl must point strictly down (+dy > 0.99)")
             self.assertLess(c2_eq_sites[0].dir_vec[0], -0.25, "C2-OBn should lean left clear of C1 axial shaft")
 
     # ------------------------------------------------------------------

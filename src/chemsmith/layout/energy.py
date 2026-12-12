@@ -254,6 +254,9 @@ class ExoPrior:
     face_tol_cos: float = 0.22
     is_c6_rotamer: bool = False
     c6_rotamer_degs: Tuple[float, ...] = ()
+    lock_angle: bool = False
+    strict_x_sign: int = 0
+    rot_rad: float = 0.0
 
 
 @dataclass
@@ -291,7 +294,8 @@ def build_priors_for_locked(
     meta = lk.meta or {}
     conformer = str(meta.get("conformer", lk.match.params.get("conformer", "4C1")))
     view = str(meta.get("view", lk.match.params.get("view", "default")))
-    is_1c4 = conformer in ("1C4", "2C5")
+    conf_u = conformer.upper()
+    is_1c4 = conf_u in ("1C4", "2C5", "5H4", "3H4")
     is_xflip = view == "x_flip"
 
     if lk.match.plugin_name == "pyranose":
@@ -307,6 +311,8 @@ def build_priors_for_locked(
                 lobe_vecs = tuple(_uvec(a + rot_deg) for a in lobe_degs)
                 opp_vecs = tuple(_uvec(a + rot_deg) for a in opp_degs)
                 exts = ring_ext_angles(lk, site.core_atom_id, rot_rad)
+                lock_c1_ax = (rn == "C1" and is_ax)
+                c2_eq_left_lock = -1 if ((not is_1c4) and rn == "C2" and (not is_ax) and conf_u != "4H5") else 0
                 priors.append(
                     ExoPrior(
                         core_id=site.core_atom_id,
@@ -317,6 +323,9 @@ def build_priors_for_locked(
                         ring_ext_degs=exts,
                         base_len_bl=base_len_bl,
                         face_tol_cos=0.22,
+                        lock_angle=lock_c1_ax,
+                        strict_x_sign=c2_eq_left_lock,
+                        rot_rad=rot_rad,
                     )
                 )
         for c6_id, c6_sub in meta.get("c6_rotamer_atoms", []):
@@ -586,7 +595,7 @@ def evaluate_layout_energy(
 
     active_bonds = [(u, v) for u, v in bond_pairs if u in coords and v in coords]
     for oid, otxt, obx in rects_full:
-        if len(otxt) >= 2:
+        if len(otxt) >= 2 or oid.startswith("__h_"):
             pad_lbl = 2.5 if oid in superatoms else 1.0
             if label_hits_graph(obx, oid, coords, active_bonds, pad=pad_lbl):
                 e_clearance += 140.0
@@ -705,9 +714,15 @@ def relax_peripheral_energy(
 
     best_e = _cur_energy()
 
+    def _violates_x_sign(ep_chk: Optional[ExoPrior], ang_deg_w: float) -> bool:
+        if ep_chk is None or ep_chk.strict_x_sign == 0:
+            return False
+        loc_rad = math.radians(ang_deg_w) - ep_chk.rot_rad
+        return (math.cos(loc_rad) * ep_chk.strict_x_sign) < 0.17
+
     # Pass 1: Discrete lobe & C6 rotamer global search
     for aid, par, ep in leaves:
-        if ep is None:
+        if ep is None or ep.lock_angle:
             continue
         cands_deg: List[float] = []
         if ep.is_c6_rotamer and ep.c6_rotamer_degs:
@@ -726,6 +741,8 @@ def relax_peripheral_energy(
         for cd in cands_deg:
             for p1_d in p1_deltas:
                 ang_try = cd + p1_d
+                if _violates_x_sign(ep, ang_try):
+                    continue
                 if ep.ring_ext_degs and is_collinear_with_ring(math.radians(ang_try), ep.ring_ext_degs, min_sep_deg=15.5):
                     continue
                 ux, uy = _uvec(ang_try)
@@ -746,12 +763,16 @@ def relax_peripheral_energy(
             dx, dy = orig_xy[0] - px, orig_xy[1] - py
             cur_len = math.hypot(dx, dy) or bond_len
             base_deg = math.degrees(math.atan2(dy, dx))
-            if ep is not None and ep.is_axial:
+            if ep is not None and ep.lock_angle:
+                # Strictly preserve vertical C1 axial angle (dx=0); only allow strictly vertical elongation if needed
+                deltas = (0.0,)
+                len_choices = (ep.base_len_bl * bond_len, 1.08 * bond_len, 1.14 * bond_len, 1.20 * bond_len)
+            elif ep is not None and ep.is_axial:
                 deltas = (-3.0, +3.0, -6.0, +6.0, -10.0, +10.0, -14.0, +14.0)
                 len_choices = (ep.base_len_bl * bond_len, 1.08 * bond_len, 1.14 * bond_len)
             else:
                 deltas = (
-                    (0.0, -2.0, +2.0, -4.0, +4.0, -8.0, +8.0, -14.0, +14.0, -18.0, +18.0, -26.0, +26.0, -32.0, +32.0)
+                    (0.0, -2.0, +2.0, -4.0, +4.0, -8.0, +8.0, -14.0, +14.0, -18.0, +18.0, -22.0, +22.0, -26.0, +26.0, -32.0, +32.0)
                     if best_e >= 15.0
                     else (-14.0, +14.0, -8.0, +8.0, -4.0, +4.0, -18.0, +18.0, -26.0, +26.0, -32.0, +32.0)
                 )
@@ -760,6 +781,8 @@ def relax_peripheral_energy(
             best_xy = orig_xy
             for dd in deltas:
                 ca_deg = base_deg + dd
+                if _violates_x_sign(ep, ca_deg):
+                    continue
                 ux, uy = _uvec(ca_deg)
                 if ep is not None and ep.ring_ext_degs:
                     if is_collinear_with_ring(math.radians(ca_deg), ep.ring_ext_degs, min_sep_deg=15.5):
@@ -774,6 +797,64 @@ def relax_peripheral_energy(
             coords[aid] = best_xy
         if not improved:
             break
+
+    # Pass 3 (only if a hard label/clearance clash >= 80 remains): coupled 2-leaf relief on adjacent pyranose ring sites
+    # (e.g. D-All/D-Gul C3 axial-down + C2 equatorial-down where moving either leaf alone cannot clear the overlap).
+    if best_e >= 80.0 and len(leaves) >= 2:
+        adj_sets = {k: set(v) for k, v in adj.items()}
+        for i_l in range(len(leaves)):
+            if best_e < 40.0:
+                break
+            aid1, par1, ep1 = leaves[i_l]
+            if ep1 is None or ep1.lock_angle or not ep1.ring_ext_degs:
+                continue
+            for j_l in range(i_l + 1, len(leaves)):
+                if best_e < 40.0:
+                    break
+                aid2, par2, ep2 = leaves[j_l]
+                if ep2 is None or ep2.lock_angle or not ep2.ring_ext_degs:
+                    continue
+                if par2 not in adj_sets.get(par1, ()):
+                    continue
+                p1x, p1y = coords[par1]
+                p2x, p2y = coords[par2]
+                orig1, orig2 = coords[aid1], coords[aid2]
+                orig_pair_e = best_e
+                cand_best_e = best_e
+                b1 = math.degrees(math.atan2(ep1.lobe_vecs[0][1], ep1.lobe_vecs[0][0])) if ep1.lobe_vecs else math.degrees(math.atan2(orig1[1] - p1y, orig1[0] - p1x))
+                b2 = math.degrees(math.atan2(ep2.lobe_vecs[0][1], ep2.lobe_vecs[0][0])) if ep2.lobe_vecs else math.degrees(math.atan2(orig2[1] - p2y, orig2[0] - p2x))
+                d1s = (0.0, +6.0, +10.0, +14.0, +16.0, -6.0, -10.0, -14.0) if ep1.is_axial else (0.0, -8.0, -14.0, -17.5, +8.0, +14.0)
+                d2s = (0.0, +6.0, +10.0, +14.0, +16.0, -6.0, -10.0, -14.0) if ep2.is_axial else (0.0, -8.0, -14.0, -17.5, +8.0, +14.0)
+                l1_opts = (ep1.base_len_bl * bond_len, 1.14 * bond_len, 1.22 * bond_len) if ep1.is_axial else (bond_len, 1.12 * bond_len, 0.92 * bond_len, 0.86 * bond_len)
+                l2_opts = (ep2.base_len_bl * bond_len, 1.14 * bond_len, 1.22 * bond_len) if ep2.is_axial else (bond_len, 1.12 * bond_len, 0.92 * bond_len, 0.86 * bond_len)
+                best_pair = (orig1, orig2)
+                for dd1 in d1s:
+                    a1 = b1 + dd1
+                    if _violates_x_sign(ep1, a1):
+                        continue
+                    if is_collinear_with_ring(math.radians(a1), ep1.ring_ext_degs, min_sep_deg=15.5):
+                        continue
+                    u1x, u1y = _uvec(a1)
+                    for dd2 in d2s:
+                        a2 = b2 + dd2
+                        if _violates_x_sign(ep2, a2):
+                            continue
+                        if is_collinear_with_ring(math.radians(a2), ep2.ring_ext_degs, min_sep_deg=15.5):
+                            continue
+                        u2x, u2y = _uvec(a2)
+                        for lm1 in l1_opts:
+                            coords[aid1] = (p1x + u1x * lm1, p1y + u1y * lm1)
+                            for lm2 in l2_opts:
+                                coords[aid2] = (p2x + u2x * lm2, p2y + u2y * lm2)
+                                ce = _cur_energy()
+                                if ce < cand_best_e - 1e-4:
+                                    cand_best_e = ce
+                                    best_pair = (coords[aid1], coords[aid2])
+                if cand_best_e < orig_pair_e - 20.0:
+                    best_e = cand_best_e
+                    coords[aid1], coords[aid2] = best_pair
+                else:
+                    coords[aid1], coords[aid2] = orig1, orig2
 
     return evaluate_layout_energy(
         coords=coords,

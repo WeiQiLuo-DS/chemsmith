@@ -124,6 +124,8 @@ class VArc:
     cx: Optional[float] = None
     cy: Optional[float] = None
     radius: Optional[float] = None
+    rx: Optional[float] = None
+    ry: Optional[float] = None
     angular_size: Optional[float] = None
     tail_xy: Optional[Tuple[float, float]] = None
     head_xy: Optional[Tuple[float, float]] = None
@@ -624,19 +626,21 @@ def _sample_curved_arrow_points(arr: Dict[str, Any], n_pts: int = 72) -> Tuple[T
 
 
 def compute_circular_arc_draw(item: VArc) -> Optional[Dict[str, Any]]:
-    """Compute exact SVG arc parameters, trimmed endpoint, 72-pt polyline, and analytical Head3D tangent."""
+    """Compute exact SVG circular/elliptical arc parameters, trimmed endpoint, 72-pt polyline, and analytical tangent."""
     if (
         item.cx is None
         or item.cy is None
-        or item.radius is None
+        or (item.radius is None and (item.rx is None or item.ry is None))
         or item.angular_size is None
         or item.tail_xy is None
         or item.head_xy is None
     ):
         return None
-    r = float(item.radius)
-    if r <= 1e-4:
+    rx = float(item.rx) if item.rx is not None else float(item.radius or 0.0)
+    ry = float(item.ry) if item.ry is not None else float(item.radius or 0.0)
+    if rx <= 1e-4 or ry <= 1e-4:
         return None
+    r_avg = 0.5 * (rx + ry)
     cx, cy = float(item.cx), float(item.cy)
     tx, ty = float(item.tail_xy[0]), float(item.tail_xy[1])
     hx, hy = float(item.head_xy[0]), float(item.head_xy[1])
@@ -646,39 +650,43 @@ def compute_circular_arc_draw(item: VArc) -> Optional[Dict[str, Any]]:
 
     is_cw = ang_deg < 0.0
     sweep_rad_ref = math.radians(abs(ang_deg))
-    theta0 = math.atan2(ty - cy, tx - cx)
-    theta1 = math.atan2(hy - cy, hx - cx)
+    theta0 = math.atan2((ty - cy) / ry, (tx - cx) / rx)
+    theta1 = math.atan2((hy - cy) / ry, (hx - cx) / rx)
 
-    # Exact circle tangent at Head3D in screen y-down coordinates
+    # Exact ellipse/circle tangent at Head3D in screen y-down coordinates
     if is_cw:
-        utx, uty = -math.sin(theta1), math.cos(theta1)
+        tdx, tdy = -rx * math.sin(theta1), ry * math.cos(theta1)
         exact_sweep = (theta1 - theta0) % (2.0 * math.pi)
     else:
-        utx, uty = math.sin(theta1), -math.cos(theta1)
+        tdx, tdy = rx * math.sin(theta1), -ry * math.cos(theta1)
         exact_sweep = (theta0 - theta1) % (2.0 * math.pi)
+    t_norm = math.hypot(tdx, tdy) or 1.0
+    utx, uty = tdx / t_norm, tdy / t_norm
     if exact_sweep < 1e-6 and sweep_rad_ref > 1.0:
         exact_sweep = 2.0 * math.pi
 
     trim_len = (0.65 * float(item.head_size)) if item.head_style else 0.0
-    d_alpha = (trim_len / r) if (trim_len > 0.0 and r * exact_sweep > trim_len + 1.0) else 0.0
+    d_alpha = (trim_len / t_norm) if (trim_len > 0.0 and r_avg * exact_sweep > trim_len + 1.0) else 0.0
     eff_sweep = max(1e-4, exact_sweep - d_alpha)
     signed_eff = eff_sweep if is_cw else -eff_sweep
     theta_trim = theta0 + signed_eff
-    x_trim = cx + r * math.cos(theta_trim)
-    y_trim = cy + r * math.sin(theta_trim)
+    x_trim = cx + rx * math.cos(theta_trim)
+    y_trim = cy + ry * math.sin(theta_trim)
 
     n_poly = 72
     poly_pts = tuple(
         (
-            cx + r * math.cos(theta0 + signed_eff * (k / float(n_poly))),
-            cy + r * math.sin(theta0 + signed_eff * (k / float(n_poly))),
+            cx + rx * math.cos(theta0 + signed_eff * (k / float(n_poly))),
+            cy + ry * math.sin(theta0 + signed_eff * (k / float(n_poly))),
         )
         for k in range(n_poly + 1)
     )
     return {
         "tx": tx,
         "ty": ty,
-        "r": r,
+        "r": r_avg,
+        "rx": rx,
+        "ry": ry,
         "large_arc": 1 if eff_sweep > math.pi else 0,
         "sweep_flag": 1 if is_cw else 0,
         "x_trim": x_trim,
@@ -711,14 +719,17 @@ def _build_varc_from_spec(
     r_head = math.hypot(hx - cx_w, hy - cy_w)
     mx, my = arr_spec["major_end"] if arr_spec.get("major_end") is not None else (cx_w + r_tail, cy_w)
     nx_a, ny_a = arr_spec["minor_end"] if arr_spec.get("minor_end") is not None else (cx_w, cy_w + r_tail)
-    r_maj = math.hypot(mx - cx_w, my - cy_w)
-    r_min = math.hypot(nx_a - cx_w, ny_a - cy_w)
+    ax_w, ay_w = mx - cx_w, my - cy_w
+    bx_w, by_w = nx_a - cx_w, ny_a - cy_w
+    r_maj = math.hypot(ax_w, ay_w)
+    r_min = math.hypot(bx_w, by_w)
     is_circle = (
         r_tail > 1e-4
         and abs(r_maj - r_min) <= 1.5
         and abs(r_tail - r_head) <= max(2.0, 0.03 * r_tail)
     )
     if is_circle:
+        r_c = 0.5 * (r_tail + r_head)
         return VArc(
             points=pts_s,
             stroke=stroke,
@@ -730,11 +741,44 @@ def _build_varc_from_spec(
             z=z,
             cx=sx(cx_w),
             cy=sy(cy_w),
-            radius=0.5 * (r_tail + r_head),
+            radius=r_c,
+            rx=r_c,
+            ry=r_c,
             angular_size=float(arr_spec["angular_size"]),
             tail_xy=(sx(tx), sy(ty)),
             head_xy=(sx(hx), sy(hy)),
         )
+    # Also support crisp axis-aligned elliptical arcs (e.g. compact catalytic cycle ellipses)
+    is_axis_ellipse = (
+        r_maj > 1e-4
+        and r_min > 1e-4
+        and abs(ay_w) <= 1e-2
+        and abs(bx_w) <= 1e-2
+        and ax_w > 0.0
+        and by_w > 0.0
+    )
+    if is_axis_ellipse:
+        e_tail = ((tx - cx_w) / ax_w) ** 2 + ((ty - cy_w) / by_w) ** 2
+        e_head = ((hx - cx_w) / ax_w) ** 2 + ((hy - cy_w) / by_w) ** 2
+        if abs(e_tail - 1.0) <= 0.08 and abs(e_head - 1.0) <= 0.08:
+            return VArc(
+                points=pts_s,
+                stroke=stroke,
+                width=width,
+                dash=dash,
+                head_style=head_style,
+                head_size=head_size,
+                head_width=head_width,
+                z=z,
+                cx=sx(cx_w),
+                cy=sy(cy_w),
+                radius=0.5 * (ax_w + by_w),
+                rx=ax_w,
+                ry=by_w,
+                angular_size=float(arr_spec["angular_size"]),
+                tail_xy=(sx(tx), sy(ty)),
+                head_xy=(sx(hx), sy(hy)),
+            )
     return VArc(
         points=pts_s,
         stroke=stroke,
@@ -1863,7 +1907,13 @@ def _render_cdxml_page_into(
         elif child.tag == "arrow":
             tail_pt = _parse_xy_str(child.attrib.get("Tail3D"))
             head_pt = _parse_xy_str(child.attrib.get("Head3D"))
-            ht = child.attrib.get("ArrowheadHead", "Full")
+            if "ArrowheadHead" in child.attrib:
+                ht_raw = child.attrib["ArrowheadHead"].strip()
+                ht = "" if ht_raw.lower() in ("", "none", "unspecified") else ht_raw
+            elif "ArrowheadTail" in child.attrib or "ArrowheadType" not in child.attrib:
+                ht = ""
+            else:
+                ht = "Full"
             tt = child.attrib.get("ArrowheadTail", "")
             astyle = child.attrib.get("ArrowheadType", "Solid")
             lw_a = float(child.attrib.get("LineWidth", "1.5"))

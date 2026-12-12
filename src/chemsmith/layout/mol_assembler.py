@@ -89,7 +89,7 @@ def _apply_face_toward_hints(
     sp_atoms_ft = {
         aid_sp
         for b in ir.bonds
-        if float(b.order or 1.0) >= 2.5
+        if float(b.order or 1.0) >= 1.5
         for aid_sp in (b.a, b.b)
     }
 
@@ -265,10 +265,10 @@ def _relax_stitched_rotamers(
         return
 
     b_ord_map = {(b.a, b.b): b.order for b in ir.bonds} | {(b.b, b.a): b.order for b in ir.bonds}
-    sp_atoms = {
+    unsat_atoms = {
         aid_sp
         for b in ir.bonds
-        if float(b.order or 1.0) >= 2.5
+        if float(b.order or 1.0) >= 1.5
         for aid_sp in (b.a, b.b)
     }
     chiral_atoms = {
@@ -286,7 +286,7 @@ def _relax_stitched_rotamers(
                 continue
             if u in core_all or u in internal_all or v in core_all or v in internal_all:
                 continue
-            if u in sp_atoms:
+            if u in unsat_atoms:
                 continue
             u_nbs = [n for n in adj_kept.get(u, []) if n in coords]
             if len(u_nbs) != 2:
@@ -356,8 +356,15 @@ def _relax_stitched_rotamers(
             rcx_h, rcy_h = core_centroids[p_prev]
             ox_h, oy_h = coords[p_prev][0] - rcx_h, coords[p_prev][1] - rcy_h
             on_h = math.hypot(ox_h, oy_h)
+            bx_h, by_h = px - coords[p_prev][0], py - coords[p_prev][1]
+            bn_h = math.hypot(bx_h, by_h)
             if on_h > 1e-4:
-                out_u_h = (ox_h / on_h, oy_h / on_h)
+                if bn_h > 1e-4 and (bx_h * ox_h) < -1e-2:
+                    # Anchor bond intentionally projects opposite ring-centroid x (e.g. 4C1 C2-O2 down-left):
+                    # follow the anchor bond outward so chains clear C1 / C1-H cleanly.
+                    out_u_h = (bx_h / bn_h, by_h / bn_h)
+                else:
+                    out_u_h = (ox_h / on_h, oy_h / on_h)
 
         def _hinge_obj(ang_val: float) -> float:
             ce_v = _cur_e()
@@ -1210,6 +1217,103 @@ def _try_assemble_symmetric_anhydride(
     return mol_asm
 
 
+def _extract_anomeric_h_request(
+    highlights: List[Dict[str, Any]],
+    style: Dict[str, Any],
+) -> Tuple[bool, Optional[int]]:
+    """Detect whether DisplayIntent highlights request explicit anomeric C1-H (and its color)."""
+    want = False
+    col: Optional[int] = None
+    for hl in highlights:
+        if not isinstance(hl, dict) or hl.get("style") == "halo":
+            continue
+        sem_tag = hl.get("semantic", "")
+        hl_atoms = hl.get("atoms", [])
+        hl_bonds = hl.get("bonds", [])
+        if sem_tag == "anomeric_h" or "anomeric_h" in hl_atoms or "anomeric_h" in hl_bonds:
+            want = True
+            col = _resolve_color_idx(hl.get("color", "accent_blue"), style, default=4)
+    return want, col
+
+
+def _attach_anomeric_h_to_locked(
+    locked: LockedSubgraph,
+    ir: ChemIR,
+    adj: Dict[str, List[str]],
+    bond_len: float,
+    color_idx: Optional[int] = None,
+) -> None:
+    """Attach explicit C1-H onto a locked pyranose/furanose BEFORE external stitching & energy relaxation."""
+    m = locked.match
+    if m.plugin_name not in ("pyranose", "furanose"):
+        return
+    c1 = m.atom_map.get("C1")
+    if not c1 or c1 not in locked.coords or len(adj.get(c1, [])) != 3:
+        return
+    nbs_exo = [n for n in adj[c1] if n not in m.core_atom_ids]
+    if len(nbs_exo) != 1:
+        return
+    nb_exo = nbs_exo[0]
+    try:
+        c1_air = ir.atom_by_id(c1)
+        if int(c1_air.radical or 0) > 0:
+            return
+    except KeyError:
+        pass
+    if any(
+        float(b.order or 1.0) >= 2.0 and c1 in (b.a, b.b)
+        for b in ir.bonds
+    ):
+        return
+
+    h_id = f"__h_anom_{c1}"
+    if h_id in locked.extra_display_h:
+        if color_idx is not None:
+            locked.extra_display_h[h_id]["color_idx"] = color_idx
+        return
+
+    meta = locked.meta or {}
+    view_m = str(meta.get("view", m.params.get("view", "default")))
+    is_xflip = view_m == "x_flip"
+    exo_up_m = m.params.get("exo_up_by_id", {})
+    if nb_exo in exo_up_m:
+        is_exo_up = bool(exo_up_m[nb_exo])
+    elif nb_exo in locked.coords:
+        is_exo_up = (
+            locked.coords[nb_exo][1] > locked.coords[c1][1]
+            if is_xflip
+            else locked.coords[nb_exo][1] < locked.coords[c1][1]
+        )
+    else:
+        is_exo_up = False
+
+    h_disp = ""
+    if m.plugin_name == "pyranose":
+        from ..scaffolds.pyranose_chair import chair_exo_lobes
+        conf_m = str(meta.get("conformer", m.params.get("conformer", "4C1")))
+        lobes_m = chair_exo_lobes(conf_m, view_m)
+        h_face = "down" if is_exo_up else "up"
+        ang_h = math.radians(lobes_m["C1"][h_face][0][0])
+    else:
+        is_flat_pent = any(
+            set(ac["sites"] if isinstance(ac, dict) else ac) == {"C2", "C3"}
+            for ac in m.params.get("acetals", [])
+        )
+        if is_flat_pent:
+            ang_h = math.radians(-56.0 if not is_exo_up else +20.0)
+            h_disp = "WedgeBegin" if not is_exo_up else "WedgedHashBegin"
+        else:
+            ang_h = math.radians(-90.0 if not is_exo_up else +90.0)
+
+    hx = locked.coords[c1][0] + 0.90 * bond_len * math.cos(ang_h)
+    hy = locked.coords[c1][1] + 0.90 * bond_len * math.sin(ang_h)
+    locked.coords[h_id] = (hx, hy)
+    h_entry: Dict[str, Any] = {"parent": c1, "display": h_disp}
+    if color_idx is not None:
+        h_entry["color_idx"] = color_idx
+    locked.extra_display_h[h_id] = h_entry
+
+
 def _assemble_core(
     ir: ChemIR,
     intent: DisplayIntent,
@@ -1495,6 +1599,9 @@ def _assemble_core(
         # Single scaffold (possibly + external substituents / spiro / aryl-C-glycoside!)
         plug, match = scaffold_hits[0]
         locked = plug.layout_2d(ir, match, bond_len=bond_len, options=intent.orientations.get(match.match_id))
+        want_anom_h, anom_h_col = _extract_anomeric_h_request(highlights, style)
+        if want_anom_h:
+            _attach_anomeric_h_to_locked(locked, ir, adj, bond_len, color_idx=anom_h_col)
         coords.update(locked.coords)
         bond_styles.update(locked.bond_styles)
         crossing_pairs.extend(locked.extra_crossing_pairs)
@@ -1520,6 +1627,7 @@ def _assemble_core(
                 coords=coords,
                 bond_styles=bond_styles,
                 bond_len=bond_len,
+                label_size=label_size,
             )
             # Record any internal cage/bridged-polycycle crossings inside external subgraphs cleanly!
             ext_bonds = [
@@ -1740,7 +1848,8 @@ def _assemble_core(
         hl_bonds = list(hl.get("bonds", []))
         sem_tag = hl.get("semantic", "")
 
-        # P0.5 semantic: "anomeric_h" -> auto-emit and color explicit C1-H bond + "H" label
+        # P0.5 semantic: "anomeric_h" -> ensure explicit C1-H bond + "H" label carries highlight color
+        # (Already attached pre-stitching via _attach_anomeric_h_to_locked so external chains avoid C1-H!)
         if sem_tag == "anomeric_h" or "anomeric_h" in hl_atoms or "anomeric_h" in hl_bonds:
             from ..scaffolds.pyranose_chair import chair_exo_lobes
             for plug, m in scaffold_hits:
@@ -1748,6 +1857,10 @@ def _assemble_core(
                     continue
                 c1 = m.atom_map.get("C1")
                 if not c1 or c1 not in coords or len(adj.get(c1, [])) != 3:
+                    continue
+                h_id = f"__h_anom_{c1}"
+                if h_id in extra_display_h and h_id in coords:
+                    extra_display_h[h_id]["color_idx"] = col_i
                     continue
                 nbs_exo = [n for n in adj[c1] if n not in m.core_atom_ids]
                 if len(nbs_exo) != 1:
@@ -1760,7 +1873,6 @@ def _assemble_core(
                     is_exo_up = coords[nb_exo][1] < coords[c1][1]
                 else:
                     is_exo_up = False
-                h_id = f"__h_anom_{c1}"
                 h_disp = ""
                 rot_m = math.radians(float(intent.orientations.get(m.match_id, {}).get("rotate_deg", 0.0)))
                 if m.plugin_name == "pyranose":
@@ -1780,6 +1892,9 @@ def _assemble_core(
                 hy = coords[c1][1] + 0.90 * bond_len * math.sin(ang_h)
                 coords[h_id] = (hx, hy)
                 extra_display_h[h_id] = {"parent": c1, "display": h_disp, "color_idx": col_i}
+                adj_kept.setdefault(c1, []).append(h_id)
+                adj_kept[h_id] = [c1]
+                bond_pairs_all.append((c1, h_id))
 
         # P0.5 semantic: "quaternary_branch" -> color non-heteroatom carbon branch on quaternary C1
         if sem_tag == "quaternary_branch" or "quaternary_branch" in hl_atoms:
@@ -2111,10 +2226,23 @@ def _stitch_external_subgraphs(
     coords: Dict[str, Tuple[float, float]],
     bond_styles: Dict[Tuple[str, str], Dict[str, Any]],
     bond_len: float,
+    label_size: float = 12.0,
 ) -> Set[str]:
     """Rigid-body stitch non-scaffold subgraphs (single-bond or spiro) onto locked scaffold(s)."""
     locked_list = [locked] if isinstance(locked, LockedSubgraph) else list(locked)
     adj = {a.id: [n for n in ir.neighbor_ids(a.id) if n in kept_ids] for a in ir.atoms if a.id in kept_ids}
+    all_bond_pairs = [(b.a, b.b) for b in ir.bonds if b.a in kept_ids and b.b in kept_ids]
+    extra_h_ids: Set[str] = set()
+    for lk in locked_list:
+        for h_id, h_info in (lk.extra_display_h or {}).items():
+            if h_id in coords:
+                pid = h_info["parent"]
+                extra_h_ids.add(h_id)
+                adj.setdefault(pid, [])
+                if h_id not in adj[pid]:
+                    adj[pid].append(h_id)
+                adj[h_id] = [pid]
+                all_bond_pairs.append((pid, h_id))
     placed = set(coords.keys())
     all_core_ids: Set[str] = set()
     all_internal_ids: Set[str] = set()
@@ -2151,8 +2279,6 @@ def _stitch_external_subgraphs(
                     q.append(nb)
         if comp:
             components.append(comp)
-
-    all_bond_pairs = [(b.a, b.b) for b in ir.bonds if b.a in kept_ids and b.b in kept_ids]
 
     for comp in components:
         touched_sites = [
@@ -2261,6 +2387,7 @@ def _stitch_external_subgraphs(
                 best_coords = None
                 best_styles = None
                 best_score = None
+                best_scale = 1.0
                 existing_atoms_map = {k: v for k, v in coords.items() if k not in comp}
                 existing_pts = [
                     coords[k] for k in coords
@@ -2275,13 +2402,16 @@ def _stitch_external_subgraphs(
                     if (u in comp or v in comp) and core_anchor not in (u, v)
                 ]
                 existing_boxes_full = collect_label_rects(
-                    existing_atoms_map, ir, adj, superatoms, label_size=12.0
+                    existing_atoms_map, ir, adj, superatoms, label_size=label_size
                 )
                 existing_boxes = [rc for _, _, rc in existing_boxes_full]
 
                 # Outward radial unit vector from parent scaffold ring centroid through core_anchor
+                # (when the anchor bond intentionally projects opposite centroid-x, e.g. 4C1 C2-O2 down-left,
+                # follow the anchor bond vector outward so chains never fold back into C1 / C1-H).
                 out_u_st: Optional[Tuple[float, float]] = None
-                for lk_s in locked:
+                v_lock_n = math.hypot(v_lock[0], v_lock[1]) or 1.0
+                for lk_s in locked_list:
                     if core_anchor in lk_s.match.core_atom_ids or core_anchor in lk_s.internal_atom_ids:
                         c_pts_s = [coords[a] for a in lk_s.match.core_atom_ids if a in coords]
                         if c_pts_s:
@@ -2290,9 +2420,22 @@ def _stitch_external_subgraphs(
                             ox_s, oy_s = p_anchor_locked[0] - rcx_s, p_anchor_locked[1] - rcy_s
                             on_s = math.hypot(ox_s, oy_s)
                             if on_s > 1e-4:
-                                out_u_st = (ox_s / on_s, oy_s / on_s)
+                                if (v_lock[0] * ox_s) < -1e-2:
+                                    out_u_st = (v_lock[0] / v_lock_n, v_lock[1] / v_lock_n)
+                                else:
+                                    out_u_st = (ox_s / on_s, oy_s / on_s)
                             break
                 sub_children = [nb for nb in adj.get(s0.sub_atom_id, []) if nb in comp]
+
+                is_strict_vert_c1_ax = (
+                    abs(v_lock[0]) < 0.05 * bond_len
+                    and abs(v_lock[1]) > 0.50 * bond_len
+                    and any(
+                        lk_s.match.plugin_name == "pyranose" and lk_s.match.atom_map.get("C1") == core_anchor
+                        for lk_s in locked_list
+                    )
+                )
+                ext_scales = (1.0, 1.14, 1.20, 1.25) if is_strict_vert_c1_ax else (1.0,)
 
                 allowed_mirrors = (False, True)
                 if ring_ref and ring_ref in coords and ring_ref in ext_coords:
@@ -2313,92 +2456,113 @@ def _stitch_external_subgraphs(
                     if valid_mirrors:
                         allowed_mirrors = tuple(valid_mirrors)
 
-                for mirror_flag in allowed_mirrors:
-                    cand = {}
-                    for k, (x, y) in ext_coords.items():
-                        px, py = x - p_anchor_ext[0], y - p_anchor_ext[1]
-                        rx, ry = _rot_xy((px, py), dtheta)
-                        if mirror_flag:
-                            ln = math.hypot(v_lock[0], v_lock[1]) or 1.0
-                            ux, uy = v_lock[0] / ln, v_lock[1] / ln
-                            dotp = rx * ux + ry * uy
-                            rx, ry = 2 * dotp * ux - rx, 2 * dotp * uy - ry
-                        cand[k] = (p_anchor_locked[0] + rx, p_anchor_locked[1] + ry)
-                    clr = min(
-                        (_dist_pt(cand[k], ep) for k in comp for ep in existing_pts),
-                        default=bond_len,
-                    )
-                    cross_cnt = 0
-                    for u1, v1 in comp_bonds:
-                        if u1 not in cand or v1 not in cand:
-                            continue
-                        for u2, v2 in existing_bonds:
-                            if u1 in (u2, v2) or v1 in (u2, v2):
+                for ext_scale in ext_scales:
+                    shift_y = (ext_scale - 1.0) * v_lock[1]
+                    p_sub_eff = (p_sub_locked[0], p_sub_locked[1] + shift_y)
+                    for mirror_flag in allowed_mirrors:
+                        cand = {}
+                        for k, (x, y) in ext_coords.items():
+                            px, py = x - p_anchor_ext[0], y - p_anchor_ext[1]
+                            rx, ry = _rot_xy((px, py), dtheta)
+                            if mirror_flag:
+                                ln = math.hypot(v_lock[0], v_lock[1]) or 1.0
+                                ux, uy = v_lock[0] / ln, v_lock[1] / ln
+                                dotp = rx * ux + ry * uy
+                                rx, ry = 2 * dotp * ux - rx, 2 * dotp * uy - ry
+                            if k == core_anchor:
+                                cand[k] = p_anchor_locked
+                            else:
+                                cand[k] = (p_anchor_locked[0] + rx, p_anchor_locked[1] + ry + shift_y)
+                        clr = min(
+                            (_dist_pt(cand[k], ep) for k in comp for ep in existing_pts),
+                            default=bond_len,
+                        )
+                        cross_cnt = 0
+                        for u1, v1 in comp_bonds:
+                            if u1 not in cand or v1 not in cand:
                                 continue
-                            if _seg_intersect(cand[u1], cand[v1], coords[u2], coords[v2]):
-                                cross_cnt += 1
-                    merged_pts = {**existing_atoms_map, **{k: cand[k] for k in comp if k in cand}}
-                    merged_bonds = existing_bonds + [
-                        (u1, v1) for u1, v1 in comp_bonds if u1 in merged_pts and v1 in merged_pts
-                    ]
-                    cand_boxes_full = [
-                        (oid, otxt, rc)
-                        for oid, otxt, rc in collect_label_rects(merged_pts, ir, adj, superatoms, label_size=12.0)
-                        if oid in comp
-                    ]
-                    lbl_hits = 0
-                    for oid, otxt, obx in cand_boxes_full:
-                        if len(otxt) >= 2 and _label_hits_graph(obx, oid, merged_pts, merged_bonds, pad=2.0):
-                            lbl_hits += 1
-                    for oid, otxt, obx in existing_boxes_full:
-                        if len(otxt) >= 2 and _label_hits_graph(obx, oid, merged_pts, merged_bonds, pad=2.0):
-                            lbl_hits += 1
-                    min_box_clr = min(
-                        (_rects_clearance(b1, b2) for _, _, b1 in cand_boxes_full for b2 in existing_boxes),
-                        default=20.0,
-                    )
-                    out_dot = 0.0
-                    if out_u_st is not None and sub_children:
-                        dots_c = []
-                        for ch_id in sub_children:
-                            if ch_id in cand:
-                                vx_c = cand[ch_id][0] - p_sub_locked[0]
-                                vy_c = cand[ch_id][1] - p_sub_locked[1]
-                                ln_c = math.hypot(vx_c, vy_c)
-                                if ln_c > 1e-4:
-                                    dots_c.append((vx_c * out_u_st[0] + vy_c * out_u_st[1]) / ln_c)
-                        if dots_c:
-                            out_dot = sum(dots_c) / len(dots_c)
-                    safe_clr = (
-                        cross_cnt == 0
-                        and lbl_hits == 0
-                        and clr >= 0.72 * bond_len
-                        and min_box_clr >= 2.0
-                    )
-                    sc_key = (
-                        -cross_cnt,
-                        -lbl_hits,
-                        1 if safe_clr else 0,
-                        (1 if out_dot > 0.15 else 0) if safe_clr else 0,
-                        round(out_dot, 3) if safe_clr else 0.0,
-                        round(min(min_box_clr, 12.0), 2),
-                        round(clr, 2),
-                    )
-                    if best_score is None or sc_key > best_score:
-                        best_score = sc_key
-                        best_coords = cand
-                        best_styles = {
-                            bk: {
-                                **bv,
-                                "display": (
-                                    "WedgedHashBegin" if (mirror_flag and bv["display"] == "WedgeBegin")
-                                    else "WedgeBegin" if (mirror_flag and bv["display"] == "WedgedHashBegin")
-                                    else bv["display"]
-                                ),
-                            }
-                            for bk, bv in ext_styles.items()
+                            for u2, v2 in existing_bonds:
+                                if u1 in (u2, v2) or v1 in (u2, v2):
+                                    continue
+                                p_u2 = p_sub_eff if u2 == s0.sub_atom_id else coords[u2]
+                                p_v2 = p_sub_eff if v2 == s0.sub_atom_id else coords[v2]
+                                if _seg_intersect(cand[u1], cand[v1], p_u2, p_v2):
+                                    cross_cnt += 1
+                        merged_pts = {
+                            **existing_atoms_map,
+                            s0.sub_atom_id: p_sub_eff,
+                            **{k: cand[k] for k in comp if k in cand},
                         }
+                        merged_bonds = existing_bonds + [
+                            (u1, v1) for u1, v1 in comp_bonds if u1 in merged_pts and v1 in merged_pts
+                        ]
+                        cand_boxes_full = [
+                            (oid, otxt, rc)
+                            for oid, otxt, rc in collect_label_rects(merged_pts, ir, adj, superatoms, label_size=label_size)
+                            if oid in comp
+                        ]
+                        lbl_hits = 0
+                        for oid, otxt, obx in cand_boxes_full:
+                            if len(otxt) >= 2 and _label_hits_graph(obx, oid, merged_pts, merged_bonds, pad=2.0):
+                                lbl_hits += 1
+                        for oid, otxt, obx in existing_boxes_full:
+                            if (len(otxt) >= 2 or oid in extra_h_ids) and _label_hits_graph(obx, oid, merged_pts, merged_bonds, pad=2.0):
+                                lbl_hits += 1
+                        for hid in extra_h_ids:
+                            h_xy = coords[hid]
+                            for u1, v1 in comp_bonds:
+                                if u1 in cand and v1 in cand and _pt_seg_dist(h_xy, cand[u1], cand[v1]) < 0.48 * bond_len:
+                                    lbl_hits += 1
+                        min_box_clr = min(
+                            (_rects_clearance(b1, b2) for _, _, b1 in cand_boxes_full for b2 in existing_boxes),
+                            default=20.0,
+                        )
+                        out_dot = 0.0
+                        if out_u_st is not None and sub_children:
+                            dots_c = []
+                            for ch_id in sub_children:
+                                if ch_id in cand:
+                                    vx_c = cand[ch_id][0] - p_sub_eff[0]
+                                    vy_c = cand[ch_id][1] - p_sub_eff[1]
+                                    ln_c = math.hypot(vx_c, vy_c)
+                                    if ln_c > 1e-4:
+                                        dots_c.append((vx_c * out_u_st[0] + vy_c * out_u_st[1]) / ln_c)
+                            if dots_c:
+                                out_dot = sum(dots_c) / len(dots_c)
+                        safe_clr = (
+                            cross_cnt == 0
+                            and lbl_hits == 0
+                            and clr >= 0.68 * bond_len
+                            and min_box_clr >= 2.0
+                        )
+                        sc_key = (
+                            -cross_cnt,
+                            -lbl_hits,
+                            1 if safe_clr else 0,
+                            -round(abs(ext_scale - 1.0), 3) if safe_clr else 0.0,
+                            (1 if out_dot > 0.15 else 0) if safe_clr else 0,
+                            round(out_dot, 3) if safe_clr else 0.0,
+                            round(min(min_box_clr, 12.0), 2),
+                            round(clr, 2),
+                        )
+                        if best_score is None or sc_key > best_score:
+                            best_score = sc_key
+                            best_coords = cand
+                            best_scale = ext_scale
+                            best_styles = {
+                                bk: {
+                                    **bv,
+                                    "display": (
+                                        "WedgedHashBegin" if (mirror_flag and bv["display"] == "WedgeBegin")
+                                        else "WedgeBegin" if (mirror_flag and bv["display"] == "WedgedHashBegin")
+                                        else bv["display"]
+                                    ),
+                                }
+                                for bk, bv in ext_styles.items()
+                            }
                 assert best_coords is not None and best_styles is not None
+                if abs(best_scale - 1.0) > 1e-6:
+                    coords[s0.sub_atom_id] = best_coords[s0.sub_atom_id]
                 for k in comp:
                     coords[k] = best_coords[k]
                     stitched_frozen.add(k)
@@ -2543,8 +2707,17 @@ def _assemble_multi_scaffolds(
     bond_pairs = [(b.a, b.b) for b in ir.bonds if b.a in kept_ids and b.b in kept_ids]
 
     # Identify linkage graph topology cleanly using base layouts
+    want_anom_h, anom_h_col = _extract_anomeric_h_request(list(intent.highlights or []), style)
+    full_adj_ir = {a.id: ir.neighbor_ids(a.id) for a in ir.atoms}
+
+    def _layout_scaffold_with_h(plug_i, m_i, opts_i):
+        lk_i = plug_i.layout_2d(ir, m_i, bond_len=bond_len, options=opts_i)
+        if want_anom_h:
+            _attach_anomeric_h_to_locked(lk_i, ir, full_adj_ir, bond_len, color_idx=anom_h_col)
+        return lk_i
+
     base_locked: List[LockedSubgraph] = [
-        plug.layout_2d(ir, m, bond_len=bond_len, options=intent.orientations.get(m.match_id))
+        _layout_scaffold_with_h(plug, m, intent.orientations.get(m.match_id))
         for plug, m in scaffold_hits
     ]
     atom_owner: Dict[str, int] = {}
@@ -3660,6 +3833,7 @@ def _assemble_multi_scaffolds(
                 coords=c_coords,
                 bond_styles=c_bstyles,
                 bond_len=bond_len,
+                label_size=label_size,
             )
 
         # Global 5-term peripheral & C6 rotamer relaxation across entire assembled oligosaccharide
@@ -3725,7 +3899,7 @@ def _assemble_multi_scaffolds(
             opts = dict(intent.orientations.get(m.match_id, {}))
             if idx in vcfg:
                 opts["view"] = vcfg[idx]
-            locked_for_cfg.append(plug.layout_2d(ir, m, bond_len=bond_len, options=opts))
+            locked_for_cfg.append(_layout_scaffold_with_h(plug, m, opts))
         for rr in root_rot_list:
             cand = _solve_from_root(locked_for_cfg, rr)
             # Bonus -0.8 on total energy when a furanose C1 acceptor adopts textbook horizontal left_anomer view
@@ -3802,7 +3976,7 @@ def _assemble_multi_scaffolds(
                 opts = dict(intent.orientations.get(m.match_id, {}))
                 if idx in vcfg:
                     opts["view"] = vcfg[idx]
-                locked_for_cfg.append(plug.layout_2d(ir, m, bond_len=bond_len, options=opts))
+                locked_for_cfg.append(_layout_scaffold_with_h(plug, m, opts))
             vcfg_plans = (
                 [(None, False, False)] + relief_plans
                 if vcfg not in view_configs

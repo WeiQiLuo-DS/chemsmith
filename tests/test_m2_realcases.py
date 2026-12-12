@@ -291,7 +291,10 @@ class TestM2RealCases(unittest.TestCase):
             dx, dy = nd[exo_id][0] - nd[c2_id][0], nd[exo_id][1] - nd[c2_id][1]
             c2_angles.append(math.degrees(math.atan2(dy, dx)))
         self.assertGreater(c2_angles[0], 92.0, f"alpha-D-Glcp C2-eq should lean left (>92 deg), got {c2_angles[0]:.1f}")
-        self.assertLess(c2_angles[1], 80.0, f"beta-D-Glcp C2-eq should stay right parallel (<80 deg), got {c2_angles[1]:.1f}")
+        self.assertTrue(
+            105.0 <= c2_angles[1] <= 130.0,
+            f"beta-D-Glcp C2-eq should lock down-left (105..130 deg, BnO left), got {c2_angles[1]:.1f}",
+        )
 
         # Gal C6-OAc must auto-flip RIGHT without any Gal hardcoding
         gal_a = compile_sugar_spec({

@@ -2168,6 +2168,451 @@ def _ray_box_exit_angle(cx: float, cy: float, w: float, h: float, radius: float)
     return max(pad_ccw, pad_cw)
 
 
+def _sample_arrow_segments(
+    arr: Dict[str, Any],
+    n_pts: int = 36,
+) -> Tuple[List[Tuple[Tuple[float, float], Tuple[float, float]]], Tuple[float, float, float, float]]:
+    """Sample dense polyline segments along a straight or curved arrow plus its arrowhead wings & bbox."""
+    tx, ty = float(arr["tail"][0]), float(arr["tail"][1])
+    hx, hy = float(arr["head"][0]), float(arr["head"][1])
+    pts: List[Tuple[float, float]] = [(tx, ty), (hx, hy)]
+    if arr.get("center") is not None and arr.get("angular_size") is not None:
+        cx, cy = float(arr["center"][0]), float(arr["center"][1])
+        r_arc = math.hypot(tx - cx, ty - cy)
+        mx, my = arr["major_end"] if arr.get("major_end") is not None else (cx + r_arc, cy)
+        nx_a, ny_a = arr["minor_end"] if arr.get("minor_end") is not None else (cx, cy + r_arc)
+        ax, ay = float(mx) - cx, float(my) - cy
+        bx, by = float(nx_a) - cx, float(ny_a) - cy
+        det = ax * by - ay * bx
+        if abs(det) > 1e-6:
+            t0 = math.atan2((-(tx - cx) * ay + (ty - cy) * ax) / det, ((tx - cx) * by - (ty - cy) * bx) / det)
+            t1 = math.atan2((-(hx - cx) * ay + (hy - cy) * ax) / det, ((hx - cx) * by - (hy - cy) * bx) / det)
+            ang_val = float(arr["angular_size"])
+            want_signed = math.radians(-ang_val if det > 0 else ang_val)
+            d_pos = (t1 - t0) % (2.0 * math.pi)
+            d_neg = d_pos - 2.0 * math.pi
+            dt = d_pos if abs(d_pos - want_signed) <= abs(d_neg - want_signed) else d_neg
+            pts = [
+                (
+                    cx + ax * math.cos(t0 + dt * (k / float(n_pts))) + bx * math.sin(t0 + dt * (k / float(n_pts))),
+                    cy + ay * math.cos(t0 + dt * (k / float(n_pts))) + by * math.sin(t0 + dt * (k / float(n_pts))),
+                )
+                for k in range(n_pts + 1)
+            ]
+
+    segs: List[Tuple[Tuple[float, float], Tuple[float, float]]] = [
+        (pts[k], pts[k + 1]) for k in range(len(pts) - 1)
+    ]
+
+    def _add_arrowhead(tip: Tuple[float, float], prev: Tuple[float, float], head_size: float) -> None:
+        dx = tip[0] - prev[0]
+        dy = tip[1] - prev[1]
+        ln = math.hypot(dx, dy)
+        if ln <= 1e-6:
+            return
+        ux, uy = dx / ln, dy / ln
+        px, py = -uy, ux
+        hs = max(6.5, (head_size / 1000.0) * 8.0)
+        hw = 0.62 * hs
+        w1 = (tip[0] - ux * hs + px * hw, tip[1] - uy * hs + py * hw)
+        w2 = (tip[0] - ux * hs - px * hw, tip[1] - uy * hs - py * hw)
+        segs.append((tip, w1))
+        segs.append((tip, w2))
+        segs.append((w1, w2))
+
+    hs_raw = float(arr.get("head_size", 950) or 950)
+    if arr.get("head_type", "Full") and len(pts) >= 2:
+        _add_arrowhead(pts[-1], pts[-2], hs_raw)
+    if arr.get("tail_type") and len(pts) >= 2:
+        _add_arrowhead(pts[0], pts[1], hs_raw)
+    for sp1, sp2 in arr.get("slash_lines", ()) or ():
+        segs.append(((float(sp1[0]), float(sp1[1])), (float(sp2[0]), float(sp2[1]))))
+
+    xs = [p[0] for seg in segs for p in seg]
+    ys = [p[1] for seg in segs for p in seg]
+    bbox = (min(xs), min(ys), max(xs), max(ys)) if xs else (tx, ty, hx, hy)
+    return segs, bbox
+
+
+def _pt_to_rect_signed_dist(px: float, py: float, rect: Tuple[float, float, float, float]) -> float:
+    x0, y0, x1, y1 = rect
+    dx = max(0.0, x0 - px, px - x1)
+    dy = max(0.0, y0 - py, py - y1)
+    if dx > 0.0 or dy > 0.0:
+        return math.hypot(dx, dy)
+    return -min(px - x0, x1 - px, py - y0, y1 - py)
+
+
+def _pt_to_seg_dist(px: float, py: float, p1: Tuple[float, float], p2: Tuple[float, float]) -> float:
+    dx = p2[0] - p1[0]
+    dy = p2[1] - p1[1]
+    l2 = dx * dx + dy * dy
+    if l2 <= 1e-12:
+        return math.hypot(px - p1[0], py - p1[1])
+    t = max(0.0, min(1.0, ((px - p1[0]) * dx + (py - p1[1]) * dy) / l2))
+    return math.hypot(px - (p1[0] + t * dx), py - (p1[1] + t * dy))
+
+
+def _segs_intersect_closed(
+    p1: Tuple[float, float],
+    p2: Tuple[float, float],
+    p3: Tuple[float, float],
+    p4: Tuple[float, float],
+) -> bool:
+    if (
+        max(p1[0], p2[0]) < min(p3[0], p4[0]) - 1e-9
+        or max(p3[0], p4[0]) < min(p1[0], p2[0]) - 1e-9
+        or max(p1[1], p2[1]) < min(p3[1], p4[1]) - 1e-9
+        or max(p3[1], p4[1]) < min(p1[1], p2[1]) - 1e-9
+    ):
+        return False
+
+    def _orient(a: Tuple[float, float], b: Tuple[float, float], c: Tuple[float, float]) -> float:
+        return (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
+
+    o1 = _orient(p1, p2, p3)
+    o2 = _orient(p1, p2, p4)
+    o3 = _orient(p3, p4, p1)
+    o4 = _orient(p3, p4, p2)
+    return (o1 * o2 <= 1e-9) and (o3 * o4 <= 1e-9)
+
+
+def _seg_to_rect_signed_dist(
+    p1: Tuple[float, float],
+    p2: Tuple[float, float],
+    rect: Tuple[float, float, float, float],
+) -> float:
+    x0, y0, x1, y1 = rect
+    d1 = _pt_to_rect_signed_dist(p1[0], p1[1], rect)
+    d2 = _pt_to_rect_signed_dist(p2[0], p2[1], rect)
+    c00, c10, c11, c01 = (x0, y0), (x1, y0), (x1, y1), (x0, y1)
+    intersects = (
+        d1 <= 0.0
+        or d2 <= 0.0
+        or _segs_intersect_closed(p1, p2, c00, c10)
+        or _segs_intersect_closed(p1, p2, c10, c11)
+        or _segs_intersect_closed(p1, p2, c11, c01)
+        or _segs_intersect_closed(p1, p2, c01, c00)
+    )
+    if intersects:
+        best_in = min(d1, d2, 0.0)
+        for k in range(1, 8):
+            t = k / 8.0
+            best_in = min(best_in, _pt_to_rect_signed_dist(p1[0] + t * (p2[0] - p1[0]), p1[1] + t * (p2[1] - p1[1]), rect))
+        return best_in
+    return min(
+        d1,
+        d2,
+        _pt_to_seg_dist(x0, y0, p1, p2),
+        _pt_to_seg_dist(x1, y0, p1, p2),
+        _pt_to_seg_dist(x1, y1, p1, p2),
+        _pt_to_seg_dist(x0, y1, p1, p2),
+    )
+
+
+def _rect_signed_dist(
+    r1: Tuple[float, float, float, float],
+    r2: Tuple[float, float, float, float],
+) -> float:
+    dx = max(0.0, r1[0] - r2[2], r2[0] - r1[2])
+    dy = max(0.0, r1[1] - r2[3], r2[1] - r1[3])
+    if dx > 0.0 or dy > 0.0:
+        return math.hypot(dx, dy)
+    ox = min(r1[2], r2[2]) - max(r1[0], r2[0])
+    oy = min(r1[3], r2[3]) - max(r1[1], r2[1])
+    return -min(ox, oy)
+
+
+def _caption_effective_bbox(
+    spans: List[Dict[str, Any]],
+    x: float,
+    y: float,
+    justification: str,
+    size: float,
+) -> Tuple[float, float, float, float]:
+    """Compute caption bbox matching estimate_spans_bbox with safe subscript/superscript margins."""
+    x0, y0, x1, y1 = estimate_spans_bbox(spans, x, y, justification, size)
+    has_sub = any(int(sp.get("face", 0)) & 32 for sp in spans)
+    has_sup = any(int(sp.get("face", 0)) & 64 for sp in spans)
+    if has_sub:
+        y1 += 0.14 * size
+    if has_sup:
+        y0 -= 0.12 * size
+    return (x0, y0, x1, y1)
+
+
+def _pick_clear_cycle_caption(
+    spans: List[Dict[str, Any]],
+    size: float,
+    candidates: List[Tuple[float, float, str, float]],
+    ref_pt: Tuple[float, float],
+    arrow_polys: List[Tuple[List[Tuple[Tuple[float, float], Tuple[float, float]]], Tuple[float, float, float, float]]],
+    mol_rects: List[Tuple[float, float, float, float]],
+    cap_rects: List[Tuple[float, float, float, float]],
+    *,
+    req_arrow_clr: float,
+    req_mol_clr: float,
+    req_cap_clr: float,
+) -> Tuple[float, float, str, Tuple[float, float, float, float]]:
+    """Select closest candidate placement achieving guaranteed arrow, molecule, and caption clearances."""
+    best_valid_score: Optional[float] = None
+    best_valid: Optional[Tuple[float, float, str, Tuple[float, float, float, float]]] = None
+    best_fallback_key: Optional[Tuple[float, float]] = None
+    best_fallback: Optional[Tuple[float, float, str, Tuple[float, float, float, float]]] = None
+
+    for cx, cy, just, bias in candidates:
+        rb = _caption_effective_bbox(spans, cx, cy, just, size)
+        d_arr = 1e9
+        for segs, abox in arrow_polys:
+            if _rect_signed_dist(rb, abox) >= req_arrow_clr and d_arr >= req_arrow_clr:
+                continue
+            for p1, p2 in segs:
+                d_s = _seg_to_rect_signed_dist(p1, p2, rb)
+                if d_s < d_arr:
+                    d_arr = d_s
+                    if d_arr < -1.0:
+                        break
+            if d_arr < -1.0:
+                break
+
+        d_mol = 1e9
+        for mr in mol_rects:
+            dm = _rect_signed_dist(rb, mr)
+            if dm < d_mol:
+                d_mol = dm
+
+        d_cap = 1e9
+        for cr in cap_rects:
+            dc = _rect_signed_dist(rb, cr)
+            if dc < d_cap:
+                d_cap = dc
+
+        box_cx = 0.5 * (rb[0] + rb[2])
+        box_cy = 0.5 * (rb[1] + rb[3])
+        dist_ref = math.hypot(box_cx - ref_pt[0], box_cy - ref_pt[1])
+
+        if d_arr >= req_arrow_clr and d_mol >= req_mol_clr and d_cap >= req_cap_clr:
+            score = dist_ref + bias
+            if best_valid_score is None or score < best_valid_score:
+                best_valid_score = score
+                best_valid = (cx, cy, just, rb)
+        else:
+            worst_margin = min(d_arr - req_arrow_clr, d_mol - req_mol_clr, d_cap - req_cap_clr)
+            fb_key = (worst_margin, -(dist_ref + bias))
+            if best_fallback_key is None or fb_key > best_fallback_key:
+                best_fallback_key = fb_key
+                best_fallback = (cx, cy, just, rb)
+
+    if best_valid is not None:
+        return best_valid
+    assert best_fallback is not None
+    return best_fallback
+
+
+def _ellipse_box_exit_angles(
+    box: Tuple[float, float, float, float],
+    ref_deg: float,
+    rx: float,
+    ry: float,
+    clearance: float = 10.0,
+) -> Tuple[float, float]:
+    """Compute exact (pad_ccw, pad_cw) parametric exit angles on ellipse (rx, ry) for box near ref_deg."""
+    rx_s = max(float(rx), 1.0)
+    ry_s = max(float(ry), 1.0)
+    u0 = (box[0] - clearance) / rx_s
+    v0 = (box[1] - clearance) / ry_s
+    u1 = (box[2] + clearance) / rx_s
+    v1 = (box[3] + clearance) / ry_s
+    pts: List[Tuple[float, float]] = []
+    for ue in (u0, u1):
+        if abs(ue) <= 1.0:
+            sv = math.sqrt(max(0.0, 1.0 - ue * ue))
+            for vi in (-sv, sv):
+                if (v0 - 1e-6) <= vi <= (v1 + 1e-6):
+                    pts.append((ue, vi))
+    for ve in (v0, v1):
+        if abs(ve) <= 1.0:
+            su = math.sqrt(max(0.0, 1.0 - ve * ve))
+            for ui in (-su, su):
+                if (u0 - 1e-6) <= ui <= (u1 + 1e-6):
+                    pts.append((ui, ve))
+    ref_r = math.radians(ref_deg)
+    ref_in = (u0 <= math.cos(ref_r) <= u1) and (v0 <= math.sin(ref_r) <= v1)
+    if len(pts) < 2:
+        return (180.0, 180.0) if ref_in else (6.0, 6.0)
+    das = [(math.degrees(math.atan2(iv, iu)) - ref_deg + 180.0) % 360.0 - 180.0 for iu, iv in pts]
+    pos_das = [da for da in das if da > 1e-6]
+    neg_das = [-da for da in das if da < -1e-6]
+    if not pos_das or not neg_das:
+        return (180.0, 180.0) if ref_in else (6.0, 6.0)
+    return (min(175.0, max(neg_das)), min(175.0, max(pos_das)))
+
+
+def _ellipse_frame(
+    t_deg: float,
+    rx: float,
+    ry: float,
+    cw_sgn: float,
+) -> Tuple[Tuple[float, float], Tuple[float, float], Tuple[float, float]]:
+    """Return (point, unit_forward_tangent, unit_outward_normal) on ellipse (rx, ry) at parametric angle t_deg."""
+    tr = math.radians(t_deg)
+    ct, st = math.cos(tr), math.sin(tr)
+    pt = (rx * ct, ry * st)
+    tx_raw, ty_raw = -rx * st * cw_sgn, ry * ct * cw_sgn
+    t_len = math.hypot(tx_raw, ty_raw) or 1.0
+    t_hat = (tx_raw / t_len, ty_raw / t_len)
+    nx_raw, ny_raw = ry * ct, rx * st
+    n_len = math.hypot(nx_raw, ny_raw) or 1.0
+    n_hat = (nx_raw / n_len, ny_raw / n_len)
+    return pt, t_hat, n_hat
+
+
+def _make_circular_arc_spec(
+    tail: Tuple[float, float],
+    head: Tuple[float, float],
+    center: Tuple[float, float],
+    radius: float,
+    sweep_deg: float,
+    *,
+    color_idx: int,
+    line_width: float,
+    head_type: str = "Full",
+    head_size: int = 880,
+) -> Dict[str, Any]:
+    """Build exact circular <arrow> spec with ChemDraw-consistent AngularSize sign (supports headless arcs)."""
+    cx, cy = center
+    cr = (tail[0] - cx) * (head[1] - cy) - (tail[1] - cy) * (head[0] - cx)
+    ang_sz = -abs(sweep_deg) if cr > 0.0 else abs(sweep_deg)
+    return {
+        "tail": tail,
+        "head": head,
+        "center": center,
+        "major_end": (cx + radius, cy),
+        "minor_end": (cx, cy + radius),
+        "angular_size": round(ang_sz, 2),
+        "color_idx": color_idx,
+        "head_type": head_type,
+        "tail_type": "",
+        "line_width": line_width,
+        "head_size": head_size if head_type else 0,
+    }
+
+
+def _ray_dist_to_rel_box(
+    rel_box: Tuple[float, float, float, float],
+    dir_x: float,
+    dir_y: float,
+) -> float:
+    """Distance from origin inside rel_box to its boundary along unit ray (dir_x, dir_y)."""
+    x0, y0, x1, y1 = rel_box
+    tx = (x1 / dir_x) if dir_x > 1e-6 else ((x0 / dir_x) if dir_x < -1e-6 else 1e9)
+    ty = (y1 / dir_y) if dir_y > 1e-6 else ((y0 / dir_y) if dir_y < -1e-6 else 1e9)
+    return max(0.0, min(tx, ty))
+
+
+def _place_snug_io_mol(
+    rel_vis: Tuple[float, float, float, float],
+    rel_full: Tuple[float, float, float, float],
+    ext_pt: Tuple[float, float],
+    end_dir: Tuple[float, float],
+    n_hat: Tuple[float, float],
+    t_hat: Tuple[float, float],
+    node_rects: List[Tuple[float, float, float, float]],
+    arrow_polys: List[Tuple[List[Tuple[Tuple[float, float], Tuple[float, float]]], Tuple[float, float, float, float]]],
+    *,
+    req_node_clr: float = 13.0,
+    req_arrow_clr: float = 8.5,
+    avoid_tan_sgn: float = 0.0,
+) -> Tuple[float, float]:
+    """Place an entering/leaving molecule snugly beside its branch arrow end (11-16 pt target gap)."""
+    def _norm(vx: float, vy: float) -> Tuple[float, float]:
+        ln = math.hypot(vx, vy)
+        return (vx / ln, vy / ln) if ln > 1e-6 else (1.0, 0.0)
+
+    def _rot(v: Tuple[float, float], deg: float) -> Tuple[float, float]:
+        r = math.radians(deg)
+        c, s = math.cos(r), math.sin(r)
+        return (v[0] * c - v[1] * s, v[0] * s + v[1] * c)
+
+    dirs: List[Tuple[Tuple[float, float], float]] = [
+        (end_dir, 0.0),
+        (_norm(0.65 * end_dir[0] + 0.35 * n_hat[0], 0.65 * end_dir[1] + 0.35 * n_hat[1]), 2.0),
+        (_norm(0.35 * end_dir[0] + 0.65 * n_hat[0], 0.35 * end_dir[1] + 0.65 * n_hat[1]), 3.5),
+        (n_hat, 5.0),
+        (_rot(end_dir, 18.0), 5.0),
+        (_rot(end_dir, -18.0), 5.0),
+        (_rot(n_hat, 22.0), 7.5),
+        (_rot(n_hat, -22.0), 7.5),
+        (_rot(n_hat, 42.0), 11.0),
+        (_rot(n_hat, -42.0), 11.0),
+    ]
+    mol_span = max(rel_vis[2] - rel_vis[0], rel_vis[3] - rel_vis[1], 40.0)
+    gaps = (11.0, 14.0, 18.0, 24.0, 32.0, 42.0, 56.0, 74.0, 96.0)
+    lat_fracs = (0.0, 0.22, -0.22, 0.45, -0.45, 0.72, -0.72)
+
+    best_valid_score: Optional[float] = None
+    best_valid: Optional[Tuple[float, float]] = None
+    best_fb_key: Optional[Tuple[float, float]] = None
+    best_fb: Optional[Tuple[float, float]] = None
+
+    for d_vec, d_bias in dirs:
+        r_edge = _ray_dist_to_rel_box(rel_vis, -d_vec[0], -d_vec[1])
+        for gap in gaps:
+            base_x = ext_pt[0] + d_vec[0] * (r_edge + gap)
+            base_y = ext_pt[1] + d_vec[1] * (r_edge + gap)
+            for lf in lat_fracs:
+                lat = lf * mol_span
+                cx = base_x + t_hat[0] * lat
+                cy = base_y + t_hat[1] * lat
+                rb_full = (rel_full[0] + cx, rel_full[1] + cy, rel_full[2] + cx, rel_full[3] + cy)
+                rb_vis = (rel_vis[0] + cx, rel_vis[1] + cy, rel_vis[2] + cx, rel_vis[3] + cy)
+
+                tip_gap = _pt_to_rect_signed_dist(ext_pt[0], ext_pt[1], rb_vis)
+                if tip_gap < 7.5 and best_valid is not None:
+                    continue
+
+                d_node = min((_rect_signed_dist(rb_full, nr) for nr in node_rects), default=1e9)
+                if d_node < req_node_clr and best_valid is not None:
+                    continue
+
+                d_arr = 1e9
+                for segs, abox in arrow_polys:
+                    if _rect_signed_dist(rb_full, abox) >= req_arrow_clr and d_arr >= req_arrow_clr:
+                        continue
+                    for p1, p2 in segs:
+                        ds = _seg_to_rect_signed_dist(p1, p2, rb_full)
+                        if ds < d_arr:
+                            d_arr = ds
+                            if d_arr < -2.0:
+                                break
+                    if d_arr < -2.0:
+                        break
+
+                # Measure alignment of molecule center relative to outward arrow direction and snugness to ext_pt
+                # If this step also carries a step label on the opposite tangential side, avoid encroaching into it
+                tan_pen = 0.0
+                if avoid_tan_sgn != 0.0:
+                    proj_t = (cx - ext_pt[0]) * t_hat[0] + (cy - ext_pt[1]) * t_hat[1]
+                    if proj_t * avoid_tan_sgn > 0.0:
+                        tan_pen = 0.90 * abs(proj_t)
+                score = 1.6 * abs(tip_gap - 13.0) + 0.45 * gap + 0.25 * abs(lat) + d_bias + tan_pen
+                if d_node >= req_node_clr and d_arr >= req_arrow_clr and tip_gap >= 7.5:
+                    if best_valid_score is None or score < best_valid_score:
+                        best_valid_score = score
+                        best_valid = (cx, cy)
+                elif best_valid is None:
+                    margin = min(d_node - req_node_clr, d_arr - req_arrow_clr, tip_gap - 7.5)
+                    fb_key = (margin, -score)
+                    if best_fb_key is None or fb_key > best_fb_key:
+                        best_fb_key = fb_key
+                        best_fb = (cx, cy)
+
+    if best_valid is not None:
+        return best_valid
+    assert best_fb is not None
+    return best_fb
+
+
 def layout_catalytic_cycle(
     asms: List[Any],
     scene_spec: Dict[str, Any],
@@ -2175,7 +2620,7 @@ def layout_catalytic_cycle(
     bond_len: float,
     label_size: float,
 ) -> Dict[str, Any]:
-    """Arrange catalytic intermediates & text catalyst nodes on a circle with cycle + tangential I/O arrows."""
+    """Arrange catalytic intermediates & text catalyst nodes on a compact ring/ellipse with literature-grade branch arrows."""
     raw_nodes = list(scene_spec.get("cycle_nodes", scene_spec.get("cycle_mols", list(range(len(asms))))))
     n_cyc = len(raw_nodes)
     if n_cyc < 2:
@@ -2189,13 +2634,42 @@ def layout_catalytic_cycle(
     arrows: List[Dict[str, Any]] = []
     frames: List[Dict[str, Any]] = []
     dividers: List[Dict[str, Any]] = []
+    titles = list(scene_spec.get("titles", []))
+    title_sz_node = max(11.5, label_size - 1.0)
 
     # Build uniform node descriptors (molecule index OR rich-text catalyst node dict)
     node_entries: List[Dict[str, Any]] = []
     for k, item in enumerate(raw_nodes):
         if isinstance(item, int) and 0 <= item < len(asms):
-            b = asms[item].bbox(pad=0.3 * bond_len)
-            node_entries.append({"kind": "mol", "mol_idx": item, "bbox": b})
+            b = asms[item].bbox(pad=0.18 * bond_len)
+            vb = _mol_visual_bbox(asms[item], 0.0, label_size)
+            cx0 = 0.5 * (b[0] + b[2])
+            cy0 = 0.5 * (b[1] + b[3])
+            mol_rel_vis = (
+                min(b[0], vb[0]) - cx0,
+                min(b[1], vb[1]) - cy0,
+                max(b[2], vb[2]) - cx0,
+                max(b[3], vb[3]) - cy0,
+            )
+            full_rel_vis = mol_rel_vis
+            if item < len(titles) and titles[item]:
+                sp_t = parse_rich_text(str(titles[item]), default_size=title_sz_node, default_face=1, style=style)
+                ty_rel = mol_rel_vis[3] + 0.98 * label_size
+                t_rb = _caption_effective_bbox(sp_t, 0.0, ty_rel, "Center", title_sz_node)
+                full_rel_vis = (
+                    min(full_rel_vis[0], t_rb[0]),
+                    min(full_rel_vis[1], t_rb[1]),
+                    max(full_rel_vis[2], t_rb[2]),
+                    max(full_rel_vis[3], t_rb[3]),
+                )
+            node_entries.append({
+                "kind": "mol",
+                "mol_idx": item,
+                "bbox": b,
+                "vis_bbox": vb,
+                "mol_rel_vis": mol_rel_vis,
+                "full_rel_vis": full_rel_vis,
+            })
         elif isinstance(item, dict):
             txt = str(item.get("text", "Cat"))
             tsz = float(item.get("size", label_size + 0.5))
@@ -2209,16 +2683,21 @@ def layout_catalytic_cycle(
             pad_b = 0.45 * bond_len if item.get("box") else 0.25 * bond_len
             bw = max(tw, sub_tw) + (28.0 if item.get("box") else 2.0 * pad_b)
             bh = th + 2.0 * pad_b + ((sub_th + 0.55 * label_size) if item.get("subtitle") else 0.0)
+            tb = (-0.5 * bw, -0.5 * bh, 0.5 * bw, 0.5 * bh)
             node_entries.append({
                 "kind": "text",
                 "spec": item,
-                "bbox": (-0.5 * bw, -0.5 * bh, 0.5 * bw, 0.5 * bh),
+                "bbox": tb,
+                "vis_bbox": tb,
+                "mol_rel_vis": tb,
+                "full_rel_vis": tb,
                 "th": th,
             })
 
     n_cyc = len(node_entries)
     if n_cyc < 2:
         return {"arrows": [], "captions": [], "frames": [], "dividers": []}
+
     is_clean_arc = (
         str(scene_spec.get("cycle_style", "")).lower() == "clean_arc"
         or (
@@ -2226,27 +2705,77 @@ def layout_catalytic_cycle(
             and str(scene_spec.get("cycle_style", "")).lower() != "poster"
         )
     )
-    arc_clearance = 10.0 if is_clean_arc else 14.0
-    min_sweep_gap = 16.0 if is_clean_arc else 22.0
+    arc_clearance = 9.5 if is_clean_arc else 13.0
+    min_sweep_gap = 15.0 if is_clean_arc else 19.0
+    min_node_gap = 26.0 if is_clean_arc else 30.0
+    center_gap = 13.5 if is_clean_arc else 15.5
     default_lw = float(style.get("line_width", 1.59)) if is_clean_arc else 1.5
-    diags = [math.hypot(ne["bbox"][2] - ne["bbox"][0], ne["bbox"][3] - ne["bbox"][1]) for ne in node_entries]
     clockwise = bool(scene_spec.get("clockwise", True))
+    cw_sgn = 1.0 if clockwise else -1.0
 
-    r_req = float(scene_spec.get("radius_bl", 0.0)) * bond_len
-    if r_req <= 1e-3:
-        r_req = (3.2 if is_clean_arc else 4.2) * bond_len
-        for k in range(n_cyc):
-            kn = (k + 1) % n_cyc
-            da = abs((angles_deg[kn] - angles_deg[k]) % 360.0)
-            da = min(da, 360.0 - da)
-            sin_half = max(0.18, math.sin(math.radians(0.5 * da)))
-            pad_diag = (1.7 if is_clean_arc else 2.6) * bond_len
-            needed = (0.5 * (diags[k] + diags[kn]) + pad_diag) / (2.0 * sin_half)
-            r_req = max(r_req, needed)
+    steps = list(scene_spec.get("steps", []))
+    raw_io_list = list(scene_spec.get("tangential_io", []))
+    step_has_io_or_lbl: List[bool] = [False] * n_cyc
+    for k in range(n_cyc):
+        st_sp = steps[k] if k < len(steps) else {}
+        if any(st_sp.get(f) for f in ("label", "reagent", "above", "below", "condition", "in_label", "in_mol", "out_label", "out_mol")):
+            step_has_io_or_lbl[k] = True
+    for io_sp in raw_io_list:
+        sk = int(io_sp.get("step", -1))
+        if 0 <= sk < n_cyc:
+            step_has_io_or_lbl[sk] = True
 
-    # Dynamically grow r_req until every step arc clears both endpoint boxes
-    for _ in range(40):
-        all_ok = True
+    center_lbl_box: Optional[Tuple[float, float, float, float]] = None
+    if scene_spec.get("center_label"):
+        c_txt_pre = str(scene_spec["center_label"])
+        c_sz_pre = float(scene_spec.get("center_size", label_size))
+        n_lines_pre = max(1, len(c_txt_pre.splitlines()))
+        line_h_pre = 1.18 * c_sz_pre
+        c_y_pre = 0.35 * c_sz_pre - 0.5 * (n_lines_pre - 1) * line_h_pre
+        c_sp_pre = parse_rich_text(c_txt_pre, default_size=c_sz_pre, default_face=1, style=style)
+        center_lbl_box = _caption_effective_bbox(c_sp_pre, 0.0, c_y_pre, "Center", c_sz_pre)
+
+    def _compute_node_placements(rx_c: float, ry_c: float) -> Tuple[List[Tuple[float, float]], List[Tuple[float, float, float, float]]]:
+        centers_out: List[Tuple[float, float]] = []
+        boxes_out: List[Tuple[float, float, float, float]] = []
+        for k, ne in enumerate(node_entries):
+            ar = math.radians(angles_deg[k])
+            px, py = rx_c * math.cos(ar), ry_c * math.sin(ar)
+            pl = math.hypot(px, py) or 1.0
+            ux, uy = px / pl, py / pl
+            ray_in = _ray_dist_to_rel_box(ne["mol_rel_vis"], -ux, -uy)
+            # Tuck nodes snugly along outward ray while keeping ellipse anchor cleanly inside node silhouette
+            inset = min(ray_in, max(8.5, 0.14 * ray_in))
+            dr = max(0.0, ray_in - inset)
+            cx_k, cy_k = px + dr * ux, py + dr * uy
+            fv = ne["full_rel_vis"]
+            centers_out.append((cx_k, cy_k))
+            boxes_out.append((fv[0] + cx_k, fv[1] + cy_k, fv[2] + cx_k, fv[3] + cy_k))
+        return centers_out, boxes_out
+
+    def _is_compact_cycle_feasible(rx_c: float, ry_c: float) -> bool:
+        if rx_c < 1.6 * bond_len or ry_c < 1.6 * bond_len:
+            return False
+        _, full_boxes = _compute_node_placements(rx_c, ry_c)
+
+        # 1) Pairwise compact node spacing (>= 26-30 pt clear gap)
+        for i in range(n_cyc):
+            for j in range(i + 1, n_cyc):
+                if _rect_signed_dist(full_boxes[i], full_boxes[j]) < min_node_gap:
+                    return False
+
+        # 2) Center label clearance from both all cycle nodes and the ellipse perimeter
+        if center_lbl_box is not None:
+            for fb in full_boxes:
+                if _rect_signed_dist(fb, center_lbl_box) < center_gap:
+                    return False
+            c_pad = 10.5
+            for cx_c in (center_lbl_box[0] - c_pad, center_lbl_box[2] + c_pad):
+                for cy_c in (center_lbl_box[1] - c_pad, center_lbl_box[3] + c_pad):
+                    if (cx_c / rx_c) ** 2 + (cy_c / ry_c) ** 2 > 1.0:
+                        return False
+
+        # 3) Every visible cycle arc clears endpoint + non-adjacent node boxes and has crisp visible length
         for k in range(n_cyc):
             kn = (k + 1) % n_cyc
             a0 = angles_deg[k]
@@ -2254,48 +2783,134 @@ def layout_catalytic_cycle(
             sweep = ((a1 - a0) % 360.0) if clockwise else ((a0 - a1) % 360.0)
             if sweep <= 1e-3:
                 sweep = 360.0 / n_cyc
-            b0_r = node_entries[k]["bbox"]
-            b1_r = node_entries[kn]["bbox"]
-            w0_r, h0_r = b0_r[2] - b0_r[0], b0_r[3] - b0_r[1]
-            w1_r, h1_r = b1_r[2] - b1_r[0], b1_r[3] - b1_r[1]
-            cx0_r, cy0_r = r_req * math.cos(math.radians(a0)), r_req * math.sin(math.radians(a0))
-            cx1_r, cy1_r = r_req * math.cos(math.radians(a1)), r_req * math.sin(math.radians(a1))
-            ccw0, cw0 = _ray_box_exit_angles(cx0_r, cy0_r, w0_r, h0_r, r_req, clearance=arc_clearance)
-            ccw1, cw1 = _ray_box_exit_angles(cx1_r, cy1_r, w1_r, h1_r, r_req, clearance=arc_clearance)
-            pad_a0 = cw0 if clockwise else ccw0
-            pad_a1 = ccw1 if clockwise else cw1
-            if pad_a0 + pad_a1 + min_sweep_gap > sweep:
-                all_ok = False
+            ccw0, cw0 = _ellipse_box_exit_angles(full_boxes[k], a0, rx_c, ry_c, clearance=arc_clearance)
+            ccw1, cw1 = _ellipse_box_exit_angles(full_boxes[kn], a1, rx_c, ry_c, clearance=arc_clearance)
+            pad0 = cw0 if clockwise else ccw0
+            pad1 = ccw1 if clockwise else cw1
+            if pad0 + pad1 + min_sweep_gap > sweep:
+                return False
+            if clockwise:
+                s_d = a0 + pad0
+                e_d = a0 + sweep - pad1
+            else:
+                s_d = a0 - pad0
+                e_d = a0 - sweep + pad1
+
+            n_seg = 10
+            pts_arc = [
+                (
+                    rx_c * math.cos(math.radians(s_d + (e_d - s_d) * (m / float(n_seg)))),
+                    ry_c * math.sin(math.radians(s_d + (e_d - s_d) * (m / float(n_seg)))),
+                )
+                for m in range(n_seg + 1)
+            ]
+            vis_len = sum(math.hypot(pts_arc[m + 1][0] - pts_arc[m][0], pts_arc[m + 1][1] - pts_arc[m][1]) for m in range(n_seg))
+            min_len = (34.0 if step_has_io_or_lbl[k] else 26.0) if is_clean_arc else (44.0 if step_has_io_or_lbl[k] else 34.0)
+            if vis_len < min_len:
+                return False
+
+            # Ensure visible arc never clips any node box (especially non-adjacent wide nodes)
+            for j_node in range(n_cyc):
+                req_d = 7.0 if j_node not in (k, kn) else 5.0
+                for m in range(n_seg):
+                    if _seg_to_rect_signed_dist(pts_arc[m], pts_arc[m + 1], full_boxes[j_node]) < req_d:
+                        return False
+        return True
+
+    def _solve_min_rx(aspect_ratio: float, rx_hi: float) -> float:
+        lo = 1.8 * bond_len
+        hi = max(rx_hi, lo + 10.0)
+        while not _is_compact_cycle_feasible(hi, hi * aspect_ratio) and hi < 36.0 * bond_len:
+            hi *= 1.25
+        for _ in range(18):
+            mid = 0.5 * (lo + hi)
+            if _is_compact_cycle_feasible(mid, mid * aspect_ratio):
+                hi = mid
+            else:
+                lo = mid
+        return hi + 2.0
+
+    # Determine tightest compact (rx, ry): honor explicit rx_bl/ry_bl/radius_bl if specified
+    exp_rx = float(scene_spec.get("rx_bl", 0.0)) * bond_len
+    exp_ry = float(scene_spec.get("ry_bl", 0.0)) * bond_len
+    exp_r = float(scene_spec.get("radius_bl", 0.0)) * bond_len
+    if exp_rx > 1e-3 and exp_ry > 1e-3:
+        rx, ry = exp_rx, exp_ry
+        for _ in range(30):
+            if _is_compact_cycle_feasible(rx, ry):
                 break
-        if all_ok:
-            break
-        r_req += 0.35 * bond_len
+            rx += 0.30 * bond_len
+            ry += 0.30 * bond_len * (exp_ry / exp_rx)
+    elif exp_r > 1e-3:
+        rx = ry = exp_r
+        for _ in range(30):
+            if _is_compact_cycle_feasible(rx, ry):
+                break
+            rx += 0.30 * bond_len
+            ry = rx
+    else:
+        r_circ = _solve_min_rx(1.0, 14.0 * bond_len)
+        rx, ry = r_circ, r_circ
+        allow_ellipse = is_clean_arc or bool(scene_spec.get("elliptical", False))
+        if allow_ellipse and (r_circ >= 85.0 or bool(scene_spec.get("elliptical", False))):
+            best_area = r_circ * r_circ
+            best_pair: Optional[Tuple[float, float]] = None
+            for aspect in (0.68, 0.72, 0.76, 0.80, 0.85, 0.90):
+                rx_e = _solve_min_rx(aspect, r_circ * 1.15)
+                ry_e = rx_e * aspect
+                area_e = rx_e * ry_e
+                if area_e < best_area:
+                    best_area = area_e
+                    best_pair = (rx_e, ry_e)
+            if best_pair is not None:
+                rx_e, ry_e = best_pair
+                force_ell = bool(scene_spec.get("elliptical", False))
+                if force_ell or ((rx_e - ry_e) >= 12.0 and (rx_e * ry_e) <= 0.88 * (r_circ * r_circ)):
+                    rx, ry = rx_e, ry_e
+
+    node_centers, _ = _compute_node_placements(rx, ry)
 
     mol_centers: Dict[int, Tuple[float, float]] = {}
     node_bboxes: List[Tuple[float, float, float, float]] = []
-    titles = list(scene_spec.get("titles", []))
+    node_vis_rects: List[Tuple[float, float, float, float]] = []
 
     for k, ne in enumerate(node_entries):
-        ang = math.radians(angles_deg[k])
-        cx_m = r_req * math.cos(ang)
-        cy_m = r_req * math.sin(ang)
+        cx_m, cy_m = node_centers[k]
         b = ne["bbox"]
         if ne["kind"] == "mol":
             m_idx = ne["mol_idx"]
             asms[m_idx].translate(cx_m - 0.5 * (b[0] + b[2]), cy_m - 0.5 * (b[1] + b[3]))
             mol_centers[m_idx] = (cx_m, cy_m)
             nb = asms[m_idx].bbox(pad=0.15 * bond_len)
-            node_bboxes.append(nb)
+            vb_now = _mol_visual_bbox(asms[m_idx], 0.0, label_size)
+            full_nb = (
+                min(nb[0], vb_now[0]),
+                min(nb[1], vb_now[1]),
+                max(nb[2], vb_now[2]),
+                max(nb[3], vb_now[3]),
+            )
             if m_idx < len(titles) and titles[m_idx]:
+                ty_m = full_nb[3] + 0.98 * label_size
+                tx_m = 0.5 * (nb[0] + nb[2])
                 captions.append({
                     "text": str(titles[m_idx]),
-                    "x": 0.5 * (nb[0] + nb[2]),
-                    "y": nb[3] + 1.05 * label_size,
+                    "x": tx_m,
+                    "y": ty_m,
                     "justification": "Center",
                     "color_idx": 3,
                     "face": 1,
-                    "size": max(11.5, label_size - 1.0),
+                    "size": title_sz_node,
                 })
+                sp_tm = parse_rich_text(str(titles[m_idx]), default_size=title_sz_node, default_face=1, style=style)
+                trb_m = _caption_effective_bbox(sp_tm, tx_m, ty_m, "Center", title_sz_node)
+                full_nb = (
+                    min(full_nb[0], trb_m[0]),
+                    min(full_nb[1], trb_m[1]),
+                    max(full_nb[2], trb_m[2]),
+                    max(full_nb[3], trb_m[3]),
+                )
+            node_bboxes.append(full_nb)
+            node_vis_rects.append(full_nb)
         else:
             sp_d = ne["spec"]
             tsz = float(sp_d.get("size", label_size + 0.5))
@@ -2305,6 +2920,7 @@ def layout_catalytic_cycle(
             bh = b[3] - b[1]
             bx0, by0, bx1, by1 = cx_m - 0.5 * bw, cy_m - 0.5 * bh, cx_m + 0.5 * bw, cy_m + 0.5 * bh
             node_bboxes.append((bx0, by0, bx1, by1))
+            node_vis_rects.append((bx0, by0, bx1, by1))
             if sp_d.get("box"):
                 if sp_d.get("bg_color") and not is_clean_arc:
                     frames.append({
@@ -2346,22 +2962,22 @@ def layout_catalytic_cycle(
                     "size": max(10.5, label_size - 2.0),
                 })
 
-    steps = list(scene_spec.get("steps", []))
-    tangential_io_list = list(scene_spec.get("tangential_io", []))
+    tangential_io_list = list(raw_io_list)
     arc_spans: List[Tuple[float, float, float, float]] = []
+    pending_step_labels: List[Dict[str, Any]] = []
+    placed_mol_indices: List[int] = [ne["mol_idx"] for ne in node_entries if ne["kind"] == "mol"]
 
+    # Emit main cycle arcs on exact (rx, ry)
     for k in range(n_cyc):
         b0 = node_bboxes[k]
         b1 = node_bboxes[(k + 1) % n_cyc]
-        c0 = (0.5 * (b0[0] + b0[2]), 0.5 * (b0[1] + b0[3]))
-        c1 = (0.5 * (b1[0] + b1[2]), 0.5 * (b1[1] + b1[3]))
         a0 = angles_deg[k]
         a1 = angles_deg[(k + 1) % n_cyc]
         step_spec = steps[k] if k < len(steps) else {}
         acol = _resolve_col(step_spec.get("color", "fg"), style, default=3)
 
-        ccw0, cw0 = _ray_box_exit_angles(c0[0], c0[1], b0[2] - b0[0], b0[3] - b0[1], r_req, clearance=arc_clearance)
-        ccw1, cw1 = _ray_box_exit_angles(c1[0], c1[1], b1[2] - b1[0], b1[3] - b1[1], r_req, clearance=arc_clearance)
+        ccw0, cw0 = _ellipse_box_exit_angles(b0, a0, rx, ry, clearance=arc_clearance)
+        ccw1, cw1 = _ellipse_box_exit_angles(b1, a1, rx, ry, clearance=arc_clearance)
 
         if clockwise:
             sweep = (a1 - a0) % 360.0
@@ -2381,14 +2997,14 @@ def layout_catalytic_cycle(
             mid_deg = 0.5 * (s_deg + e_deg)
 
         arc_spans.append((s_deg, e_deg, mid_deg, sweep))
-        tail = (r_req * math.cos(math.radians(s_deg)), r_req * math.sin(math.radians(s_deg)))
-        head = (r_req * math.cos(math.radians(e_deg)), r_req * math.sin(math.radians(e_deg)))
+        tail = (rx * math.cos(math.radians(s_deg)), ry * math.sin(math.radians(s_deg)))
+        head = (rx * math.cos(math.radians(e_deg)), ry * math.sin(math.radians(e_deg)))
         arrows.append({
             "tail": tail,
             "head": head,
             "center": (0.0, 0.0),
-            "major_end": (r_req, 0.0),
-            "minor_end": (0.0, r_req),
+            "major_end": (rx, 0.0),
+            "minor_end": (0.0, ry),
             "angular_size": round(ang_size, 2),
             "color_idx": acol,
             "head_type": "Full",
@@ -2397,21 +3013,27 @@ def layout_catalytic_cycle(
             "head_size": int(step_spec.get("head_size", 950)),
         })
 
-        lbl = step_spec.get("label") or step_spec.get("reagent")
-        if lbl:
-            mid_r = math.radians(mid_deg)
-            lbl_r = r_req + float(step_spec.get("label_offset_bl", 0.9)) * bond_len
-            lx = lbl_r * math.cos(mid_r)
-            ly = lbl_r * math.sin(mid_r) + 0.32 * label_size
-            cs = math.cos(mid_r)
-            just = "Left" if cs > 0.35 else ("Right" if cs < -0.35 else "Center")
-            captions.append({
-                "text": str(lbl),
-                "x": lx,
-                "y": ly,
-                "justification": just,
-                "color_idx": _resolve_col(step_spec.get("label_color", "fg"), style, default=3),
-                "size": float(step_spec.get("label_size", max(11.5, label_size - 1.5))),
+        lbl_primary = step_spec.get("label") or step_spec.get("reagent") or step_spec.get("above")
+        lbl_secondary = step_spec.get("below") or (step_spec.get("condition") if not step_spec.get("label") else None)
+        if lbl_primary:
+            pending_step_labels.append({
+                "step": k,
+                "mid_deg": mid_deg,
+                "s_deg": s_deg,
+                "e_deg": e_deg,
+                "text": str(lbl_primary),
+                "spec": step_spec,
+                "secondary": False,
+            })
+        if lbl_secondary:
+            pending_step_labels.append({
+                "step": k,
+                "mid_deg": mid_deg,
+                "s_deg": s_deg,
+                "e_deg": e_deg,
+                "text": str(lbl_secondary),
+                "spec": step_spec,
+                "secondary": True,
             })
 
         # Support inline step tangential substrate_in / product_out specs
@@ -2427,86 +3049,327 @@ def layout_catalytic_cycle(
                     "offset_bl": step_spec.get(f"{io_dir}_offset_bl"),
                 })
 
-    # Render tangential substrate_in / product_out curved arrows
-    cw_sgn = 1.0 if clockwise else -1.0
-    r_io = r_req + 0.18 * bond_len
+    # Literature-standard branch arrows (grouped by step):
+    # - `in` ONLY: smooth headless concave arc (~52 deg) physically merging tangentially into main cycle arc
+    # - `out` ONLY: smooth forward-outward arc (~48 deg) physically departing tangentially from main arc with 1 arrowhead
+    # - Simultaneous `in` + `out`: ONE single shallow grazing kissing-arc (~68 deg) outside midpoint with 1 arrowhead
+    branch_lw = default_lw if is_clean_arc else 1.45
+    step_io_kinds: Dict[int, set] = {}
+    step_branch_meta: Dict[int, Dict[str, Any]] = {}
+    pending_io_mols: List[Dict[str, Any]] = []
+    pending_io_labels: List[Dict[str, Any]] = []
+
+    step_in_map: Dict[int, List[Dict[str, Any]]] = {}
+    step_out_map: Dict[int, List[Dict[str, Any]]] = {}
     for io_sp in tangential_io_list:
         sk = int(io_sp.get("step", 0))
         if not (0 <= sk < len(arc_spans)):
             continue
-        _, _, mid_deg, _ = arc_spans[sk]
-        io_kind = str(io_sp.get("kind", "in")).lower()
-        io_col = _resolve_col(io_sp.get("color", "fg"), style, default=3)
-        kiss_deg = mid_deg + (-5.0 if io_kind == "in" else +5.0) * cw_sgn
-        kiss_r = math.radians(kiss_deg)
-        r_hat = (math.cos(kiss_r), math.sin(kiss_r))
-        # Forward tangent along cycle direction
-        t_hat = (-math.sin(kiss_r) * cw_sgn, math.cos(kiss_r) * cw_sgn)
-        kiss_pt = (r_io * r_hat[0], r_io * r_hat[1])
-        ext_rad = float(io_sp.get("offset_bl") or (1.65 if is_clean_arc else 2.2)) * bond_len
-        ext_tan = (1.35 if is_clean_arc else 1.75) * bond_len
-        if io_kind == "in":
-            ext_pt = (kiss_pt[0] + r_hat[0] * ext_rad - t_hat[0] * ext_tan, kiss_pt[1] + r_hat[1] * ext_rad - t_hat[1] * ext_tan)
-            p_tail, p_head = ext_pt, kiss_pt
-            curv_io = -0.26 * cw_sgn
+        if str(io_sp.get("kind", "in")).lower() == "in":
+            step_in_map.setdefault(sk, []).append(io_sp)
         else:
-            ext_pt = (kiss_pt[0] + r_hat[0] * ext_rad + t_hat[0] * ext_tan, kiss_pt[1] + r_hat[1] * ext_rad + t_hat[1] * ext_tan)
-            p_tail, p_head = kiss_pt, ext_pt
-            curv_io = -0.26 * cw_sgn
+            step_out_map.setdefault(sk, []).append(io_sp)
 
-        arr_io, apex_io, out_io = build_curved_arrow_spec(
-            p_tail, p_head, curvature=curv_io, color_idx=io_col, line_width=default_lw if is_clean_arc else 1.45, head_size=880
-        )
-        arrows.append(arr_io)
+    def _branch_arc_clears_nodes(arr_cand: Dict[str, Any], skip_tail: int = 0, skip_head: int = 0) -> float:
+        segs_c, _ = _sample_arrow_segments(arr_cand, n_pts=20)
+        # Keep only shaft segments excluding exact touch end on main cycle arc
+        n_shaft = min(20, len(segs_c))
+        test_segs = segs_c[skip_tail:max(skip_tail + 1, n_shaft - skip_head)] + segs_c[n_shaft:]
+        min_d = 1e9
+        for nr in node_vis_rects:
+            for p1, p2 in test_segs:
+                d = _seg_to_rect_signed_dist(p1, p2, nr)
+                if d < min_d:
+                    min_d = d
+        return min_d
 
-        io_mol = io_sp.get("mol")
-        if io_mol is not None and 0 <= int(io_mol) < len(asms):
-            mi_io = int(io_mol)
-            bm = asms[mi_io].bbox(pad=0.25 * bond_len)
-            half_ext = 0.5 * (abs((bm[2] - bm[0]) * r_hat[0]) + abs((bm[3] - bm[1]) * r_hat[1])) + 0.45 * bond_len
-            mc_io = (ext_pt[0] + r_hat[0] * half_ext, ext_pt[1] + r_hat[1] * half_ext)
-            asms[mi_io].translate(mc_io[0] - 0.5 * (bm[0] + bm[2]), mc_io[1] - 0.5 * (bm[1] + bm[3]))
-            nb_io = asms[mi_io].bbox(pad=0.15 * bond_len)
-            if mi_io < len(titles) and titles[mi_io]:
-                captions.append({
-                    "text": str(titles[mi_io]),
-                    "x": 0.5 * (nb_io[0] + nb_io[2]),
-                    "y": nb_io[3] + 1.05 * label_size,
-                    "justification": "Center",
-                    "color_idx": io_col,
-                    "face": 1,
-                    "size": max(11.0, label_size - 1.5),
+    for sk in sorted(set(step_in_map.keys()) | set(step_out_map.keys())):
+        s_deg, e_deg, mid_deg, _ = arc_spans[sk]
+        ins = step_in_map.get(sk, [])
+        outs = step_out_map.get(sk, [])
+        n_pairs = min(len(ins), len(outs))
+
+        # 1) Paired simultaneous `in` + `out`: ONE single shallow grazing kissing-arc
+        for pi in range(n_pairs):
+            in_sp = ins[pi]
+            out_sp = outs[pi]
+            io_col = _resolve_col(out_sp.get("color", in_sp.get("color", "fg")), style, default=3)
+            both_mols = (in_sp.get("mol") is not None) and (out_sp.get("mol") is not None)
+            any_mol = (in_sp.get("mol") is not None) or (out_sp.get("mol") is not None)
+            off_raw = in_sp.get("offset_bl") or out_sp.get("offset_bl")
+            base_rg = float(off_raw) * bond_len if off_raw else ((2.75 if both_mols else (2.40 if any_mol else 2.15)) * bond_len)
+
+            best_tuple = None
+            best_clr = -1e9
+            for k_gap, alpha_d, r_mul in (
+                (3.0, 34.0, 1.0),
+                (3.5, 31.0, 0.90),
+                (4.5, 29.0, 0.82),
+                (6.0, 27.0, 0.76),
+                (3.5, 32.0, 1.12),
+                (7.5, 25.0, 0.70),
+            ):
+                t_m = mid_deg
+                p_mid, t_hat, n_hat = _ellipse_frame(t_m, rx, ry, cw_sgn)
+                k_pt = (p_mid[0] + k_gap * n_hat[0], p_mid[1] + k_gap * n_hat[1])
+                rg = base_rg * r_mul
+                ar = math.radians(alpha_d)
+                ca, sa = math.cos(ar), math.sin(ar)
+                c_g = (k_pt[0] + rg * n_hat[0], k_pt[1] + rg * n_hat[1])
+                s_pt = (
+                    k_pt[0] + rg * (1.0 - ca) * n_hat[0] - rg * sa * t_hat[0],
+                    k_pt[1] + rg * (1.0 - ca) * n_hat[1] - rg * sa * t_hat[1],
+                )
+                e_pt = (
+                    k_pt[0] + rg * (1.0 - ca) * n_hat[0] + rg * sa * t_hat[0],
+                    k_pt[1] + rg * (1.0 - ca) * n_hat[1] + rg * sa * t_hat[1],
+                )
+                arr_c = _make_circular_arc_spec(
+                    s_pt, e_pt, c_g, rg, 2.0 * alpha_d,
+                    color_idx=io_col, line_width=branch_lw, head_type="Full", head_size=880,
+                )
+                clr = _branch_arc_clears_nodes(arr_c)
+                if clr > best_clr:
+                    best_clr = clr
+                    in_dir = (-ca * t_hat[0] + sa * n_hat[0], -ca * t_hat[1] + sa * n_hat[1])
+                    out_dir = (ca * t_hat[0] + sa * n_hat[0], ca * t_hat[1] + sa * n_hat[1])
+                    best_tuple = (arr_c, s_pt, e_pt, k_pt, t_hat, n_hat, in_dir, out_dir)
+                if clr >= 11.0:
+                    break
+
+            assert best_tuple is not None
+            arr_io, s_pt, e_pt, k_pt, t_hat, n_hat, in_dir, out_dir = best_tuple
+            arrows.append(arr_io)
+            step_io_kinds.setdefault(sk, set()).update({"in", "out"})
+            step_branch_meta[sk] = {"mode": "pair", "kiss_pt": k_pt, "n_hat": n_hat, "t_hat": t_hat}
+
+            if in_sp.get("mol") is not None:
+                pending_io_mols.append({
+                    "step": sk, "io_sp": in_sp, "io_kind": "in", "io_col": _resolve_col(in_sp.get("color", "fg"), style, default=3),
+                    "ext_pt": s_pt, "end_dir": in_dir, "n_hat": n_hat, "t_hat": t_hat,
+                })
+            if out_sp.get("mol") is not None:
+                pending_io_mols.append({
+                    "step": sk, "io_sp": out_sp, "io_kind": "out", "io_col": _resolve_col(out_sp.get("color", "fg"), style, default=3),
+                    "ext_pt": e_pt, "end_dir": out_dir, "n_hat": n_hat, "t_hat": t_hat,
+                })
+            if in_sp.get("label"):
+                pending_io_labels.append({
+                    "io_sp": in_sp, "io_kind": "in", "io_col": _resolve_col(in_sp.get("color", "fg"), style, default=3),
+                    "io_mol": in_sp.get("mol"), "arr_io": arr_io, "apex_io": k_pt, "out_io": n_hat,
+                    "p_tail": s_pt, "p_head": e_pt, "ext_pt": s_pt, "end_dir": in_dir, "n_hat": n_hat, "t_hat": t_hat,
+                    "is_pair": True,
+                })
+            if out_sp.get("label"):
+                pending_io_labels.append({
+                    "io_sp": out_sp, "io_kind": "out", "io_col": _resolve_col(out_sp.get("color", "fg"), style, default=3),
+                    "io_mol": out_sp.get("mol"), "arr_io": arr_io, "apex_io": k_pt, "out_io": n_hat,
+                    "p_tail": s_pt, "p_head": e_pt, "ext_pt": e_pt, "end_dir": out_dir, "n_hat": n_hat, "t_hat": t_hat,
+                    "is_pair": True,
                 })
 
-        if io_sp.get("label"):
-            if io_mol is not None:
-                lbl_side = str(io_sp.get("label_side", "out")).lower()
-                out_dot = out_io[0] * r_hat[0] + out_io[1] * r_hat[1]
-                use_convex = (out_dot < 0.0) if lbl_side == "in" else (out_dot >= 0.0)
-                if use_convex:
-                    side_dir = out_io
-                    anchor_io = apex_io
-                    off_io = float(io_sp.get("label_offset_bl", 0.45)) * bond_len
-                else:
-                    side_dir = (-out_io[0], -out_io[1])
-                    anchor_io = (0.5 * (p_tail[0] + p_head[0]), 0.5 * (p_tail[1] + p_head[1]))
-                    off_io = float(io_sp.get("label_offset_bl", 0.50)) * bond_len
-                lx_io = anchor_io[0] + side_dir[0] * off_io + float(io_sp.get("label_dx_bl", 0.0)) * bond_len
-                ly_io = anchor_io[1] + side_dir[1] * off_io + float(io_sp.get("label_dy_bl", 0.0)) * bond_len + 0.32 * label_size
-                just_io = "Left" if side_dir[0] > 0.25 else ("Right" if side_dir[0] < -0.25 else "Center")
-            else:
-                lx_io = ext_pt[0] + r_hat[0] * 0.35 * bond_len + float(io_sp.get("label_dx_bl", 0.0)) * bond_len
-                ly_io = ext_pt[1] + r_hat[1] * 0.35 * bond_len + float(io_sp.get("label_dy_bl", 0.0)) * bond_len + 0.35 * label_size
-                just_io = "Left" if r_hat[0] > 0.30 else ("Right" if r_hat[0] < -0.30 else "Center")
-            captions.append({
-                "text": str(io_sp["label"]),
-                "x": lx_io,
-                "y": ly_io,
-                "justification": just_io,
-                "color_idx": io_col,
-                "face": 1,
-                "size": max(11.0, label_size - 1.5),
-            })
+        # 2) Unpaired `in` ONLY: smooth HEADLESS concave arc merging tangentially into main cycle arc
+        for in_sp in ins[n_pairs:]:
+            io_col = _resolve_col(in_sp.get("color", "fg"), style, default=3)
+            has_m = in_sp.get("mol") is not None
+            base_rb = float(in_sp.get("offset_bl") or (2.05 if has_m else 1.70)) * bond_len
+            best_tuple = None
+            best_clr = -1e9
+            in_tries = (
+                (0.45, 52.0, 1.0),
+                (0.52, 52.0, 0.92),
+                (0.58, 56.0, 0.85),
+                (0.64, 58.0, 0.78),
+                (0.52, 54.0, 1.12),
+                (0.66, 62.0, 0.72),
+            )
+            for frac_m, phi_d, r_mul in in_tries:
+                t_m = s_deg + frac_m * (e_deg - s_deg)
+                m_pt, t_hat, n_hat = _ellipse_frame(t_m, rx, ry, cw_sgn)
+                rb = base_rb * r_mul
+                pr = math.radians(phi_d)
+                cp, sp_v = math.cos(pr), math.sin(pr)
+                c_b = (m_pt[0] + rb * n_hat[0], m_pt[1] + rb * n_hat[1])
+                s_pt = (
+                    m_pt[0] + rb * (1.0 - cp) * n_hat[0] - rb * sp_v * t_hat[0],
+                    m_pt[1] + rb * (1.0 - cp) * n_hat[1] - rb * sp_v * t_hat[1],
+                )
+                arr_c = _make_circular_arc_spec(
+                    s_pt, m_pt, c_b, rb, phi_d,
+                    color_idx=io_col, line_width=branch_lw, head_type="", head_size=0,
+                )
+                clr = _branch_arc_clears_nodes(arr_c, skip_head=2)
+                if clr > best_clr:
+                    best_clr = clr
+                    end_dir = (-cp * t_hat[0] + sp_v * n_hat[0], -cp * t_hat[1] + sp_v * n_hat[1])
+                    hm = 0.5 * pr
+                    apex_p = (
+                        m_pt[0] + rb * (1.0 - math.cos(hm)) * n_hat[0] - rb * math.sin(hm) * t_hat[0],
+                        m_pt[1] + rb * (1.0 - math.cos(hm)) * n_hat[1] - rb * math.sin(hm) * t_hat[1],
+                    )
+                    best_tuple = (arr_c, s_pt, m_pt, apex_p, t_hat, n_hat, end_dir)
+                if clr >= 10.5:
+                    break
+
+            assert best_tuple is not None
+            arr_io, s_pt, m_pt, apex_p, t_hat, n_hat, end_dir = best_tuple
+            arrows.append(arr_io)
+            step_io_kinds.setdefault(sk, set()).add("in")
+            step_branch_meta.setdefault(sk, {"mode": "in", "merge_pt": m_pt, "n_hat": n_hat, "t_hat": t_hat})
+
+            if has_m:
+                pending_io_mols.append({
+                    "step": sk, "io_sp": in_sp, "io_kind": "in", "io_col": io_col,
+                    "ext_pt": s_pt, "end_dir": end_dir, "n_hat": n_hat, "t_hat": t_hat,
+                })
+            if in_sp.get("label"):
+                pending_io_labels.append({
+                    "io_sp": in_sp, "io_kind": "in", "io_col": io_col,
+                    "io_mol": in_sp.get("mol"), "arr_io": arr_io, "apex_io": apex_p, "out_io": n_hat,
+                    "p_tail": s_pt, "p_head": m_pt, "ext_pt": s_pt, "end_dir": end_dir, "n_hat": n_hat, "t_hat": t_hat,
+                    "is_pair": False,
+                })
+
+        # 3) Unpaired `out` ONLY: smooth forward-outward tangential departure (~48-54 deg) with 1 arrowhead
+        for out_sp in outs[n_pairs:]:
+            io_col = _resolve_col(out_sp.get("color", "fg"), style, default=3)
+            has_m = out_sp.get("mol") is not None
+            base_rb = float(out_sp.get("offset_bl") or (2.00 if has_m else 1.70)) * bond_len
+            best_tuple = None
+            best_clr = -1e9
+            out_tries = (
+                (0.46 if has_m else 0.54, 50.0 if has_m else 48.0, 1.0),
+                (0.42, 50.0, 0.92),
+                (0.38, 52.0, 0.85),
+                (0.34, 54.0, 0.78),
+                (0.48, 52.0, 1.12),
+                (0.32, 55.0, 0.72),
+            )
+            for frac_m, phi_d, r_mul in out_tries:
+                t_m = s_deg + frac_m * (e_deg - s_deg)
+                m_pt, t_hat, n_hat = _ellipse_frame(t_m, rx, ry, cw_sgn)
+                rb = base_rb * r_mul
+                pr = math.radians(phi_d)
+                cp, sp_v = math.cos(pr), math.sin(pr)
+                c_b = (m_pt[0] + rb * n_hat[0], m_pt[1] + rb * n_hat[1])
+                e_pt = (
+                    m_pt[0] + rb * (1.0 - cp) * n_hat[0] + rb * sp_v * t_hat[0],
+                    m_pt[1] + rb * (1.0 - cp) * n_hat[1] + rb * sp_v * t_hat[1],
+                )
+                arr_c = _make_circular_arc_spec(
+                    m_pt, e_pt, c_b, rb, phi_d,
+                    color_idx=io_col, line_width=branch_lw, head_type="Full", head_size=880,
+                )
+                clr = _branch_arc_clears_nodes(arr_c, skip_tail=2)
+                if clr > best_clr:
+                    best_clr = clr
+                    end_dir = (cp * t_hat[0] + sp_v * n_hat[0], cp * t_hat[1] + sp_v * n_hat[1])
+                    hm = 0.5 * pr
+                    apex_p = (
+                        m_pt[0] + rb * (1.0 - math.cos(hm)) * n_hat[0] + rb * math.sin(hm) * t_hat[0],
+                        m_pt[1] + rb * (1.0 - math.cos(hm)) * n_hat[1] + rb * math.sin(hm) * t_hat[1],
+                    )
+                    best_tuple = (arr_c, m_pt, e_pt, apex_p, t_hat, n_hat, end_dir)
+                if clr >= 10.5:
+                    break
+
+            assert best_tuple is not None
+            arr_io, m_pt, e_pt, apex_p, t_hat, n_hat, end_dir = best_tuple
+            arrows.append(arr_io)
+            step_io_kinds.setdefault(sk, set()).add("out")
+            step_branch_meta.setdefault(sk, {"mode": "out", "merge_pt": m_pt, "n_hat": n_hat, "t_hat": t_hat})
+
+            if has_m:
+                pending_io_mols.append({
+                    "step": sk, "io_sp": out_sp, "io_kind": "out", "io_col": io_col,
+                    "ext_pt": e_pt, "end_dir": end_dir, "n_hat": n_hat, "t_hat": t_hat,
+                })
+            if out_sp.get("label"):
+                pending_io_labels.append({
+                    "io_sp": out_sp, "io_kind": "out", "io_col": io_col,
+                    "io_mol": out_sp.get("mol"), "arr_io": arr_io, "apex_io": apex_p, "out_io": n_hat,
+                    "p_tail": m_pt, "p_head": e_pt, "ext_pt": e_pt, "end_dir": end_dir, "n_hat": n_hat, "t_hat": t_hat,
+                    "is_pair": False,
+                })
+
+    # Place entering/leaving molecules snugly right beside their branch arrow ends (11-16 pt target gap)
+    if pending_io_mols:
+        pre_arrow_polys = [_sample_arrow_segments(arr, n_pts=28) for arr in arrows]
+        occupied_mol_rects = list(node_vis_rects)
+        title_sz_io = max(11.0, label_size - 1.5)
+        steps_with_labels = {int(st["step"]) for st in pending_step_labels}
+        for im in pending_io_mols:
+            mi_io = int(im["io_sp"]["mol"])
+            if not (0 <= mi_io < len(asms)):
+                continue
+            bm = asms[mi_io].bbox(pad=0.15 * bond_len)
+            vbm = _mol_visual_bbox(asms[mi_io], 0.0, label_size)
+            cx0 = 0.5 * (bm[0] + bm[2])
+            cy0 = 0.5 * (bm[1] + bm[3])
+            rel_vis = (
+                min(bm[0], vbm[0]) - cx0,
+                min(bm[1], vbm[1]) - cy0,
+                max(bm[2], vbm[2]) - cx0,
+                max(bm[3], vbm[3]) - cy0,
+            )
+            rel_full = rel_vis
+            if mi_io < len(titles) and titles[mi_io]:
+                sp_ti = parse_rich_text(str(titles[mi_io]), default_size=title_sz_io, default_face=1, style=style)
+                ty_i = rel_vis[3] + 0.98 * label_size
+                t_rb_i = _caption_effective_bbox(sp_ti, 0.0, ty_i, "Center", title_sz_io)
+                rel_full = (
+                    min(rel_full[0], t_rb_i[0]),
+                    min(rel_full[1], t_rb_i[1]),
+                    max(rel_full[2], t_rb_i[2]),
+                    max(rel_full[3], t_rb_i[3]),
+                )
+            avoid_t = 0.0
+            if int(im.get("step", -1)) in steps_with_labels:
+                avoid_t = -1.0 if im["io_kind"] == "out" else +1.0
+            mc_x, mc_y = _place_snug_io_mol(
+                rel_vis,
+                rel_full,
+                im["ext_pt"],
+                im["end_dir"],
+                im["n_hat"],
+                im["t_hat"],
+                occupied_mol_rects,
+                pre_arrow_polys,
+                req_node_clr=13.0,
+                req_arrow_clr=8.5,
+                avoid_tan_sgn=avoid_t,
+            )
+            asms[mi_io].translate(mc_x - cx0, mc_y - cy0)
+            placed_mol_indices.append(mi_io)
+            nb_io = asms[mi_io].bbox(pad=0.15 * bond_len)
+            vb_io = _mol_visual_bbox(asms[mi_io], 0.0, label_size)
+            occ_box = (
+                min(nb_io[0], vb_io[0]),
+                min(nb_io[1], vb_io[1]),
+                max(nb_io[2], vb_io[2]),
+                max(nb_io[3], vb_io[3]),
+            )
+            if mi_io < len(titles) and titles[mi_io]:
+                ty_fin = occ_box[3] + 0.98 * label_size
+                tx_fin = 0.5 * (nb_io[0] + nb_io[2])
+                captions.append({
+                    "text": str(titles[mi_io]),
+                    "x": tx_fin,
+                    "y": ty_fin,
+                    "justification": "Center",
+                    "color_idx": im["io_col"],
+                    "face": 1,
+                    "size": title_sz_io,
+                })
+                sp_ti = parse_rich_text(str(titles[mi_io]), default_size=title_sz_io, default_face=1, style=style)
+                trb_f = _caption_effective_bbox(sp_ti, tx_fin, ty_fin, "Center", title_sz_io)
+                occ_box = (
+                    min(occ_box[0], trb_f[0]),
+                    min(occ_box[1], trb_f[1]),
+                    max(occ_box[2], trb_f[2]),
+                    max(occ_box[3], trb_f[3]),
+                )
+            occupied_mol_rects.append(occ_box)
 
     # Optional center caption inside catalytic ring (e.g. "Cu(I)/Cu(II)" or "Au(I) Cycle")
     if scene_spec.get("center_label"):
@@ -2547,13 +3410,15 @@ def layout_catalytic_cycle(
                 center_to[0] - 0.5 * (b_to[0] + b_to[2]),
                 center_to[1] - 0.5 * (b_to[1] + b_to[3]),
             )
+            placed_mol_indices.append(to_i)
             h_pt = (center_to[0] - ux * enter_dist, center_to[1] - uy * enter_dist)
             if to_i < len(titles) and titles[to_i]:
                 nb_t = asms[to_i].bbox(pad=0.15 * bond_len)
+                vb_t = _mol_visual_bbox(asms[to_i], 0.0, label_size)
                 captions.append({
                     "text": str(titles[to_i]),
                     "x": 0.5 * (nb_t[0] + nb_t[2]),
-                    "y": nb_t[3] + 1.05 * label_size,
+                    "y": max(nb_t[3], vb_t[3]) + 0.98 * label_size,
                     "justification": "Center",
                     "color_idx": _resolve_col(sb.get("color", "muted_gray"), style, default=11),
                     "face": 1,
@@ -2581,7 +3446,6 @@ def layout_catalytic_cycle(
             l_sz = max(11.0, label_size - 1.8)
             sp_sb = parse_rich_text(str(sb["label"]), default_size=l_sz, style=style)
             _, lh_sb = estimate_spans_width_height(sp_sb, default_size=l_sz)
-            # Default: place label cleanly ABOVE nearly-horizontal arrows so it avoids molecule titles below
             px_perp, py_perp = (-uy, ux)
             want_below = str(sb.get("label_side", "above")).lower() == "below"
             if (want_below and py_perp < 0) or ((not want_below) and py_perp > 0):
@@ -2598,5 +3462,251 @@ def layout_catalytic_cycle(
                 "color_idx": sb_col,
                 "size": l_sz,
             })
+
+    # Place tangential I/O labels & step labels with guaranteed clearance >= max(0.38 BL, 9.6 pt) from all
+    # main cycle arcs, tangential branch arrows + arrowheads, intermediate molecules, and sibling captions.
+    if pending_io_labels or pending_step_labels:
+        arrow_polys = [_sample_arrow_segments(arr, n_pts=36) for arr in arrows]
+        mol_rects: List[Tuple[float, float, float, float]] = []
+        seen_mi: set = set()
+        for mi in placed_mol_indices:
+            if mi not in seen_mi and 0 <= mi < len(asms):
+                seen_mi.add(mi)
+                mol_rects.append(_mol_visual_bbox(asms[mi], 0.0, label_size))
+        for k_ne, ne in enumerate(node_entries):
+            if ne["kind"] != "mol" and k_ne < len(node_bboxes):
+                mol_rects.append(node_bboxes[k_ne])
+        for fr in frames:
+            if fr.get("kind") == "rect":
+                mol_rects.append((float(fr["x0"]), float(fr["y0"]), float(fr["x1"]), float(fr["y1"])))
+
+        cap_rects: List[Tuple[float, float, float, float]] = []
+        for cap in captions:
+            csz = float(cap.get("size", label_size))
+            cfc = int(cap.get("face", 0))
+            ccol = int(cap.get("color_idx", 3))
+            csp = parse_rich_text(cap["text"], default_color_idx=ccol, default_size=csz, default_face=cfc, style=style)
+            cap_rects.append(_caption_effective_bbox(csp, float(cap["x"]), float(cap["y"]), cap.get("justification", "Center"), csz))
+
+        req_arrow_clr = max(10.5, 0.42 * bond_len)
+        req_mol_clr = max(6.5, 0.27 * bond_len)
+        req_cap_clr = max(5.0, 0.20 * bond_len)
+
+        def _just_from_dx(dx_v: float, thresh: float = 0.28) -> str:
+            return "Left" if dx_v > thresh else ("Right" if dx_v < -thresh else "Center")
+
+        # 1) Place tangential I/O labels cleanly around their branch arrow tip or arc flank
+        for io_item in pending_io_labels:
+            io_sp = io_item["io_sp"]
+            io_kind = io_item["io_kind"]
+            io_col = io_item["io_col"]
+            io_mol = io_item["io_mol"]
+            apex_io = io_item["apex_io"]
+            p_tail = io_item["p_tail"]
+            p_head = io_item["p_head"]
+            ext_pt = io_item["ext_pt"]
+            e_dir = io_item["end_dir"]
+            n_hat = io_item["n_hat"]
+            t_hat_io = io_item["t_hat"]
+            is_pair_io = bool(io_item.get("is_pair", False))
+
+            txt_io = str(io_sp["label"])
+            sz_io = float(io_sp.get("label_size", max(11.0, label_size - 1.5)))
+            fc_io = int(io_sp.get("label_face", 1))
+            sp_io = parse_rich_text(txt_io, default_color_idx=io_col, default_size=sz_io, default_face=fc_io, style=style)
+            _, th_io = estimate_spans_width_height(sp_io, default_size=sz_io)
+            dx_user = float(io_sp.get("label_dx_bl", 0.0)) * bond_len
+            dy_user = float(io_sp.get("label_dy_bl", 0.0)) * bond_len
+
+            def _y_io_center(bcy: float) -> float:
+                return bcy + 0.72 * sz_io - 0.5 * th_io
+
+            io_cands: List[Tuple[float, float, str, float]] = []
+            if io_mol is not None:
+                # Label annotating a branch arrow that also carries a full structure -> place cleanly beside arc flank
+                cdx, cdy = p_head[0] - p_tail[0], p_head[1] - p_tail[1]
+                clen = math.hypot(cdx, cdy) or 1.0
+                ch_u = (cdx / clen, cdy / clen)
+                perp_a = (-ch_u[1], ch_u[0])
+                if perp_a[0] * n_hat[0] + perp_a[1] * n_hat[1] < 0.0:
+                    perp_a = (-perp_a[0], -perp_a[1])
+                lbl_side = str(io_sp.get("label_side", "out")).lower()
+                side_dir = (-perp_a[0], -perp_a[1]) if lbl_side == "in" else perp_a
+                anchor_io = apex_io
+                for s_sgn, s_bias in ((1.0, 0.0), (-1.0, 8.0)):
+                    sd = (side_dir[0] * s_sgn, side_dir[1] * s_sgn)
+                    pref_j = _just_from_dx(sd[0], 0.25)
+                    for off_bl in (0.55, 0.78, 1.05, 1.35, 1.75, 2.25, 2.85, 3.55):
+                        for along_bl in (0.0, -0.45, 0.45, -0.90, 0.90):
+                            ax = anchor_io[0] + sd[0] * off_bl * bond_len + ch_u[0] * along_bl * bond_len + dx_user
+                            ay = anchor_io[1] + sd[1] * off_bl * bond_len + ch_u[1] * along_bl * bond_len + dy_user
+                            for just_c in ("Center", "Left", "Right"):
+                                jb = 0.0 if just_c == pref_j else 4.0
+                                io_cands.append((ax, _y_io_center(ay), just_c, s_bias + jb + abs(along_bl) * 3.0))
+                ref_io = anchor_io
+            else:
+                # Text-only entering/leaving label -> place snugly at the free end along e_dir
+                bl_dx, bl_dy = e_dir[0] + n_hat[0], e_dir[1] + n_hat[1]
+                bl_ln = math.hypot(bl_dx, bl_dy) or 1.0
+                b_dir = (bl_dx / bl_ln, bl_dy / bl_ln)
+                want_t_sgn = -1.0 if io_kind == "in" else +1.0
+                for dir_v, d_bias in ((e_dir, 0.0), (b_dir, 2.0), (n_hat, 4.5)):
+                    pref_j = _just_from_dx(dir_v[0], 0.26)
+                    perp_v = (-dir_v[1], dir_v[0])
+                    for dist_bl in (0.48, 0.65, 0.85, 1.10, 1.40, 1.75, 2.20, 2.80, 3.50):
+                        for p_off in (0.0, -0.35, 0.35, -0.75, 0.75):
+                            ax = ext_pt[0] + dir_v[0] * dist_bl * bond_len + perp_v[0] * p_off * bond_len + dx_user
+                            ay = ext_pt[1] + dir_v[1] * dist_bl * bond_len + perp_v[1] * p_off * bond_len + dy_user
+                            pair_pen = 0.0
+                            if is_pair_io:
+                                proj_t = (ax - apex_io[0]) * t_hat_io[0] + (ay - apex_io[1]) * t_hat_io[1]
+                                if proj_t * want_t_sgn < 2.0:
+                                    pair_pen = 55.0
+                            for just_c in ("Center", "Left", "Right"):
+                                jb = 0.0 if just_c == pref_j else 4.0
+                                io_cands.append((ax, _y_io_center(ay), just_c, d_bias + jb + abs(p_off) * 4.0 + pair_pen))
+                ref_io = ext_pt
+
+            fx, fy, fjust, frb = _pick_clear_cycle_caption(
+                sp_io,
+                sz_io,
+                io_cands,
+                ref_io,
+                arrow_polys,
+                mol_rects,
+                cap_rects,
+                req_arrow_clr=req_arrow_clr,
+                req_mol_clr=req_mol_clr,
+                req_cap_clr=req_cap_clr,
+            )
+            captions.append({
+                "text": txt_io,
+                "x": fx,
+                "y": fy,
+                "justification": fjust,
+                "color_idx": io_col,
+                "face": fc_io,
+                "size": sz_io,
+            })
+            cap_rects.append(frb)
+
+        # 2) Place step labels with guaranteed clearance from main cycle arcs + tangential branch curves
+        for st_item in pending_step_labels:
+            sk = st_item["step"]
+            mid_deg = st_item["mid_deg"]
+            step_spec = st_item["spec"]
+            txt_st = st_item["text"]
+            is_sec = bool(st_item["secondary"])
+
+            st_col = _resolve_col(step_spec.get("label_color", "fg"), style, default=3)
+            st_sz = float(step_spec.get("label_size", max(11.5, label_size - 1.5)))
+            st_fc = int(step_spec.get("label_face", 0))
+            sp_st = parse_rich_text(txt_st, default_color_idx=st_col, default_size=st_sz, default_face=st_fc, style=style)
+            _, th_st = estimate_spans_width_height(sp_st, default_size=st_sz)
+
+            arc_mid_pt, t_hat, n_hat = _ellipse_frame(mid_deg, rx, ry, cw_sgn)
+            io_kinds = step_io_kinds.get(sk, set())
+            has_in = "in" in io_kinds
+            has_out = "out" in io_kinds
+            br_meta = step_branch_meta.get(sk, {})
+
+            def _y_st_center(bcy: float) -> float:
+                return bcy + 0.72 * st_sz - 0.5 * th_st
+
+            nom_off_bl = float(step_spec.get("label_offset_bl", 0.85))
+            nom_just = "Left" if n_hat[0] > 0.32 else ("Right" if n_hat[0] < -0.32 else "Center")
+            nom_x = arc_mid_pt[0] + nom_off_bl * bond_len * n_hat[0]
+            nom_y = _y_st_center(arc_mid_pt[1] + nom_off_bl * bond_len * n_hat[1])
+
+            if (not has_in) and (not has_out) and (not is_sec):
+                nom_rb = _caption_effective_bbox(sp_st, nom_x, nom_y, nom_just, st_sz)
+                d_arr_n = 1e9
+                for segs, abox in arrow_polys:
+                    if _rect_signed_dist(nom_rb, abox) >= req_arrow_clr and d_arr_n >= req_arrow_clr:
+                        continue
+                    for p1, p2 in segs:
+                        d_arr_n = min(d_arr_n, _seg_to_rect_signed_dist(p1, p2, nom_rb))
+                d_mol_n = min((_rect_signed_dist(nom_rb, mr) for mr in mol_rects), default=1e9)
+                d_cap_n = min((_rect_signed_dist(nom_rb, cr) for cr in cap_rects), default=1e9)
+                if d_arr_n >= req_arrow_clr and d_mol_n >= req_mol_clr and d_cap_n >= req_cap_clr:
+                    captions.append({
+                        "text": txt_st,
+                        "x": nom_x,
+                        "y": nom_y,
+                        "justification": nom_just,
+                        "color_idx": st_col,
+                        "size": st_sz,
+                    })
+                    cap_rects.append(nom_rb)
+                    continue
+
+            if has_out and not has_in:
+                pref_tan = -1.0
+            elif has_in and not has_out:
+                pref_tan = +1.0
+            else:
+                pref_tan = 0.0
+
+            base_anchor = br_meta.get("kiss_pt", arc_mid_pt) if (has_in and has_out) else arc_mid_pt
+            st_cands: List[Tuple[float, float, str, float]] = [(nom_x, nom_y, nom_just, 0.0)]
+            dr_list = (0.65, 0.88, 1.15, 1.45, 1.80, 2.20, 2.70, 3.30, 4.00, 4.80)
+            dt_list = (0.0, 0.35, -0.35, 0.70, -0.70, 1.10, -1.10, 1.55, -1.55, 2.05, -2.05, 2.65, -2.65, 3.30, -3.30)
+            for dr_bl in dr_list:
+                for dt_bl in dt_list:
+                    if dt_bl == 0.0:
+                        side_bias = 0.0 if pref_tan == 0.0 else 2.5
+                    elif pref_tan != 0.0 and (dt_bl * pref_tan > 0.0):
+                        side_bias = 0.0
+                    elif pref_tan != 0.0:
+                        side_bias = 14.0
+                    else:
+                        side_bias = 2.0
+                    ax = base_anchor[0] + dr_bl * bond_len * n_hat[0] + dt_bl * bond_len * t_hat[0]
+                    ay = base_anchor[1] + dr_bl * bond_len * n_hat[1] + dt_bl * bond_len * t_hat[1]
+                    if pref_tan != 0.0 and (dt_bl * pref_tan > 0.0) and abs(t_hat[0]) > 0.35:
+                        pref_j = _just_from_dx(pref_tan * t_hat[0], 0.25)
+                    else:
+                        odx = ax - arc_mid_pt[0]
+                        ody = ay - arc_mid_pt[1]
+                        oln = math.hypot(odx, ody) or 1.0
+                        pref_j = _just_from_dx(odx / oln, 0.30)
+                    for just_c in ("Center", "Left", "Right"):
+                        jb = 0.0 if just_c == pref_j else 4.0
+                        st_cands.append((ax, _y_st_center(ay), just_c, side_bias + jb))
+
+            # Angularly shifted candidates following true elliptical perimeter
+            for da_deg in (-26.0, -19.0, -13.0, -7.0, 7.0, 13.0, 19.0, 26.0):
+                tan_sgn = 1.0 if (da_deg * cw_sgn > 0.0) else -1.0
+                side_bias = 0.0 if (pref_tan == 0.0 or tan_sgn == pref_tan) else 14.0
+                p_a, _, n_a = _ellipse_frame(mid_deg + da_deg, rx, ry, cw_sgn)
+                pref_j = _just_from_dx(n_a[0], 0.30)
+                for dr_bl in (0.75, 1.05, 1.40, 1.85, 2.35, 2.95, 3.65):
+                    ax = p_a[0] + dr_bl * bond_len * n_a[0]
+                    ay = p_a[1] + dr_bl * bond_len * n_a[1]
+                    for just_c in ("Center", "Left", "Right"):
+                        jb = 0.0 if just_c == pref_j else 4.0
+                        st_cands.append((ax, _y_st_center(ay), just_c, side_bias + jb))
+
+            fx, fy, fjust, frb = _pick_clear_cycle_caption(
+                sp_st,
+                st_sz,
+                st_cands,
+                base_anchor,
+                arrow_polys,
+                mol_rects,
+                cap_rects,
+                req_arrow_clr=req_arrow_clr,
+                req_mol_clr=req_mol_clr,
+                req_cap_clr=req_cap_clr,
+            )
+            captions.append({
+                "text": txt_st,
+                "x": fx,
+                "y": fy,
+                "justification": fjust,
+                "color_idx": st_col,
+                "size": st_sz,
+            })
+            cap_rects.append(frb)
 
     return {"arrows": arrows, "captions": captions, "frames": frames, "dividers": dividers}

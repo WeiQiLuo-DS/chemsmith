@@ -4,6 +4,22 @@ All notable changes to **ChemSmith** are documented in this file.
 
 ## [Unreleased]
 
+## [0.3.5] - 2026-12-12
+
+### Changed
+- **Strictly Vertical `C1` Axial Shaft & Universal `C2` Down-Left (`118°`) Lock (`scaffolds/pyranose_chair.py`, `layout/energy.py`, `layout/mol_assembler.py`)**:
+  - Locked pyranose axial `C1` bonds strictly vertical (`dx = 0`, `lock_angle=True` in peripheral energy relaxation, permitting vertical elongation only) across bulky `C-Naphthyl` ketosides, `TCAI`, `ABz`, and standard `α`-glycosides so `C1` never tilts sideways.
+  - Locked `4C1` and `4H3` `C2` equatorial-DOWN substituents strictly onto the down-left lobe (`118°`, `strict_x_sign=-1`, auto-flipping `OBn` to `BnO` on the left) across `exo-glycal`, `(Z)-CF3-exo-glycal`, `3°` anomeric radicals, `4H3` oxocarbeniums, `4°` hemiketals, and `β`-glycosides, while directing anchored `-O-R` chains outward along the down-left bond clear of `C1` / `C1-H`.
+- **True `^4H_3` / `^3H_4` Oxocarbenium Half-Chair Geometry & Explicit `anomeric_h` Option (`scaffolds/templates.py`, `scaffolds/pyranose_chair.py`, `layout/mol_assembler.py`)**:
+  - Updated `_OXO_HALF_CHAIR_4H3_COORDS` / `_OXO_HALF_CHAIR_3H4_COORDS` and half-chair equatorial priors so `^4H_3` keeps `C3` strictly below `C2` (`y_C3 > y_C2`) with textbook `C3` equatorial UP (`-165°`), `C4` equatorial DOWN (`+165°`), `C2` pseudo-equatorial DOWN (`+118°`), and `C2` pseudo-axial UP (`-90°`).
+  - Added `orientations.<match_id>.anomeric_h: true` (alongside `highlights` `semantic: "anomeric_h"`) to attach explicit `C1-H` onto locked pyranoses/furanoses prior to external stitching and energy relaxation so substituents such as `2-O-diazoacetate` relax cleanly clear of `C1-H`.
+- **Reaction Row Sugar Centerline & Shared Title Baseline Alignment (`layout/scene_layout.py`)**:
+  - Aligned ringed reaction schemes along the primary pyranose/furanose ring centerline (matching the reaction arrow shaft) and unified title/subtitle vertical baselines across multi-molecule reaction rows and scope grids.
+- **Compact Elliptical Catalytic Cycles, Literature-Grade Branch Arrows & Guaranteed Caption Clearance (`layout/scene_primitives.py`, `canvas/vector_doc.py`, `io/cdxml_writer.py`, `render/svg_renderer.py`)**:
+  - Upgraded `catalytic_cycle` to compact circular/elliptical rings (`VArc` `rx`/`ry` elliptical arc support in SVG & CDXML) with snug entering/leaving molecule placement.
+  - Replaced generic stubs with literature-grade branch arrows: smooth **headless** concave entering arcs merging tangentially into the main cycle arc (`in` only), smooth forward-outward tangential departure arcs with 1 arrowhead (`out` only), and **one single shallow kissing-arc** with 1 arrowhead for simultaneous `in` + `out` steps.
+  - Added geometric signed-distance placement (`_pick_clear_cycle_caption`) enforcing `>= 8.8 pt` clearance between every cycle/branch caption and all sampled cycle arcs, arrowheads, molecules, and sibling captions.
+
 ## [0.3.4] - 2026-12-12
 
 ### Changed

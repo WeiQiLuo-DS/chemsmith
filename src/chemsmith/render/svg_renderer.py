@@ -206,15 +206,18 @@ def render_svg_text(vdoc: VectorDoc) -> str:
             arc_geom = compute_circular_arc_draw(item)
             dash_a = f' stroke-dasharray="{item.dash[0]:.1f},{item.dash[1]:.1f}"' if item.dash else ""
             if arc_geom is not None:
+                rx_a = arc_geom.get("rx", arc_geom["r"])
+                ry_a = arc_geom.get("ry", arc_geom["r"])
                 d_arc = (
                     f'M {arc_geom["tx"]:.2f} {arc_geom["ty"]:.2f} '
-                    f'A {arc_geom["r"]:.2f} {arc_geom["r"]:.2f} 0 '
+                    f'A {rx_a:.2f} {ry_a:.2f} 0 '
                     f'{arc_geom["large_arc"]} {arc_geom["sweep_flag"]} '
                     f'{arc_geom["x_trim"]:.2f} {arc_geom["y_trim"]:.2f}'
                 )
+                lcap = "butt" if item.head_style else "round"
                 parts.append(
                     f'<path d="{d_arc}" fill="none" stroke="{escape(item.stroke)}" '
-                    f'stroke-width="{item.width:.2f}" stroke-linecap="butt"{dash_a}/>'
+                    f'stroke-width="{item.width:.2f}" stroke-linecap="{lcap}"{dash_a}/>'
                 )
                 if item.head_style:
                     p_prev = arc_geom["tan_prev"]

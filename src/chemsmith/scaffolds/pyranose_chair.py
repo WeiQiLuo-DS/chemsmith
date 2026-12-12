@@ -195,28 +195,42 @@ def derive_chair_exo_priors(
         sgn_xf = -1.0 if is_xflip else 1.0
         if oxocarbenium:
             if not is_1c4:
-                # Canonical 4H3 half-chair (D-series): C4 UP-left, C3 DOWN-left, C5-O5=C1-C2 coplanar.
-                # Keep C3 equatorial (UP) and C4 equatorial (DOWN) cleanly LEFT (never straight down),
-                # C2 pseudo-equatorial (DOWN) cleanly DOWN-RIGHT (+60 deg), and C2 pseudo-axial (UP)
-                # long enough to clear rear C5-O5 and O5+ without label overlap.
-                if role == "C3":
-                    eq_deg = sgn_xf * 172.0
+                # Textbook 4H3 half-chair (D-series): C4 UP-flap, C3 LOWEST DOWN-flap (strictly below C2),
+                # C5-O5+=C1-C2 slanted coplanar plane. Match canonical 4C1 substituent directions:
+                # C5 eq UP (-118 deg), C4 eq DOWN (+165 deg), C3 eq UP (-165 deg),
+                # C2 pseudo-eq DOWN (+118 deg, BnO on left), C2 pseudo-ax UP (-90 deg straight UP).
+                if role == "C5":
+                    eq_deg = sgn_xf * -118.0
                 elif role == "C4":
-                    eq_deg = sgn_xf * 174.0
+                    eq_deg = sgn_xf * 165.0
+                elif role == "C3":
+                    eq_deg = sgn_xf * -165.0
                 elif role == "C2":
-                    eq_deg = sgn_xf * 60.0
-                    ax_deg = sgn_xf * -94.0
+                    eq_deg = sgn_xf * 118.0
+                    ax_deg = sgn_xf * -90.0
             else:
-                # Symmetric 3H4 half-chair (L-series mirror): C3 UP = axial UP, C3 DOWN = equatorial,
-                # C4 equatorial (UP) cleanly LEFT (-172 deg), C5 equatorial (DOWN) cleanly LEFT (-170 deg).
+                # Symmetric 3H4 half-chair (L-series mirror): C3 UP-flap, C4 DOWN-flap, C5-O5+=C1-C2 coplanar.
+                # C4 eq UP (-165 deg), C5 eq DOWN (-165 deg), C2 eq UP (-18 deg), C3 eq DOWN (+118 deg).
                 if role == "C4":
-                    eq_deg = sgn_xf * -172.0
+                    eq_deg = sgn_xf * -165.0
                 elif role == "C5":
-                    eq_deg = sgn_xf * -170.0
+                    eq_deg = sgn_xf * -165.0
+                elif role == "C2":
+                    eq_deg = sgn_xf * -18.0
+                elif role == "C3":
+                    eq_deg = sgn_xf * 118.0
             if min(_adiff_deg(eq_deg, ext1), _adiff_deg(eq_deg, ext2)) < 16.0:
-                eq_deg = sgn_xf * (172.0 if (not is_1c4) else -172.0)
+                eq_deg = sgn_xf * (-165.0 if (not is_1c4) else -165.0)
+
+        # Map screen-up vs screen-down to true chemical "up" vs "down"
+        ax_is_chem_up = ax_screen_down if is_xflip else (not ax_screen_down)
+
         min_ext_ax = min(_adiff_deg(ax_deg, ext1), _adiff_deg(ax_deg, ext2))
-        if min_ext_ax > 60.0:
+        if (not is_1c4) and role == "C2" and ax_is_chem_up:
+            # Universal carbohydrate convention on 4C1 & 4H3: lock C2 equatorial-DOWN strictly DOWN-LEFT
+            # (BnO on the left side, never flipping down-right toward C1 axial / radical / anomeric-H).
+            eq_lobes = (-118.0, -126.0, -110.0) if is_xflip else (118.0, 126.0, 110.0)
+        elif min_ext_ax > 60.0:
             # Reflected alternative equatorial lobe across vertical axis (for avoiding anomeric/neighboring axial crowding)
             alt_deg = (118.0 if eq_deg > 0 else -118.0) if abs(eq_deg) < 90.0 else (75.0 if eq_deg > 0 else -75.0)
             eq_lobes = (round(eq_deg, 1), alt_deg)
@@ -226,13 +240,11 @@ def derive_chair_exo_priors(
         # Crossing axial bonds get slightly longer base length so they emerge cleanly past crossed ring edge (and clear O5)
         is_cross_ax = (min_ext_ax > 60.0)
         if oxocarbenium and (not is_1c4) and role == "C2":
-            # In 4H3, C2 drops to y=+0.634 (1.15 BL below rear C5-O5), so C2 axial-UP needs 1.70 BL to clear C5-O5 & O5+
-            ax_len = 1.70
+            # In 4H3, C2 axial-UP crosses rear C5-O5 (dy=0.87 BL) and rises to 1.65 BL to cleanly clear O5+ and C5-C6
+            ax_len = 1.65
         else:
             ax_len = 1.27 if is_cross_ax else 1.00
 
-        # Map screen-up vs screen-down to true chemical "up" vs "down"
-        ax_is_chem_up = ax_screen_down if is_xflip else (not ax_screen_down)
         if ax_is_chem_up:
             out[role] = {
                 "up": ((ax_deg,), ax_len, True),
@@ -1012,61 +1024,8 @@ class PyranoseChairPlugin:
                 sp2_ring_atoms.add(ru)
                 sp2_ring_atoms.add(rv)
 
-        # Detect bulky C1 axial ring/aryl substituent paired with same-face C2 equatorial substituent
-        # (e.g. quaternary C1 alpha-naphthyl ketoside + C2-OBn) to proactively relieve C2-label vs C1-axial pinch.
-        c1_bulky_axial_nb: Optional[str] = None
-        c2_same_face_eq_for_bulky_c1 = False
-        if (not is_endo_glycal) and (not is_oxocarbenium) and c1 not in sp2_ring_atoms and c2 not in sp2_ring_atoms:
-            c1_nbs_pre = [nb for nb in ir.neighbor_ids(c1) if nb not in ring_ids and b_ord_map.get((c1, nb), 1.0) < 2.0]
-            c2_nbs_pre = [nb for nb in ir.neighbor_ids(c2) if nb not in ring_ids and b_ord_map.get((c2, nb), 1.0) < 2.0]
-            c12_shared_acetal = any(
-                (set(ir.neighbor_ids(oa)) & set(ir.neighbor_ids(ob))) - ring_ids
-                for oa in c1_nbs_pre
-                for ob in c2_nbs_pre
-            )
-            if (not c12_shared_acetal) and len(c2_nbs_pre) == 1:
-                c1_ax_face_up = bool(lobes_table["C1"]["up"][2])  # True on 1C4, False on 4C1
-                c2_eq_face_up = not bool(lobes_table["C2"]["up"][2])  # matches c1_ax_face_up
-                c2_nb0 = c2_nbs_pre[0]
-                if exo_up_map.get(c2_nb0, not c2_eq_face_up) == c2_eq_face_up:
-                    for c1_nb in c1_nbs_pre:
-                        if exo_up_map.get(c1_nb, not c1_ax_face_up) != c1_ax_face_up:
-                            continue
-                        # Check whether c1_nb is a ring atom (e.g. aryl/naphthyl) or bulky (>= 5 heavy atoms on quat C1)
-                        seen_b: Set[str] = {c1_nb}
-                        q_b = [c1_nb]
-                        in_sub_ring = False
-                        while q_b and len(seen_b) < 12:
-                            cur_b = q_b.pop()
-                            for nx_b in ir.neighbor_ids(cur_b):
-                                if nx_b == c1 or nx_b in ring_ids:
-                                    continue
-                                if nx_b == c1_nb and cur_b != c1_nb:
-                                    in_sub_ring = True
-                                if nx_b not in seen_b:
-                                    seen_b.add(nx_b)
-                                    q_b.append(nx_b)
-                        # Direct cycle check at c1_nb (ring substituent directly bonded to C1)
-                        c1_nb_ext = [nx for nx in ir.neighbor_ids(c1_nb) if nx != c1 and nx not in ring_ids]
-                        if len(c1_nb_ext) >= 2 and not in_sub_ring:
-                            # BFS from c1_nb_ext[0] avoiding c1_nb to see if it reaches c1_nb_ext[1]
-                            vis_r: Set[str] = {c1_nb_ext[0]}
-                            q_r = [c1_nb_ext[0]]
-                            while q_r and len(vis_r) < 16:
-                                cr_r = q_r.pop()
-                                if cr_r in c1_nb_ext[1:]:
-                                    in_sub_ring = True
-                                    break
-                                for nx_r in ir.neighbor_ids(cr_r):
-                                    if nx_r not in (c1, c1_nb) and nx_r not in ring_ids and nx_r not in vis_r:
-                                        vis_r.add(nx_r)
-                                        q_r.append(nx_r)
-                        if in_sub_ring or (len(c1_nbs_pre) >= 2 and len(seen_b) >= 5):
-                            c1_bulky_axial_nb = c1_nb
-                            c2_same_face_eq_for_bulky_c1 = True
-                            break
-
         # Place exocyclic anchor stubs on C1..C5 directly from analytical 3D projection priors
+        # (C1 axial stays strictly vertical dx=0; C2 equatorial on 4C1/4H3 starts strictly DOWN-LEFT).
         for role in ("C1", "C2", "C3", "C4", "C5"):
             cid = amap[role]
             cxy = coords[cid]
@@ -1187,13 +1146,6 @@ class PyranoseChairPlugin:
                 face_key = "up" if is_up else "down"
                 lobe_degs, len_bl, is_ax = lobes_table[role][face_key]
                 ang_deg = lobe_degs[0]
-                if c2_same_face_eq_for_bulky_c1:
-                    if role == "C1" and nb == c1_bulky_axial_nb and is_ax and abs(abs(ang_deg) - 90.0) < 1.0:
-                        # Gently deflect bulky C1 axial aryl/ring 8 deg right away from C2 equatorial label
-                        ang_deg = 82.0 if ang_deg > 0 else -82.0
-                    elif role == "C2" and (not is_ax) and len(lobe_degs) >= 2:
-                        # Start C2 equatorial substituent on its left-leaning lobe clear of C1 axial shaft
-                        ang_deg = lobe_degs[1]
                 disp_exo = ""
                 set_bond_style_explicit = False
                 is_up_site: Optional[bool] = is_up
@@ -1970,6 +1922,27 @@ class PyranoseChairPlugin:
                                 )
                             )
 
+        extra_display_h: Dict[str, Dict[str, Any]] = {}
+        if options.get("anomeric_h") and c1 not in sp2_ring_atoms:
+            c1_exo_nbs = [nb for nb in ir.neighbor_ids(c1) if nb not in ring_ids]
+            c1_rad = int(ir.atom_by_id(c1).radical or 0)
+            if len(c1_exo_nbs) == 1 and c1_rad == 0 and b_ord_map.get((c1, c1_exo_nbs[0]), 1.0) < 2.0:
+                nb_exo = c1_exo_nbs[0]
+                is_exo_up = (
+                    bool(exo_up_map[nb_exo])
+                    if nb_exo in exo_up_map
+                    else (coords[nb_exo][1] < coords[c1][1] if not is_xflip else coords[nb_exo][1] > coords[c1][1])
+                )
+                h_face = "down" if is_exo_up else "up"
+                h_ang_deg = lobes_table["C1"][h_face][0][0]
+                h_uv = _unit_vec(h_ang_deg)
+                h_id = f"__h_anom_{c1}"
+                coords[h_id] = (
+                    coords[c1][0] + 0.90 * bond_len * h_uv[0],
+                    coords[c1][1] + 0.90 * bond_len * h_uv[1],
+                )
+                extra_display_h[h_id] = {"parent": c1, "display": ""}
+
         return LockedSubgraph(
             match=match,
             coords=coords,
@@ -1978,6 +1951,7 @@ class PyranoseChairPlugin:
             extra_crossing_pairs=extra_crossing_pairs,
             z_overrides=z_overrides,
             internal_atom_ids=internal_ids,
+            extra_display_h=extra_display_h,
             meta={
                 "conformer": effective_conformer,
                 "view": view,

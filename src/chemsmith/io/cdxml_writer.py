@@ -650,8 +650,10 @@ def scene_to_cdxml_text(scene: AssembledScene) -> str:
         astyle = arr.get("arrow_style", "Solid")
         ltype = arr.get("line_type", "")
         hsize = int(arr.get("head_size", 1000))
+        is_headless = (not htype) and (not ttype)
         ht_attr = f' ArrowheadHead="{htype}"' if htype else ""
         tt_attr = f' ArrowheadTail="{ttype}"' if ttype else ""
+        head_meta = "" if is_headless else f' ArrowheadType="{astyle}" HeadSize="{hsize}"'
         lt_attr = f' LineType="{ltype}"' if ltype else ""
         lw_v = arr.get("line_width")
         lw_attr = f' LineWidth="{float(lw_v):.2f}"' if lw_v is not None else ""
@@ -679,7 +681,7 @@ def scene_to_cdxml_text(scene: AssembledScene) -> str:
         lines.append(
             f'  <arrow id="{idg.next_id()}" Z="{idg.next_z()}" '
             f'Tail3D="{sx(tx)} {sy(ty)} 0" Head3D="{sx(hx)} {sy(hy)} 0"{curve_attrs}'
-            f'{ht_attr}{tt_attr} ArrowheadType="{astyle}" HeadSize="{hsize}"{sp_attr}{lt_attr}{lw_attr}{nogo_attr} color="{acol}"/>'
+            f'{ht_attr}{tt_attr}{head_meta}{sp_attr}{lt_attr}{lw_attr}{nogo_attr} color="{acol}"/>'
         )
         for sp1, sp2 in slash_lines:
             lines.append(

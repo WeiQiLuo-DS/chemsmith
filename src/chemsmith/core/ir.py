@@ -267,6 +267,7 @@ _ORIENTATION_ENTRY_ALLOWED_KEYS = frozenset({
     "view",
     "conformer",
     "anomeric_bond_style",
+    "anomeric_h",
     "projection",
     "rotate_deg",
     "auto_rotate",
