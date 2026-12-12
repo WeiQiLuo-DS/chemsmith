@@ -1050,11 +1050,11 @@ class FuranoseHaworthPlugin:
         o4, c1, c2, c3, c4 = amap["O4"], amap["C1"], amap["C2"], amap["C3"], amap["C4"]
         ring_ids = {o4, c1, c2, c3, c4}
         rel = {
-            "O4": (0.00, -0.26),
-            "C1": (+1.26, +0.02),
-            "C2": (+0.72, +0.44),
-            "C3": (-0.72, +0.44),
-            "C4": (-1.26, +0.02),
+            "O4": (0.00, -0.18),
+            "C1": (+1.26, +0.04),
+            "C2": (+0.72, +0.46),
+            "C3": (-0.72, +0.46),
+            "C4": (-1.26, +0.04),
         }
         coords: Dict[str, Tuple[float, float]] = {
             amap[r]: (rel[r][0] * bond_len, rel[r][1] * bond_len)
@@ -1073,8 +1073,8 @@ class FuranoseHaworthPlugin:
         internal_ids: Set[str] = set(ring_ids)
         protected_tail_ids: Set[str] = set(ring_ids)
 
-        # Upward-folded cis-2,3-acetonide canopy (O2, O3 cleanly elevated & widened above O4+ so
-        # O3 / O4+ / O2 have >= 0.93 BL separation with zero label crowding)
+        # Upward-folded cis-2,3-acetonide canopy (O2, O3 cleanly elevated 0.80 BL above O4+ so
+        # O3 / O4+ / O2 have ~1.16 BL separation with generous vertical clearance above rear C4-O4+ / C1=O4+)
         c2_nbs = [n for n in ir.neighbor_ids(c2) if n not in ring_ids]
         c3_nbs = [n for n in ir.neighbor_ids(c3) if n not in ring_ids]
         has_up_23 = False
@@ -1084,9 +1084,9 @@ class FuranoseHaworthPlugin:
             if len(common23) == 1:
                 has_up_23 = True
                 ck23 = next(iter(common23))
-                coords[o2] = (+0.82 * bond_len, -0.70 * bond_len)
-                coords[o3] = (-0.82 * bond_len, -0.70 * bond_len)
-                coords[ck23] = (0.00, -1.32 * bond_len)
+                coords[o2] = (+0.84 * bond_len, -0.98 * bond_len)
+                coords[o3] = (-0.84 * bond_len, -0.98 * bond_len)
+                coords[ck23] = (0.00, -1.58 * bond_len)
                 extra_crossings.append(((c2, o2), (o4, c1)))
                 extra_crossings.append(((c3, o3), (o4, c4)))
                 z_overrides[(c2, o2)] = 5

@@ -900,6 +900,14 @@ class PyranoseChairPlugin:
             and st.atoms
             and (st.value in ("R", "S") or st.params.get("parity") in ("CW", "CCW"))
         }
+        unassigned_stereo_atoms: Set[str] = {
+            st.atoms[0]
+            for st in ir.stereo
+            if st.kind == "tetrahedral"
+            and st.atoms
+            and st.atoms[0] not in defined_stereo_atoms
+            and (st.value == "?" or st.source == "unspecified")
+        }
         _DISP_TO_CDXML = {
             "wavy": "Wavy",
             "wedge": "WedgeBegin",
@@ -1003,6 +1011,60 @@ class PyranoseChairPlugin:
             if b_ord_map.get((ru, rv), 1.0) >= 2.0:
                 sp2_ring_atoms.add(ru)
                 sp2_ring_atoms.add(rv)
+
+        # Detect bulky C1 axial ring/aryl substituent paired with same-face C2 equatorial substituent
+        # (e.g. quaternary C1 alpha-naphthyl ketoside + C2-OBn) to proactively relieve C2-label vs C1-axial pinch.
+        c1_bulky_axial_nb: Optional[str] = None
+        c2_same_face_eq_for_bulky_c1 = False
+        if (not is_endo_glycal) and (not is_oxocarbenium) and c1 not in sp2_ring_atoms and c2 not in sp2_ring_atoms:
+            c1_nbs_pre = [nb for nb in ir.neighbor_ids(c1) if nb not in ring_ids and b_ord_map.get((c1, nb), 1.0) < 2.0]
+            c2_nbs_pre = [nb for nb in ir.neighbor_ids(c2) if nb not in ring_ids and b_ord_map.get((c2, nb), 1.0) < 2.0]
+            c12_shared_acetal = any(
+                (set(ir.neighbor_ids(oa)) & set(ir.neighbor_ids(ob))) - ring_ids
+                for oa in c1_nbs_pre
+                for ob in c2_nbs_pre
+            )
+            if (not c12_shared_acetal) and len(c2_nbs_pre) == 1:
+                c1_ax_face_up = bool(lobes_table["C1"]["up"][2])  # True on 1C4, False on 4C1
+                c2_eq_face_up = not bool(lobes_table["C2"]["up"][2])  # matches c1_ax_face_up
+                c2_nb0 = c2_nbs_pre[0]
+                if exo_up_map.get(c2_nb0, not c2_eq_face_up) == c2_eq_face_up:
+                    for c1_nb in c1_nbs_pre:
+                        if exo_up_map.get(c1_nb, not c1_ax_face_up) != c1_ax_face_up:
+                            continue
+                        # Check whether c1_nb is a ring atom (e.g. aryl/naphthyl) or bulky (>= 5 heavy atoms on quat C1)
+                        seen_b: Set[str] = {c1_nb}
+                        q_b = [c1_nb]
+                        in_sub_ring = False
+                        while q_b and len(seen_b) < 12:
+                            cur_b = q_b.pop()
+                            for nx_b in ir.neighbor_ids(cur_b):
+                                if nx_b == c1 or nx_b in ring_ids:
+                                    continue
+                                if nx_b == c1_nb and cur_b != c1_nb:
+                                    in_sub_ring = True
+                                if nx_b not in seen_b:
+                                    seen_b.add(nx_b)
+                                    q_b.append(nx_b)
+                        # Direct cycle check at c1_nb (ring substituent directly bonded to C1)
+                        c1_nb_ext = [nx for nx in ir.neighbor_ids(c1_nb) if nx != c1 and nx not in ring_ids]
+                        if len(c1_nb_ext) >= 2 and not in_sub_ring:
+                            # BFS from c1_nb_ext[0] avoiding c1_nb to see if it reaches c1_nb_ext[1]
+                            vis_r: Set[str] = {c1_nb_ext[0]}
+                            q_r = [c1_nb_ext[0]]
+                            while q_r and len(vis_r) < 16:
+                                cr_r = q_r.pop()
+                                if cr_r in c1_nb_ext[1:]:
+                                    in_sub_ring = True
+                                    break
+                                for nx_r in ir.neighbor_ids(cr_r):
+                                    if nx_r not in (c1, c1_nb) and nx_r not in ring_ids and nx_r not in vis_r:
+                                        vis_r.add(nx_r)
+                                        q_r.append(nx_r)
+                        if in_sub_ring or (len(c1_nbs_pre) >= 2 and len(seen_b) >= 5):
+                            c1_bulky_axial_nb = c1_nb
+                            c2_same_face_eq_for_bulky_c1 = True
+                            break
 
         # Place exocyclic anchor stubs on C1..C5 directly from analytical 3D projection priors
         for role in ("C1", "C2", "C3", "C4", "C5"):
@@ -1125,14 +1187,30 @@ class PyranoseChairPlugin:
                 face_key = "up" if is_up else "down"
                 lobe_degs, len_bl, is_ax = lobes_table[role][face_key]
                 ang_deg = lobe_degs[0]
+                if c2_same_face_eq_for_bulky_c1:
+                    if role == "C1" and nb == c1_bulky_axial_nb and is_ax and abs(abs(ang_deg) - 90.0) < 1.0:
+                        # Gently deflect bulky C1 axial aryl/ring 8 deg right away from C2 equatorial label
+                        ang_deg = 82.0 if ang_deg > 0 else -82.0
+                    elif role == "C2" and (not is_ax) and len(lobe_degs) >= 2:
+                        # Start C2 equatorial substituent on its left-leaning lobe clear of C1 axial shaft
+                        ang_deg = lobe_degs[1]
                 disp_exo = ""
                 set_bond_style_explicit = False
+                is_up_site: Optional[bool] = is_up
                 if b_disp_ir in _DISP_TO_CDXML:
                     disp_exo = _DISP_TO_CDXML[b_disp_ir]
                     set_bond_style_explicit = True
+                is_unassigned_c1 = (
+                    role == "C1"
+                    and (not is_c1_rad)
+                    and (cid in unassigned_stereo_atoms)
+                    and (not b_disp_ir)
+                    and anom_style != "plain"
+                )
                 if (not is_c1_rad) and (not is_1c4) and len(nbs) == 1 and role == "C1" and (
                     b_disp_ir == "wavy"
                     or anom_style == "wavy"
+                    or is_unassigned_c1
                     or (nb not in exo_up_map and not has_stereo_at_c and not b_disp_ir)
                 ):
                     # Bisector between beta-equatorial and alpha-axial (+37.4 deg down-right on 4C1)
@@ -1140,16 +1218,30 @@ class PyranoseChairPlugin:
                     len_bl = 1.0
                     is_ax = False
                     protected_tail_ids.add(nb)
-                    if b_disp_ir == "wavy" or anom_style == "wavy":
+                    if b_disp_ir == "wavy" or anom_style == "wavy" or is_unassigned_c1:
                         disp_exo = "Wavy"
                         set_bond_style_explicit = True
-                elif is_1c4 and len(nbs) == 1 and role == "C1" and (b_disp_ir == "wavy" or anom_style == "wavy"):
+                        is_up_site = None
+                elif is_1c4 and len(nbs) == 1 and role == "C1" and (
+                    b_disp_ir == "wavy" or anom_style == "wavy" or is_unassigned_c1
+                ):
                     disp_exo = "Wavy"
                     set_bond_style_explicit = True
+                    is_up_site = None
                     ang_deg = 0.5 * (lobes_table["C1"]["up"][0][0] + lobes_table["C1"]["down"][0][0])
                     len_bl = 1.0
                     is_ax = False
                     protected_tail_ids.add(nb)
+                elif is_unassigned_c1 and len(nbs) == 2 and not spiro_placed:
+                    # Unassigned quaternary C1 stereocenter: mark heteroatom (or lower-priority) branch Wavy
+                    wavy_quat_nb = sorted(
+                        nbs,
+                        key=lambda nid: (0 if ir.atom_by_id(nid).element in ("O", "N", "S", "F", "Cl", "Br") else 1, nid),
+                    )[0]
+                    if nb == wavy_quat_nb:
+                        disp_exo = "Wavy"
+                        set_bond_style_explicit = True
+                        is_up_site = None
                 elif not is_1c4 and len(nbs) == 1 and role == "C2" and (
                     b_disp_ir == "wavy"
                     or (nb not in exo_up_map and not has_stereo_at_c)
@@ -1162,6 +1254,7 @@ class PyranoseChairPlugin:
                     if b_disp_ir == "wavy":
                         disp_exo = "Wavy"
                         set_bond_style_explicit = True
+                        is_up_site = None
                     elif not b_disp_ir:
                         disp_exo = ""
                 cross_key = None
@@ -1221,7 +1314,7 @@ class PyranoseChairPlugin:
                         sub_xy=sxy,
                         dir_vec=uv,
                         length_bl=len_bl,
-                        is_up=is_up,
+                        is_up=is_up_site,
                         display=disp_exo,
                         z_boost=z_boost,
                         crossing_bond_key=cross_key,

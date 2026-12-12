@@ -4,6 +4,19 @@ All notable changes to **ChemSmith** are documented in this file.
 
 ## [Unreleased]
 
+## [0.3.4] - 2026-12-12
+
+### Changed
+- **Automatic `Wavy` Anomeric Bonds & Unspecified `C=N` `E`/`Z` Gate 1 Tolerance (`scaffolds/pyranose_chair.py`, `gates/identity_gate.py`)**:
+  - Automatically renders unassigned `C1` `α/β` pyranose stereocenters (both `3°` and `4°` anomeric centers) with a textbook `Wavy` bond (`Display="Wavy"`) along the `α/β` bisector when input SMILES omits `@`/`@@` at `C1`.
+  - Upgraded Gate 1 (`identity_gate.py`) so 2D-drawn acyclic double bonds whose `E`/`Z` geometry was intentionally left unspecified in input SMILES (e.g., `C=NO` oximes/imines) verify cleanly without relaxing strict enforcement on any explicitly specified `E`/`Z` double bonds or tetrahedral chiral centers.
+- **Upright `0°` `(1→6)` Disaccharide Bridge & Bulky Axial-`C1` Clearance (`layout/mol_assembler.py`, `layout/energy.py`, `scaffolds/pyranose_chair.py`)**:
+  - Expanded exocyclic `C6-CH2` rotational lobes with `C5-C6-O6` sp3 linearity guards, non-incident atom-to-bridge clearance scoring, and upright-first (`0°`) relief evaluation so `(1→6)` diacetonide disaccharides (`Manf–Galp` `[C@]`/`[C@@]` epimers) clear bulky `3,4-O-isopropylidene` groups with zero bond crossings while keeping `D-Galp` strictly upright (`0°`).
+  - Added proactive steric relief when a bulky axial `C1` aryl/ring substituent pairs with a same-face equatorial `C2` substituent (e.g., `C-Naphthyl` ketosides), gently deflecting the axial `C1` shaft right (`82°`) while opening `C2-OBn` onto its left-leaning lobe.
+- **Elevated `[3.3.0]` `envelope_330` Canopy & General Outward `-CH2-X` Zigzag Preference (`scaffolds/furanose_haworth.py`, `gates/geometry_gate.py`, `layout/mol_assembler.py`)**:
+  - Elevated the upward-folded `cis-2,3-O-isopropylidene` dioxolane canopy in `[3.3.0]` `envelope_330` furanosyl oxocarbeniums so `O2` and `O3` sit `0.80 BL` cleanly above `O4+` (with Gate 2 crossing-bond whitelisting for the rear `O4–C1`/`O4–C4` perspective breaks).
+  - Added outward radial scoring in external-subgraph stitching (`_stitch_external_subgraphs`) and single-atom/multi-atom hinge rotamer relaxation (`_relax_stitched_rotamers`) so exocyclic `-CH2-X` chains (including `C1–CH2–P(=O)Ph2`, terminal-labeled `C1–CH2–P(O)Ph2`, `C1–CH2–CF3`, and `C1–CH2–CO2Me`) extend naturally outward right in an sp3 zigzag instead of hooking backward over `O4`.
+
 ## [0.3.3] - 2026-12-12
 
 ### Added

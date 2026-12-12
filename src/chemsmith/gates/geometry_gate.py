@@ -431,6 +431,8 @@ def _validate_geometry_page(
 
         # Identify Haworth, Chair, and 3/4-membered spiro/fused ring edges to apply canonical perspective & angle checks
         haworth_ring_edges: Set[Tuple[str, str]] = set()
+        haworth_ring_atoms: Set[str] = set()
+        haworth_ring_bond_ids: Set[str] = set()
         chair_c23_up_bonds: Set[Tuple[str, str]] = set()
         chair_ring_edges: Set[Tuple[str, str]] = set()
         chair_bold_edges: Set[Tuple[str, str]] = set()
@@ -509,8 +511,13 @@ def _validate_geometry_page(
             for k in range(5):
                 u, v = cyc[k], cyc[(k + 1) % 5]
                 if any((b["b"] == u and b["e"] == v or b["b"] == v and b["e"] == u) and b["display"] == "Bold" for b in bonds):
+                    haworth_ring_atoms.update(cyc)
                     for j in range(5):
-                        haworth_ring_edges.add(tuple(sorted((cyc[j], cyc[(j + 1) % 5]))))
+                        eh = tuple(sorted((cyc[j], cyc[(j + 1) % 5])))
+                        haworth_ring_edges.add(eh)
+                        bd_h = bmap_pre.get(eh)
+                        if bd_h and bd_h.get("id"):
+                            haworth_ring_bond_ids.add(bd_h["id"])
                     break
 
         # Identify bridged polycycles / cages (any 5/6-ring sharing >= 3 atoms with another 5/6-ring,
@@ -594,6 +601,13 @@ def _validate_geometry_page(
                 pass
             elif ksort in chair_c23_up_bonds and 1.05 <= d_bl <= 1.28:
                 # Whitelisted chair axial-up / C5-down lengthened crossing bond
+                pass
+            elif (
+                bool(bd.get("cb") & haworth_ring_bond_ids)
+                and ((u in haworth_ring_atoms) ^ (v in haworth_ring_atoms))
+                and 1.00 <= d_bl <= 1.55
+            ):
+                # Whitelisted Haworth / [3.3.0] envelope upward perspective bond crossing rear O4-C1/O4-C4
                 pass
             elif bool(bd.get("cb")) and len(adj.get(u, ())) == 1 and len(adj.get(v, ())) == 1:
                 # Exempt CrossingBonds single-bond stubs (e.g. Markush PG stubs) from deviation warnings

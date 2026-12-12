@@ -11,7 +11,7 @@ from typing import Any, Dict, List, Optional, Set, Tuple
 from rdkit import Chem
 from rdkit.Geometry import Point3D
 
-from ..core.ir import ChemIR, _element_z, _perm_parity
+from ..core.ir import ChemIR, _element_z, _perm_parity, ir_to_rdkit
 from ..scaffolds.furanose_haworth import FuranoseHaworthPlugin
 from ..scaffolds.pyranose_chair import PyranoseChairPlugin
 
@@ -564,12 +564,14 @@ def _verify_subgraph(
             stars.update(s)
 
     wavy_nodes: Set[str] = set()
+    popped_star_wavy: Set[str] = set()
     for b in bonds:
         if (b.get("display") or "").lower() == "wavy":
             wavy_nodes.add(b["b"])
             wavy_nodes.add(b["e"])
     for w_id in wavy_nodes:
-        stars.pop(w_id, None)
+        if stars.pop(w_id, None) is not None:
+            popped_star_wavy.add(w_id)
 
     # 2. Construct RDKit Mol with 2D conformer + bond dirs for non-scaffold centers
     rw = Chem.RWMol()
@@ -613,7 +615,8 @@ def _verify_subgraph(
             rw.AddBond(u_i, v_i, bt)
             rb = rw.GetBondBetweenAtoms(u_i, v_i)
             if disp == "wavy":
-                rb.SetBondDir(Chem.BondDir.UNKNOWN)
+                if b["b"] not in popped_star_wavy and b["e"] not in popped_star_wavy:
+                    rb.SetBondDir(Chem.BondDir.UNKNOWN)
             elif b["b"] not in stars and b["e"] not in stars:
                 if disp == "wedgebegin":
                     rb.SetBondDir(Chem.BondDir.BEGINWEDGE)
@@ -696,6 +699,70 @@ def _verify_subgraph(
     expected_ik = expected_ir.identity.get("inchikey", "")
     expected_smi = expected_ir.identity.get("smiles", "")
     ok = (actual_ik == expected_ik) and bool(expected_ik)
+
+    # 2D drawings of acyclic C=N / C=C double bonds always have a concrete geometric bend, so RDKit's
+    # DetectBondStereoChemistry assigns STEREOE/STEREOZ even when input SMILES had NO '/' or '\' on that bond.
+    # If expected_ir left specific double bond(s) unspecified, clear ONLY those mapped unspecified double
+    # bonds' 2D-inferred E/Z while keeping ALL explicitly specified E/Z bonds and ALL tetrahedral centers strict!
+    if (not ok) and expected_ik:
+        try:
+            exp_mol, _ = ir_to_rdkit(expected_ir)
+            Chem.AssignStereochemistry(exp_mol, cleanIt=True, force=True)
+            exp_unspec_dbs = [
+                (b.GetBeginAtomIdx(), b.GetEndAtomIdx())
+                for b in exp_mol.GetBonds()
+                if b.GetBondType() == Chem.BondType.DOUBLE
+                and b.GetStereo() not in (Chem.BondStereo.STEREOE, Chem.BondStereo.STEREOZ)
+            ]
+            exp_spec_db_atoms: Set[int] = {
+                ix
+                for b in exp_mol.GetBonds()
+                if b.GetBondType() == Chem.BondType.DOUBLE
+                and b.GetStereo() in (Chem.BondStereo.STEREOE, Chem.BondStereo.STEREOZ)
+                for ix in (b.GetBeginAtomIdx(), b.GetEndAtomIdx())
+            }
+            act_has_db_stereo = any(
+                b.GetBondType() == Chem.BondType.DOUBLE
+                and b.GetStereo() in (Chem.BondStereo.STEREOE, Chem.BondStereo.STEREOZ)
+                for b in mol_no_h.GetBonds()
+            )
+            if (
+                exp_unspec_dbs
+                and act_has_db_stereo
+                and mol_no_h.GetNumAtoms() == exp_mol.GetNumAtoms()
+                and mol_no_h.GetNumBonds() == exp_mol.GetNumBonds()
+            ):
+                for match_map in mol_no_h.GetSubstructMatches(exp_mol, uniquify=False, maxMatches=64):
+                    cand = Chem.Mol(mol_no_h)
+                    spec_act_atoms = {match_map[ix] for ix in exp_spec_db_atoms}
+                    cleared_any = False
+                    for u_e, v_e in exp_unspec_dbs:
+                        u_a, v_a = match_map[u_e], match_map[v_e]
+                        bd_a = cand.GetBondBetweenAtoms(u_a, v_a)
+                        if bd_a is not None and bd_a.GetStereo() in (Chem.BondStereo.STEREOE, Chem.BondStereo.STEREOZ):
+                            bd_a.SetStereo(Chem.BondStereo.STEREONONE)
+                            for end_ix in (u_a, v_a):
+                                for nb_b in cand.GetAtomWithIdx(end_ix).GetBonds():
+                                    other_ix = nb_b.GetOtherAtomIdx(end_ix)
+                                    if (
+                                        nb_b.GetIdx() != bd_a.GetIdx()
+                                        and other_ix not in spec_act_atoms
+                                        and nb_b.GetBondDir() in (Chem.BondDir.ENDUPRIGHT, Chem.BondDir.ENDDOWNRIGHT)
+                                    ):
+                                        nb_b.SetBondDir(Chem.BondDir.NONE)
+                            cleared_any = True
+                    if not cleared_any:
+                        continue
+                    cand.RemoveAllConformers()
+                    Chem.AssignStereochemistry(cand, cleanIt=True, force=False)
+                    cand_ik = Chem.MolToInchiKey(cand)
+                    if cand_ik == expected_ik:
+                        actual_ik = cand_ik
+                        actual_smi = Chem.MolToSmiles(cand, isomericSmiles=True)
+                        ok = True
+                        break
+        except Exception:
+            pass
 
     errors: List[str] = []
     if not ok:

@@ -23,12 +23,22 @@ def dist_pt(a: Tuple[float, float], b: Tuple[float, float]) -> float:
     return math.hypot(a[0] - b[0], a[1] - b[1])
 
 
+def pt_seg_dist(pt: Tuple[float, float], p1: Tuple[float, float], p2: Tuple[float, float]) -> float:
+    """Return shortest Euclidean distance from point pt to line segment p1-p2."""
+    dx, dy = p2[0] - p1[0], p2[1] - p1[1]
+    l2 = dx * dx + dy * dy
+    if l2 < 1e-12:
+        return math.hypot(pt[0] - p1[0], pt[1] - p1[1])
+    t = max(0.0, min(1.0, ((pt[0] - p1[0]) * dx + (pt[1] - p1[1]) * dy) / l2))
+    return math.hypot(pt[0] - (p1[0] + t * dx), pt[1] - (p1[1] + t * dy))
+
+
 def seg_intersect(
     p1: Tuple[float, float],
     p2: Tuple[float, float],
     p3: Tuple[float, float],
     p4: Tuple[float, float],
-    eps: float = 0.04,
+    eps: float = 0.025,
 ) -> bool:
     x1, y1 = p1
     x2, y2 = p2
@@ -317,9 +327,17 @@ def build_priors_for_locked(
                 raw_degs = ((+30.0 if is_xflip else -30.0),) if not is_1c4 else ((-120.0 if is_xflip else +120.0),)
             else:
                 if not is_1c4:
-                    raw_degs = (180.0, +30.0, +60.0, +150.0) if is_xflip else (180.0, -30.0, -60.0, -150.0)
+                    raw_degs = (
+                        (180.0, +30.0, +60.0, +150.0, +135.0, +105.0)
+                        if is_xflip
+                        else (180.0, -30.0, -60.0, -150.0, -135.0, -105.0)
+                    )
                 else:
-                    raw_degs = (180.0, -120.0, -150.0) if is_xflip else (180.0, +120.0, +150.0)
+                    raw_degs = (
+                        (180.0, -120.0, -150.0, -135.0, -105.0, -60.0)
+                        if is_xflip
+                        else (180.0, +120.0, +150.0, +135.0, +105.0, +60.0)
+                    )
             world_degs = tuple((a + rot_deg) for a in raw_degs)
             priors.append(
                 ExoPrior(
@@ -345,13 +363,19 @@ def build_priors_for_locked(
             wn = math.hypot(*w_dir) or 1.0
             w_u = (w_dir[0] / wn, w_dir[1] / wn)
             if lk.match.plugin_name == "furanose" and site.core_atom_id in corner_ids and site.is_up is not None:
-                base_deg = math.degrees(math.atan2(w_u[1], w_u[0]))
-                sign_f = +1.0 if ((is_left_f and site.dir_vec[1] > 0) or ((not is_left_f) and site.dir_vec[1] < 0)) else -1.0
-                if abs(site.dir_vec[0]) < 0.15:
-                    fan_u = _uvec(base_deg + sign_f * 42.0)
-                    lobes = (w_u, fan_u)
+                loc_deg = math.degrees(math.atan2(site.dir_vec[1], site.dir_vec[0]))
+                if not is_left_f:
+                    if site.dir_vec[1] >= 0:
+                        sec_deg = loc_deg + 42.0 if loc_deg < 55.0 else loc_deg - 42.0
+                    else:
+                        sec_deg = loc_deg - 42.0 if loc_deg > -55.0 else loc_deg + 42.0
                 else:
-                    lobes = (w_u,)
+                    if site.dir_vec[1] >= 0:
+                        sec_deg = loc_deg - 42.0 if loc_deg > 125.0 else loc_deg + 42.0
+                    else:
+                        sec_deg = loc_deg + 42.0 if loc_deg < -125.0 else loc_deg - 42.0
+                fan_u = _uvec(sec_deg + rot_deg)
+                lobes = (w_u, fan_u)
                 priors.append(
                     ExoPrior(
                         core_id=site.core_atom_id,
@@ -523,6 +547,8 @@ def evaluate_layout_energy(
             d_bl = dist_pt(pa, coords[b]) / bond_len
             if d_bl < 0.70:
                 ec_a = 3.5 * ((0.70 - d_bl) / 0.18) ** 2
+                if d_bl < 0.61:
+                    ec_a += 22.0
                 if d_bl < 0.54:
                     ec_a += 120.0
                 e_clearance += ec_a
@@ -695,13 +721,20 @@ def relax_peripheral_energy(
         px, py = coords[par]
         cur_len = dist_pt((px, py), orig_xy) or bond_len
         best_xy = orig_xy
+        p1_lens = (cur_len, 0.92 * bond_len, 0.86 * bond_len) if best_e >= 40.0 else (cur_len,)
+        p1_deltas = (0.0, -10.0, +10.0, -18.0, +18.0) if best_e >= 40.0 else (0.0,)
         for cd in cands_deg:
-            ux, uy = _uvec(cd)
-            coords[aid] = (px + ux * cur_len, py + uy * cur_len)
-            ce = _cur_energy()
-            if ce < best_e - 1e-4:
-                best_e = ce
-                best_xy = coords[aid]
+            for p1_d in p1_deltas:
+                ang_try = cd + p1_d
+                if ep.ring_ext_degs and is_collinear_with_ring(math.radians(ang_try), ep.ring_ext_degs, min_sep_deg=15.5):
+                    continue
+                ux, uy = _uvec(ang_try)
+                for p1_l in p1_lens:
+                    coords[aid] = (px + ux * p1_l, py + uy * p1_l)
+                    ce = _cur_energy()
+                    if ce < best_e - 1e-4:
+                        best_e = ce
+                        best_xy = coords[aid]
         coords[aid] = best_xy
 
     # Pass 2: Continuous coordinate-descent polish (sweeps 1-2)
@@ -717,7 +750,11 @@ def relax_peripheral_energy(
                 deltas = (-3.0, +3.0, -6.0, +6.0, -10.0, +10.0, -14.0, +14.0)
                 len_choices = (ep.base_len_bl * bond_len, 1.08 * bond_len, 1.14 * bond_len)
             else:
-                deltas = (-14.0, +14.0, -8.0, +8.0, -4.0, +4.0, -18.0, +18.0, -26.0, +26.0, -32.0, +32.0)
+                deltas = (
+                    (0.0, -2.0, +2.0, -4.0, +4.0, -8.0, +8.0, -14.0, +14.0, -18.0, +18.0, -26.0, +26.0, -32.0, +32.0)
+                    if best_e >= 15.0
+                    else (-14.0, +14.0, -8.0, +8.0, -4.0, +4.0, -18.0, +18.0, -26.0, +26.0, -32.0, +32.0)
+                )
                 len_choices = (cur_len, bond_len, 1.08 * bond_len, 0.92 * bond_len, 0.86 * bond_len) if (ep is None or abs(cur_len - bond_len) < 0.16 * bond_len) else (cur_len,)
 
             best_xy = orig_xy

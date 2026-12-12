@@ -23,6 +23,7 @@ from .energy import (
     evaluate_layout_energy,
     is_collinear_with_ring,
     label_hits_graph as _label_hits_graph,
+    pt_seg_dist as _pt_seg_dist,
     rects_clearance as _rects_clearance,
     relax_peripheral_energy,
     ring_ext_angles,
@@ -313,13 +314,21 @@ def _relax_stitched_rotamers(
                         q_s.append(nb)
                 if hits_u:
                     break
-            if hits_u or (sub & core_all) or (sub & internal_all) or not (2 <= len(sub) <= 32):
+            if hits_u or (sub & core_all) or (sub & internal_all) or not (1 <= len(sub) <= 32):
                 continue
             seen_hinges.add((u, v))
             hinges.append((p_prev, u, v, sub))
 
     if not hinges:
         return
+
+    core_centroids: Dict[str, Tuple[float, float]] = {}
+    for lk in locked_list:
+        c_pts = [coords[a] for a in lk.match.core_atom_ids if a in coords]
+        if c_pts:
+            rc = (sum(p[0] for p in c_pts) / len(c_pts), sum(p[1] for p in c_pts) / len(c_pts))
+            for a in lk.match.core_atom_ids:
+                core_centroids[a] = rc
 
     def _cur_e() -> float:
         return evaluate_layout_energy(
@@ -337,12 +346,30 @@ def _relax_stitched_rotamers(
             record_hotspots=False,
         ).total
 
-    best_e = _cur_e()
     for p_prev, u, v, sub in hinges:
         px, py = coords[u]
         vx0, vy0 = coords[v][0] - px, coords[v][1] - py
         ang_cur = math.atan2(vy0, vx0)
         ang_in = math.atan2(py - coords[p_prev][1], px - coords[p_prev][0])
+        out_u_h: Optional[Tuple[float, float]] = None
+        if p_prev in core_centroids:
+            rcx_h, rcy_h = core_centroids[p_prev]
+            ox_h, oy_h = coords[p_prev][0] - rcx_h, coords[p_prev][1] - rcy_h
+            on_h = math.hypot(ox_h, oy_h)
+            if on_h > 1e-4:
+                out_u_h = (ox_h / on_h, oy_h / on_h)
+
+        def _hinge_obj(ang_val: float) -> float:
+            ce_v = _cur_e()
+            if out_u_h is not None:
+                o_dot = math.cos(ang_val) * out_u_h[0] + math.sin(ang_val) * out_u_h[1]
+                turn_d = abs(((math.degrees(ang_val - ang_in) + 180.0) % 360.0) - 180.0)
+                dev60 = abs(turn_d - 60.0)
+                zz_pen = 0.0 if dev60 <= 6.0 else (0.15 if dev60 <= 18.0 else 0.25)
+                return ce_v - 0.80 * o_dot + zz_pen
+            return ce_v
+
+        best_e = _hinge_obj(ang_cur)
         has_stereo_sub = bool(sub & chiral_atoms) or any(
             (a_k in sub or b_k in sub) and "wedge" in str(bs_v.get("display", "")).lower()
             for (a_k, b_k), bs_v in bond_styles.items()
@@ -387,8 +414,8 @@ def _relax_stitched_rotamers(
                     v_slot_variants.append(var_map)
 
         # Sample natural sp3 zig-zag turns around u, plus pure 180-deg flip around u->v when achiral
-        cand_angles = [ang_cur] + [ang_in + math.radians(t) for t in (60.0, -60.0, 45.0, -45.0, 75.0, -75.0)]
-        mirrors = (False,) if has_stereo_sub else (False, True)
+        cand_angles = [ang_cur] + [ang_in + math.radians(t) for t in (60.0, -60.0, 45.0, -45.0, 35.0, -35.0, 75.0, -75.0)]
+        mirrors = (False,) if (has_stereo_sub or len(sub) == 1) else (False, True)
         best_sub: Optional[Dict[str, Tuple[float, float]]] = None
 
         for var_idx, base_sub in enumerate(v_slot_variants):
@@ -404,7 +431,7 @@ def _relax_stitched_rotamers(
                             dp = rx * ux_t + ry * uy_t
                             rx, ry = 2.0 * dp * ux_t - rx, 2.0 * dp * uy_t - ry
                         coords[k] = (px + rx, py + ry)
-                    ce = _cur_e()
+                    ce = _hinge_obj(target_ang)
                     if ce < best_e - 1e-3:
                         best_e = ce
                         best_sub = {k: coords[k] for k in sub}
@@ -2233,7 +2260,8 @@ def _stitch_external_subgraphs(
                 dtheta = math.atan2(v_lock[1], v_lock[0]) - math.atan2(v_ext[1], v_ext[0])
                 best_coords = None
                 best_styles = None
-                best_score = (-1e9, -1e9)
+                best_score = None
+                existing_atoms_map = {k: v for k, v in coords.items() if k not in comp}
                 existing_pts = [
                     coords[k] for k in coords
                     if k not in (core_anchor, s0.sub_atom_id) and k not in comp
@@ -2246,6 +2274,26 @@ def _stitch_external_subgraphs(
                     (u, v) for u, v in all_bond_pairs
                     if (u in comp or v in comp) and core_anchor not in (u, v)
                 ]
+                existing_boxes_full = collect_label_rects(
+                    existing_atoms_map, ir, adj, superatoms, label_size=12.0
+                )
+                existing_boxes = [rc for _, _, rc in existing_boxes_full]
+
+                # Outward radial unit vector from parent scaffold ring centroid through core_anchor
+                out_u_st: Optional[Tuple[float, float]] = None
+                for lk_s in locked:
+                    if core_anchor in lk_s.match.core_atom_ids or core_anchor in lk_s.internal_atom_ids:
+                        c_pts_s = [coords[a] for a in lk_s.match.core_atom_ids if a in coords]
+                        if c_pts_s:
+                            rcx_s = sum(p[0] for p in c_pts_s) / len(c_pts_s)
+                            rcy_s = sum(p[1] for p in c_pts_s) / len(c_pts_s)
+                            ox_s, oy_s = p_anchor_locked[0] - rcx_s, p_anchor_locked[1] - rcy_s
+                            on_s = math.hypot(ox_s, oy_s)
+                            if on_s > 1e-4:
+                                out_u_st = (ox_s / on_s, oy_s / on_s)
+                            break
+                sub_children = [nb for nb in adj.get(s0.sub_atom_id, []) if nb in comp]
+
                 allowed_mirrors = (False, True)
                 if ring_ref and ring_ref in coords and ring_ref in ext_coords:
                     ref_v_lock = (coords[ring_ref][0] - p_anchor_locked[0], coords[ring_ref][1] - p_anchor_locked[1])
@@ -2289,8 +2337,54 @@ def _stitch_external_subgraphs(
                                 continue
                             if _seg_intersect(cand[u1], cand[v1], coords[u2], coords[v2]):
                                 cross_cnt += 1
-                    sc_key = (-cross_cnt, clr)
-                    if sc_key > best_score:
+                    merged_pts = {**existing_atoms_map, **{k: cand[k] for k in comp if k in cand}}
+                    merged_bonds = existing_bonds + [
+                        (u1, v1) for u1, v1 in comp_bonds if u1 in merged_pts and v1 in merged_pts
+                    ]
+                    cand_boxes_full = [
+                        (oid, otxt, rc)
+                        for oid, otxt, rc in collect_label_rects(merged_pts, ir, adj, superatoms, label_size=12.0)
+                        if oid in comp
+                    ]
+                    lbl_hits = 0
+                    for oid, otxt, obx in cand_boxes_full:
+                        if len(otxt) >= 2 and _label_hits_graph(obx, oid, merged_pts, merged_bonds, pad=2.0):
+                            lbl_hits += 1
+                    for oid, otxt, obx in existing_boxes_full:
+                        if len(otxt) >= 2 and _label_hits_graph(obx, oid, merged_pts, merged_bonds, pad=2.0):
+                            lbl_hits += 1
+                    min_box_clr = min(
+                        (_rects_clearance(b1, b2) for _, _, b1 in cand_boxes_full for b2 in existing_boxes),
+                        default=20.0,
+                    )
+                    out_dot = 0.0
+                    if out_u_st is not None and sub_children:
+                        dots_c = []
+                        for ch_id in sub_children:
+                            if ch_id in cand:
+                                vx_c = cand[ch_id][0] - p_sub_locked[0]
+                                vy_c = cand[ch_id][1] - p_sub_locked[1]
+                                ln_c = math.hypot(vx_c, vy_c)
+                                if ln_c > 1e-4:
+                                    dots_c.append((vx_c * out_u_st[0] + vy_c * out_u_st[1]) / ln_c)
+                        if dots_c:
+                            out_dot = sum(dots_c) / len(dots_c)
+                    safe_clr = (
+                        cross_cnt == 0
+                        and lbl_hits == 0
+                        and clr >= 0.72 * bond_len
+                        and min_box_clr >= 2.0
+                    )
+                    sc_key = (
+                        -cross_cnt,
+                        -lbl_hits,
+                        1 if safe_clr else 0,
+                        (1 if out_dot > 0.15 else 0) if safe_clr else 0,
+                        round(out_dot, 3) if safe_clr else 0.0,
+                        round(min(min_box_clr, 12.0), 2),
+                        round(clr, 2),
+                    )
+                    if best_score is None or sc_key > best_score:
                         best_score = sc_key
                         best_coords = cand
                         best_styles = {
@@ -2549,9 +2643,22 @@ def _assemble_multi_scaffolds(
                 break
         if site.is_up is None:
             loc_deg = math.degrees(math.atan2(site.dir_vec[1], site.dir_vec[0]))
-            # Exocyclic sp3 C6-CH2 freely rotates; allow both standard left (-180 deg) and up-left (-135 deg)
-            # lobes so (1->6) disaccharides clear bulky 3,4-protecting groups cleanly with upright chairs.
-            return role_name, ((loc_deg, loc_deg + 45.0), False), None
+            # Exocyclic sp3 C6-CH2 freely rotates; allow left, up-left, upward, and up-right lobes
+            # (mirrored when C6 sits below C5 on 1C4/x_flip) so (1->6) disaccharides clear bulky
+            # 3,4-protecting groups (e.g. axial-UP 3,4-O-isopropylidene on D-Galp) with upright chairs.
+            if lk.match.plugin_name == "pyranose" and role_name == "C6":
+                c5_id_l = lk.match.atom_map.get("C5")
+                c6_above_c5 = (
+                    c5_id_l in lk.coords
+                    and site.core_atom_id in lk.coords
+                    and lk.coords[site.core_atom_id][1] < lk.coords[c5_id_l][1]
+                )
+                if c6_above_c5:
+                    c6_lobes = (loc_deg, -135.0, -105.0, -60.0, -30.0)
+                else:
+                    c6_lobes = (loc_deg, +135.0, +105.0, +60.0, +30.0)
+                return role_name, (c6_lobes, False), None
+            return role_name, ((loc_deg, loc_deg + 45.0, loc_deg - 45.0), False), None
         if lk.match.plugin_name == "pyranose":
             c_conf, c_view = _effective_conf_view(lk)
             lobes_tbl = chair_exo_lobes(c_conf, c_view)
@@ -2590,10 +2697,11 @@ def _assemble_multi_scaffolds(
         if is_unpinned_c6:
             cands_c6: List[Tuple[float, int]] = []
             seen_c6: Set[int] = set()
+            c6_deltas = (0.0, -12.0, +12.0) if len(f_lobes) >= 4 else (0.0, -14.0, +14.0, -28.0, +28.0, -45.0, +45.0)
             for l_idx, base_a in enumerate(f_lobes):
-                for d in (0.0, -14.0, +14.0, -28.0, +28.0, -45.0, +45.0):
+                for d in c6_deltas:
                     ang = base_a + d
-                    key = round(((ang + 180.0) % 360.0 - 180.0) * 2)
+                    key = round(((ang + 180.0) % 360.0 - 180.0) / 4.0)
                     if key not in seen_c6:
                         seen_c6.add(key)
                         cands_c6.append((ang, l_idx))
@@ -2979,6 +3087,24 @@ def _assemble_multi_scaffolds(
                 f_lobe_vecs_loc = tuple((math.cos(math.radians(a)), math.sin(math.radians(a))) for a in f_lobes)
                 m_lobe_vecs_loc = tuple((math.cos(math.radians(a)), math.sin(math.radians(a))) for a in m_lobes)
                 fixed_exts = ring_ext_angles(fixed_lk, fixed_c, fixed_rot_rad)
+                # Also guard sp3 C5-C6-O6 linearity when fixed_c / moving_c is an exocyclic C6 carbon!
+                fixed_c6_back_deg: Optional[float] = None
+                if fixed_lk.match.plugin_name == "pyranose" and fixed_c == fixed_lk.match.atom_map.get("C6"):
+                    c5_f = fixed_lk.match.atom_map.get("C5")
+                    if c5_f in c_coords:
+                        fixed_c6_back_deg = math.degrees(
+                            math.atan2(c_coords[c5_f][1] - fixed_c_world[1], c_coords[c5_f][0] - fixed_c_world[0])
+                        )
+                moving_c6_back_loc_deg: Optional[float] = None
+                if moving_lk.match.plugin_name == "pyranose" and moving_c == moving_lk.match.atom_map.get("C6"):
+                    c5_m = moving_lk.match.atom_map.get("C5")
+                    if c5_m in moving_lk.coords and moving_c in moving_lk.coords:
+                        moving_c6_back_loc_deg = math.degrees(
+                            math.atan2(
+                                moving_lk.coords[c5_m][1] - moving_lk.coords[moving_c][1],
+                                moving_lk.coords[c5_m][0] - moving_lk.coords[moving_c][0],
+                            )
+                        )
 
                 mov_pref = intent.orientations.get(moving_lk.match.match_id, {})
                 is_carb_mov = moving_lk.match.plugin_name in ("pyranose", "furanose")
@@ -3031,7 +3157,7 @@ def _assemble_multi_scaffolds(
                     lobe_margin = 0.05
                 else:
                     fixed_lens = (1.00, 1.15, 0.85, 1.28, 1.40)
-                    moving_lens = (0.85, 1.00, 1.15, 0.75, 1.28) if moving_is_donor else (1.00, 1.15, 0.85, 1.28, 1.40)
+                    moving_lens = (0.85, 1.00, 1.15, 0.75, 1.28, 1.40) if moving_is_donor else (1.00, 1.15, 0.85, 1.28, 1.40)
                     both_ax = fixed_is_ax and moving_is_ax
                     max_v = 152.0 if both_ax else 168.0
                     lobe_margin = 0.25
@@ -3084,6 +3210,14 @@ def _assemble_multi_scaffolds(
                             return None
                         if is_collinear_with_ring(m_w_ang, moving_exts, min_sep_deg=16.0):
                             return None
+                        if fixed_c6_back_deg is not None:
+                            c6_bend_f = abs((math.degrees(f_w_ang) - fixed_c6_back_deg + 180.0) % 360.0 - 180.0)
+                            if c6_bend_f > 162.0 or c6_bend_f < 65.0:
+                                return None
+                        if moving_c6_back_loc_deg is not None:
+                            c6_bend_m = abs((math.degrees(m_w_ang - rot_rad) - moving_c6_back_loc_deg + 180.0) % 360.0 - 180.0)
+                            if c6_bend_m > 162.0 or c6_bend_m < 65.0:
+                                return None
 
                     f_loc_ang = f_w_ang - fixed_rot_rad
                     v_f_loc = (math.cos(f_loc_ang), math.sin(f_loc_ang))
@@ -3205,7 +3339,11 @@ def _assemble_multi_scaffolds(
                     min_atom_bl = math.sqrt(min_d2) * inv_bl
                     e_atom = 0.0
                     if min_atom_bl < 0.70:
-                        e_atom = 3.5 * ((0.70 - min_atom_bl) / 0.18) ** 2 + (120.0 if min_atom_bl < 0.54 else 0.0)
+                        e_atom = (
+                            3.5 * ((0.70 - min_atom_bl) / 0.18) ** 2
+                            + (35.0 if min_atom_bl < 0.62 else 0.0)
+                            + (120.0 if min_atom_bl < 0.54 else 0.0)
+                        )
                     if e_cur + e_atom >= prune_e:
                         return None
 
@@ -3225,6 +3363,11 @@ def _assemble_multi_scaffolds(
                                 cand_crossings += 1
                                 if e_cur + e_atom + 500.0 * cand_crossings >= prune_e:
                                     return None
+                            ck_mc_self = tuple(sorted((tuple(sorted((u1, v1))), tuple(sorted((moving_c, bridge_id))))))
+                            if ck_mc_self not in known_edge_cross and _seg_intersect(p1, p2, mov_c_world, cand_bridge_xy):
+                                cand_crossings += 1
+                                if e_cur + e_atom + 500.0 * cand_crossings >= prune_e:
+                                    return None
                     for u2, v2, ep1, ep2 in placed_bonds_xy:
                         if fixed_c not in (u2, v2):
                             ck_mc = tuple(sorted((tuple(sorted((moving_c, bridge_id))), tuple(sorted((u2, v2))))))
@@ -3232,6 +3375,49 @@ def _assemble_multi_scaffolds(
                                 cand_crossings += 1
                                 if e_cur + e_atom + 500.0 * cand_crossings >= prune_e:
                                     return None
+
+                    if e_cur + e_atom + 500.0 * cand_crossings >= prune_e:
+                        return None
+
+                    # Fast AABB-guarded non-incident atom-to-bridge-segment clearance (prevents grazing O4/O3 glyphs)
+                    pad_seg = 0.44 * bond_len
+                    fx0 = min(fixed_c_world[0], bx_br) - pad_seg
+                    fx1 = max(fixed_c_world[0], bx_br) + pad_seg
+                    fy0 = min(fixed_c_world[1], by_br) - pad_seg
+                    fy1 = max(fixed_c_world[1], by_br) + pad_seg
+                    mx0 = min(mov_c_world[0], bx_br) - pad_seg
+                    mx1 = max(mov_c_world[0], bx_br) + pad_seg
+                    my0 = min(mov_c_world[1], by_br) - pad_seg
+                    my1 = max(mov_c_world[1], by_br) + pad_seg
+                    min_seg_bl = 2.0
+                    for ek, (ex, ey) in existing_atoms.items():
+                        if ek == fixed_c:
+                            continue
+                        if fx0 <= ex <= fx1 and fy0 <= ey <= fy1:
+                            ds_f = _pt_seg_dist((ex, ey), fixed_c_world, cand_bridge_xy) * inv_bl
+                            if ds_f < min_seg_bl:
+                                min_seg_bl = ds_f
+                        if mx0 <= ex <= mx1 and my0 <= ey <= my1:
+                            ds_m = _pt_seg_dist((ex, ey), mov_c_world, cand_bridge_xy) * inv_bl
+                            if ds_m < min_seg_bl:
+                                min_seg_bl = ds_m
+                    for k, (px, py) in cand_pts.items():
+                        if k != moving_c and mx0 <= px <= mx1 and my0 <= py <= my1:
+                            ds_m2 = _pt_seg_dist((px, py), mov_c_world, cand_bridge_xy) * inv_bl
+                            if ds_m2 < min_seg_bl:
+                                min_seg_bl = ds_m2
+                        if fx0 <= px <= fx1 and fy0 <= py <= fy1:
+                            ds_f2 = _pt_seg_dist((px, py), fixed_c_world, cand_bridge_xy) * inv_bl
+                            if ds_f2 < min_seg_bl:
+                                min_seg_bl = ds_f2
+                    if min_seg_bl < 0.44:
+                        e_atom += (
+                            4.0 * ((0.44 - min_seg_bl) / 0.14) ** 2
+                            + (80.0 if min_seg_bl < 0.34 else 0.0)
+                            + (160.0 if min_seg_bl < 0.26 else 0.0)
+                        )
+                    if e_cur + e_atom + 500.0 * cand_crossings >= prune_e:
+                        return None
 
                     cand_boxes_full = [(oid, otxt, (r0 + sx, r1 + sy, r2 + sx, r3 + sy)) for oid, otxt, (r0, r1, r2, r3) in bxf_r]
                     min_box_clr = br_box_clr
@@ -3286,6 +3472,10 @@ def _assemble_multi_scaffolds(
                         f_w_ang = math.radians(f_ang_loc) + fixed_rot_rad
                         if is_collinear_with_ring(f_w_ang, fixed_exts, min_sep_deg=16.0):
                             continue
+                        if fixed_c6_back_deg is not None:
+                            c6_bend_f = abs((math.degrees(f_w_ang) - fixed_c6_back_deg + 180.0) % 360.0 - 180.0)
+                            if c6_bend_f > 162.0 or c6_bend_f < 65.0:
+                                continue
                         f_loc_ang = f_w_ang - fixed_rot_rad
                         v_f_loc = (math.cos(f_loc_ang), math.sin(f_loc_ang))
                         dot_fs_chk = max(v_f_loc[0] * lv[0] + v_f_loc[1] * lv[1] for lv in f_lobe_vecs_loc)
@@ -3337,6 +3527,10 @@ def _assemble_multi_scaffolds(
                             m_w_ang = math.radians(m_ang_loc) + rot_rad
                             if is_collinear_with_ring(m_w_ang, moving_exts_chk, min_sep_deg=16.0):
                                 continue
+                            if moving_c6_back_loc_deg is not None:
+                                c6_bend_m = abs((m_ang_loc - moving_c6_back_loc_deg + 180.0) % 360.0 - 180.0)
+                                if c6_bend_m > 162.0 or c6_bend_m < 65.0:
+                                    continue
                             m_loc_ang = m_w_ang - rot_rad
                             v_m_loc = (math.cos(m_loc_ang), math.sin(m_loc_ang))
                             dot_ms_chk = max(v_m_loc[0] * lv[0] + v_m_loc[1] * lv[1] for lv in m_lobe_vecs_loc)
@@ -3388,16 +3582,22 @@ def _assemble_multi_scaffolds(
                 ) = best_tuple
 
                 # Fine continuous coordinate polish on winning bridge pose
-                for df_a in (0.0, -3.0, +3.0):
-                    for dm_a in (0.0, -3.0, +3.0):
-                        for df_l in (0.0, -0.04, +0.04):
-                            for dm_l in (0.0, -0.04, +0.04):
+                for df_a in (0.0, -3.0, +3.0, -6.0, +6.0):
+                    for dm_a in (0.0, -3.0, +3.0, -6.0, +6.0):
+                        for df_l in (0.0, -0.04, +0.04, +0.08):
+                            f_l_try = bf_len + df_l
+                            if f_l_try < 0.70 or f_l_try > 1.50:
+                                continue
+                            for dm_l in (0.0, -0.04, +0.04, +0.08):
+                                m_l_try = bm_len + dm_l
+                                if m_l_try < 0.70 or m_l_try > 1.50:
+                                    continue
                                 if df_a == 0.0 and dm_a == 0.0 and df_l == 0.0 and dm_l == 0.0:
                                     continue
                                 sc = _score_pose(
                                     ex_at, ex_pv, ex_bxf, ex_bx, pl_bd, pl_bd_xy,
-                                    bf_ang + math.radians(df_a), bf_len + df_l, bf_li,
-                                    bm_ang + math.radians(dm_a), bm_len + dm_l, bm_li,
+                                    bf_ang + math.radians(df_a), f_l_try, bf_li,
+                                    bm_ang + math.radians(dm_a), m_l_try, bm_li,
                                     b_rdeg, b_c6p, prune_e=best_e - 1e-4,
                                 )
                                 if sc is not None and sc[0] < best_e - 1e-4:
@@ -3594,6 +3794,8 @@ def _assemble_multi_scaffolds(
             if ("rotate_deg" in root_pref or root_pref.get("auto_rotate") is False or not is_carb_root)
             else [0.0, +25.0, -25.0]
         )
+        # Evaluate strictly upright root_rot=0.0 across ALL relief views (e.g. envelope_330) BEFORE rotating chairs +-25 deg!
+        locked_by_vcfg = []
         for vcfg in relief_vcfgs:
             locked_for_cfg = []
             for idx, (plug, m) in enumerate(scaffold_hits):
@@ -3601,13 +3803,15 @@ def _assemble_multi_scaffolds(
                 if idx in vcfg:
                     opts["view"] = vcfg[idx]
                 locked_for_cfg.append(plug.layout_2d(ir, m, bond_len=bond_len, options=opts))
-            # Prefer testing default relief_mode=False first for newly added upright left_anomer furanose configs
             vcfg_plans = (
                 [(None, False, False)] + relief_plans
                 if vcfg not in view_configs
                 else relief_plans
             )
-            for rr in relief_root_rots:
+            locked_by_vcfg.append((vcfg, locked_for_cfg, vcfg_plans))
+
+        for rr in relief_root_rots:
+            for vcfg, locked_for_cfg, vcfg_plans in locked_by_vcfg:
                 for rot_ov, rev_e, use_rel in vcfg_plans:
                     cand = _solve_from_root(
                         locked_for_cfg,
@@ -3621,11 +3825,11 @@ def _assemble_multi_scaffolds(
                     if cand_key > best_key:
                         best_key = cand_key
                         best_overall = cand
-                    if cand[0] and (not cand[1].hotspots or cand[1].total < 5.0):
+                    if cand[0] and (not cand[1].hotspots) and cand[1].total < 10.0:
                         break
-                if best_overall[0] and (not best_overall[1].hotspots or best_overall[1].total < 5.0):
+                if best_overall[0] and (not best_overall[1].hotspots) and best_overall[1].total < 10.0:
                     break
-            if best_overall[0] and (not best_overall[1].hotspots or best_overall[1].total < 5.0):
+            if best_overall[0] and (not best_overall[1].hotspots) and best_overall[1].total < 10.0:
                 break
 
     chosen_ok, final_rep, c_coords, c_bstyles, c_cross, c_zov, win_h_map = best_overall
