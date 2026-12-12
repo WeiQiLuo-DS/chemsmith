@@ -21,6 +21,7 @@ class AbbreviationEntry:
     category: str
     frag_mol: Chem.Mol  # RDKit Mol with one dummy [*] atom (Z=0)
     heavy_count: int    # Heavy atoms excluding [*]
+    default_collapse: bool = True
 
 
 class AbbreviationRegistry:
@@ -45,6 +46,7 @@ class AbbreviationRegistry:
                 category=item.get("category", "substituent"),
                 frag_mol=mol,
                 heavy_count=heavy,
+                default_collapse=bool(item.get("default_collapse", True)),
             )
             self.entries.append(entry)
             self.by_label[entry.label] = entry
@@ -277,7 +279,7 @@ def fold_superatoms(
         if entry.label in force_abbreviate:
             if not force_abbreviate[entry.label]:
                 continue
-        elif not auto_fold:
+        elif not auto_fold or not entry.default_collapse:
             continue
 
         folded_atoms |= comp

@@ -353,6 +353,9 @@ def _layout_reaction_row(
     style: Dict[str, Any],
     bond_len: float,
     label_size: float,
+    *,
+    intent: Optional[DisplayIntent] = None,
+    bundle: Optional[PackBundle] = None,
 ) -> Dict[str, Any]:
     """Place molecules/text-slots left-to-right (with optional multi-row wrapping) and connectors/captions."""
     connectors = list(scene_spec.get("connectors", []))
@@ -374,7 +377,17 @@ def _layout_reaction_row(
         raw_items = [{"mol": i} for i in range(len(asms))]
 
     if not raw_items:
-        return {"arrows": [], "captions": [], "min_row_x": None, "min_row_y": 0.0, "max_row_x": 0.0, "max_row_y": 0.0}
+        return {
+            "arrows": [],
+            "captions": [],
+            "dividers": [],
+            "extra_molecules": [],
+            "last_item_cx": 0.0,
+            "min_row_x": None,
+            "min_row_y": 0.0,
+            "max_row_x": 0.0,
+            "max_row_y": 0.0,
+        }
 
     # Resolve connector specs between adjacent items
     conn_between: List[Dict[str, Any]] = []
@@ -384,6 +397,8 @@ def _layout_reaction_row(
             conn = dict(connectors[idx])
         else:
             base_arr = dict(arrow_specs[min(arrow_idx, len(arrow_specs) - 1)]) if arrow_specs else {}
+            if arrow_idx >= len(arrow_specs):
+                base_arr.pop("convergent_branch", None)
             if steps_specs and arrow_idx < len(steps_specs) and isinstance(steps_specs[arrow_idx], dict):
                 base_arr = {**base_arr, **steps_specs[arrow_idx]}
             if "failed" not in base_arr and scene_spec.get("failed"):
@@ -406,6 +421,50 @@ def _layout_reaction_row(
 
     num_steps = len(step_arrows)
     plus_gap = 1.35 * bond_len
+
+    # Collect & pre-assemble any convergent vertical T-branches keyed by 0-based step index
+    raw_branches_by_step: Dict[int, Dict[str, Any]] = {}
+    cb_single = scene_spec.get("convergent_branch")
+    if isinstance(cb_single, dict):
+        sk = int(cb_single.get("step", cb_single.get("arrow_index", 0)))
+        raw_branches_by_step[sk] = cb_single
+    elif isinstance(cb_single, list):
+        for cb_it in cb_single:
+            if isinstance(cb_it, dict):
+                sk = int(cb_it.get("step", cb_it.get("arrow_index", 0)))
+                raw_branches_by_step[sk] = cb_it
+    cb_multi = scene_spec.get("convergent_branches")
+    if isinstance(cb_multi, list):
+        for cb_it in cb_multi:
+            if isinstance(cb_it, dict):
+                sk = int(cb_it.get("step", cb_it.get("arrow_index", 0)))
+                raw_branches_by_step[sk] = cb_it
+    for k_s, s_conn in enumerate(step_arrows):
+        if isinstance(s_conn.get("convergent_branch"), dict):
+            raw_branches_by_step[k_s] = s_conn["convergent_branch"]
+
+    preassembled_branches: Dict[int, Dict[str, Any]] = {}
+    if raw_branches_by_step and num_steps > 0:
+        eff_intent = (
+            intent
+            if intent is not None
+            else DisplayIntent(style_pack=str(style.get("name", "standard_acs")))
+        )
+        eff_bundle = bundle if bundle is not None else load_packs()
+        for sk in sorted(raw_branches_by_step):
+            if 0 <= sk < num_steps:
+                br_info = _preassemble_convergent_branch(
+                    raw_branches_by_step[sk],
+                    sk,
+                    intent=eff_intent,
+                    style=style,
+                    bundle=eff_bundle,
+                    bond_len=bond_len,
+                    label_size=label_size,
+                    default_gap_bl=float(scene_spec.get("gap_bl", 1.1)),
+                )
+                if br_info is not None:
+                    preassembled_branches[sk] = br_info
 
     def _measure_item(idx: int, it_spec: Any) -> Dict[str, Any]:
         if isinstance(it_spec, dict) and "text" in it_spec:
@@ -446,7 +505,7 @@ def _layout_reaction_row(
         max_y_b = max(m["cap_bot"] for m in items_m)
         return total_w, min_y_b, max_y_b, items_m
 
-    def _measure_arrow(conn: Dict[str, Any]) -> Dict[str, Any]:
+    def _measure_arrow(step_k: int, conn: Dict[str, Any]) -> Dict[str, Any]:
         reag = conn.get("reagent", "")
         cond = conn.get("condition", "")
         rw = estimate_spans_width_height(parse_rich_text(reag, default_size=label_size, style=style), label_size)[0] if reag else 0.0
@@ -458,6 +517,43 @@ def _layout_reaction_row(
         min_arrow_len = float(conn.get("length_bl", 3.2)) * bond_len + (16.0 if is_no_go else 0.0)
         lbl_pad_x = 40.0 if is_no_go else 24.0
         arrow_len = max(min_arrow_len, rw + lbl_pad_x, cw + lbl_pad_x)
+
+        br = preassembled_branches.get(step_k)
+        stem_x_frac: Optional[float] = None
+        reag_zone_side = "center"
+        if br is not None:
+            cb = br["spec"]
+            label_side = str(cb.get("label_side", "auto") or "auto").lower()
+            stem_x_frac_raw = cb.get("stem_x_frac")
+            stem_gap = max(24.0, 1.0 * bond_len)
+            if reag:
+                if label_side == "left":
+                    stem_x_frac = float(stem_x_frac_raw) if stem_x_frac_raw is not None else 0.74
+                    arrow_len = max(
+                        arrow_len,
+                        rw + 48.0 + stem_gap,
+                        (rw + 34.0) / max(0.15, stem_x_frac),
+                        28.0 / max(0.15, 1.0 - stem_x_frac),
+                    )
+                    reag_zone_side = "left"
+                else:
+                    stem_x_frac = float(stem_x_frac_raw) if stem_x_frac_raw is not None else 0.24
+                    arrow_len = max(
+                        arrow_len,
+                        rw + 48.0 + stem_gap,
+                        (rw + 34.0) / max(0.15, 1.0 - stem_x_frac),
+                        28.0 / max(0.15, stem_x_frac),
+                    )
+                    reag_zone_side = "right"
+            else:
+                stem_x_frac = float(stem_x_frac_raw) if stem_x_frac_raw is not None else 0.5
+                reag_zone_side = "center"
+            if br["stem_lbl_w"] > 0.0:
+                arrow_len = max(
+                    arrow_len,
+                    (0.40 * bond_len + br["stem_lbl_w"] + 10.0) / max(0.15, 1.0 - stem_x_frac),
+                )
+
         extra_no_go = 7.0 if is_no_go else 0.0
         rel_min_y = -extra_no_go if is_no_go else 0.0
         rel_max_y = extra_no_go if is_no_go else 0.0
@@ -477,6 +573,7 @@ def _layout_reaction_row(
             cond_y_rel = +cond_pad * label_size + extra_no_go
             rel_max_y = max(rel_max_y, cond_y_rel - 0.72 * label_size + ch_c)
         return {
+            "step_k": step_k,
             "conn": conn,
             "arrow_len": arrow_len,
             "rel_min_y": rel_min_y,
@@ -485,6 +582,8 @@ def _layout_reaction_row(
             "cond": cond,
             "reag_y_rel": reag_y_rel,
             "cond_y_rel": cond_y_rel,
+            "stem_x_frac": stem_x_frac,
+            "reag_zone_side": reag_zone_side,
         }
 
     wrap_after_raw = scene_spec.get("wrap_after")
@@ -504,7 +603,7 @@ def _layout_reaction_row(
 
     for k, arr_conn in enumerate(step_arrows):
         nxt_blk = blocks[k + 1]
-        arr_m = _measure_arrow(arr_conn)
+        arr_m = _measure_arrow(k, arr_conn)
         nxt_w, _, _, _ = _measure_block(nxt_blk)
         added_w = gap + arr_m["arrow_len"] + gap + nxt_w
         should_wrap = False
@@ -514,15 +613,15 @@ def _layout_reaction_row(
             should_wrap = True
         if should_wrap:
             if cont_arrow:
-                rows_plan.append([("arrow", arr_conn), ("block", nxt_blk)])
+                rows_plan.append([("arrow", (k, arr_conn)), ("block", nxt_blk)])
                 cur_row_w = arr_m["arrow_len"] + gap + nxt_w
             else:
-                rows_plan[-1].append(("arrow", arr_conn))
+                rows_plan[-1].append(("arrow", (k, arr_conn)))
                 rows_plan.append([("block", nxt_blk)])
                 cur_row_w = nxt_w
             blocks_in_row = 1
         else:
-            rows_plan[-1].extend([("arrow", arr_conn), ("block", nxt_blk)])
+            rows_plan[-1].extend([("arrow", (k, arr_conn)), ("block", nxt_blk)])
             cur_row_w += added_w
             blocks_in_row += 1
 
@@ -532,21 +631,92 @@ def _layout_reaction_row(
     max_row_y = 0.0
     arrows: List[Dict[str, Any]] = []
     captions: List[Dict[str, Any]] = []
+    dividers: List[Dict[str, Any]] = []
+    extra_molecules: List[AssembledMolecule] = []
+    last_item_cx = 0.0
     row_gap_y = float(scene_spec.get("row_gap_bl", 1.15)) * bond_len
     prev_row_bot = 0.0
 
     for r_idx, row_ops in enumerate(rows_plan):
         rel_min_r = 0.0
         rel_max_r = 0.0
-        for op_kind, op_val in row_ops:
+        row_elems: List[Tuple[float, float, float]] = []
+        row_arrow_x: Dict[int, Tuple[float, Dict[str, Any]]] = {}
+        sim_x = 0.0
+        for op_i, (op_kind, op_val) in enumerate(row_ops):
             if op_kind == "block":
-                _, b_min_y, b_max_y, _ = _measure_block(op_val)
+                w_b, b_min_y, b_max_y, items_m = _measure_block(op_val)
                 rel_min_r = min(rel_min_r, b_min_y)
                 rel_max_r = max(rel_max_r, b_max_y)
+                ix = sim_x
+                for sub_j, m in enumerate(items_m):
+                    row_elems.append((ix, ix + m["w"], m["rel_min_y"]))
+                    ix += m["w"] + (plus_gap if sub_j < len(items_m) - 1 else 0.0)
+                sim_x += w_b + gap
             else:
-                am = _measure_arrow(op_val)
+                step_k, arr_conn = op_val
+                am = _measure_arrow(step_k, arr_conn)
                 rel_min_r = min(rel_min_r, am["rel_min_y"])
                 rel_max_r = max(rel_max_r, am["rel_max_y"])
+                row_elems.append((sim_x, sim_x + am["arrow_len"], am["rel_min_y"]))
+                row_arrow_x[op_i] = (sim_x, am)
+                sim_x += am["arrow_len"] + gap
+
+        # Plan vertical clearance for any convergent branches mounted on this row
+        row_branch_plans: Dict[int, Dict[str, Any]] = {}
+        placed_br_boxes: List[Tuple[float, float, float]] = []
+        for op_i, (op_kind, op_val) in enumerate(row_ops):
+            if op_kind != "arrow":
+                continue
+            step_k, arr_conn = op_val
+            br = preassembled_branches.get(step_k)
+            if br is None:
+                continue
+            x_tail_sim, am = row_arrow_x[op_i]
+            cb = br["spec"]
+            s_frac = am["stem_x_frac"] if am["stem_x_frac"] is not None else 0.5
+            stem_x = x_tail_sim + s_frac * am["arrow_len"]
+            br_x0 = stem_x - br["left_ext"]
+            br_x1 = stem_x + br["right_ext"]
+
+            stem_len_bl = float(cb.get("stem_length_bl", 1.85))
+            y_br_bot_rel = -(stem_len_bl + 0.22) * bond_len
+
+            if am["reag"]:
+                y_br_bot_rel = min(y_br_bot_rel, am["rel_min_y"] - 0.55 * bond_len)
+
+            if br["stem_lbl_h"] > 0.0:
+                label_side = str(cb.get("label_side", "auto") or "auto").lower()
+                if am["reag"] and label_side != "left":
+                    stem_lbl_floor_rel = am["rel_min_y"] - 0.35 * bond_len
+                else:
+                    stem_lbl_floor_rel = -0.35 * bond_len
+                y_br_bot_rel = min(
+                    y_br_bot_rel,
+                    stem_lbl_floor_rel - br["stem_lbl_h"] - 0.40 * bond_len - 0.22 * bond_len,
+                )
+
+            horiz_pad = 0.55 * bond_len
+            overlapping_tops = [
+                e_min_y
+                for (ex0, ex1, e_min_y) in row_elems
+                if ex1 >= (br_x0 - horiz_pad) and ex0 <= (br_x1 + horiz_pad)
+            ]
+            if overlapping_tops:
+                y_br_bot_rel = min(y_br_bot_rel, min(overlapping_tops) - 0.85 * bond_len)
+
+            for prev_x0, prev_x1, prev_top_rel in placed_br_boxes:
+                if prev_x1 >= (br_x0 - horiz_pad) and prev_x0 <= (br_x1 + horiz_pad):
+                    y_br_bot_rel = min(y_br_bot_rel, prev_top_rel - 0.65 * bond_len)
+
+            br_top_rel = y_br_bot_rel - br["height"]
+            rel_min_r = min(rel_min_r, br_top_rel)
+            placed_br_boxes.append((br_x0, br_x1, br_top_rel))
+            row_branch_plans[op_i] = {
+                "step_k": step_k,
+                "br": br,
+                "y_br_bot_rel": y_br_bot_rel,
+            }
 
         row_cy = 0.0 if r_idx == 0 else (prev_row_bot + row_gap_y - rel_min_r)
         cur_x = 0.0
@@ -583,6 +753,7 @@ def _layout_reaction_row(
                         mol_asm.translate(cur_x - b[0], row_cy - cy)
                         nb = mol_asm.bbox(pad=0.35 * bond_len)
 
+                    last_item_cx = 0.5 * (nb[0] + nb[2])
                     if min_row_x is None:
                         min_row_x = nb[0]
                     else:
@@ -636,20 +807,35 @@ def _layout_reaction_row(
                     else:
                         cur_x = nb[2] + gap
             else:
-                am = _measure_arrow(op_val)
+                step_k, arr_conn = op_val
+                am = _measure_arrow(step_k, arr_conn)
                 x_tail = cur_x
                 x_head = x_tail + am["arrow_len"]
                 if min_row_x is None:
                     min_row_x = x_tail
                 else:
                     min_row_x = min(min_row_x, x_tail)
-                arrs_d = build_arrow_dicts(op_val, (x_tail, row_cy), (x_head, row_cy), style)
+                arrs_d = build_arrow_dicts(arr_conn, (x_tail, row_cy), (x_head, row_cy), style)
                 arrows.extend(arrs_d)
+
+                plan_br = row_branch_plans.get(op_i)
+                stem_x_act = (
+                    x_tail + (am["stem_x_frac"] if am["stem_x_frac"] is not None else 0.5) * am["arrow_len"]
+                    if plan_br is not None
+                    else 0.5 * (x_tail + x_head)
+                )
+
                 if am["reag"] and am["reag_y_rel"] is not None:
                     reag_y = row_cy + am["reag_y_rel"]
+                    if plan_br is not None and am["reag_zone_side"] == "right":
+                        reag_x = 0.5 * ((stem_x_act + 14.0) + x_head)
+                    elif plan_br is not None and am["reag_zone_side"] == "left":
+                        reag_x = 0.5 * (x_tail + (stem_x_act - 14.0))
+                    else:
+                        reag_x = 0.5 * (x_tail + x_head)
                     captions.append({
                         "text": am["reag"],
-                        "x": 0.5 * (x_tail + x_head),
+                        "x": reag_x,
                         "y": reag_y,
                         "justification": "Center",
                         "color_idx": 3,
@@ -668,6 +854,69 @@ def _layout_reaction_row(
                     _, ch_c = estimate_spans_width_height(sp_c, label_size)
                     max_row_y = max(max_row_y, cond_y - 0.72 * label_size + ch_c)
                     row_max_y_actual = max(row_max_y_actual, cond_y - 0.72 * label_size + ch_c)
+
+                if plan_br is not None:
+                    br = plan_br["br"]
+                    cb = br["spec"]
+                    y_br_bot = row_cy + plan_br["y_br_bot_rel"]
+                    bx0, by0, bx1, by1 = br["bbox"]
+                    dx_br = stem_x_act - br["anchor_x"]
+                    dy_br = y_br_bot - by1
+                    _translate_scene(br["scene"], dx_br, dy_br)
+
+                    extra_molecules.extend(br["scene"].molecules)
+                    arrows.extend(br["scene"].arrows)
+                    captions.extend(br["scene"].captions)
+                    dividers.extend(br["scene"].dividers)
+
+                    y_stem_top = y_br_bot + 0.22 * bond_len
+                    stem_col = _resolve_color_idx(cb.get("stem_color", arr_conn.get("color", "fg")), style, default=3)
+                    stem_lw = float(cb.get("line_width", arr_conn.get("line_width", 1.5)))
+                    stem_ht = str(cb.get("stem_head_type") or "")
+                    if stem_ht == "":
+                        dividers.append({
+                            "p1": (stem_x_act, y_stem_top),
+                            "p2": (stem_x_act, row_cy),
+                            "color_idx": stem_col,
+                            "line_width": stem_lw,
+                        })
+                    else:
+                        arrows.append({
+                            "tail": (stem_x_act, y_stem_top),
+                            "head": (stem_x_act, row_cy - 1.5),
+                            "head_type": stem_ht,
+                            "color_idx": stem_col,
+                            "line_width": stem_lw,
+                        })
+
+                    if br["stem_txt"]:
+                        label_side = str(cb.get("label_side", "auto") or "auto").lower()
+                        if am["reag"] and label_side != "left":
+                            floor_y = row_cy + am["rel_min_y"] - 0.35 * bond_len
+                        else:
+                            floor_y = row_cy - 0.35 * bond_len
+                        ceil_y = y_stem_top + 0.25 * bond_len
+                        y_center_st = 0.5 * (ceil_y + floor_y)
+                        y_st_base = y_center_st - 0.5 * br["stem_lbl_h"] + 0.72 * label_size
+                        st_x = stem_x_act + 0.40 * bond_len
+                        captions.append({
+                            "text": br["stem_txt"],
+                            "x": st_x,
+                            "y": y_st_base,
+                            "justification": "Left",
+                            "color_idx": stem_col,
+                        })
+                        max_row_x = max(max_row_x, st_x + br["stem_lbl_w"])
+
+                    br_tx0 = bx0 + dx_br
+                    br_ty0 = by0 + dy_br
+                    br_tx1 = bx1 + dx_br
+                    br_ty1 = by1 + dy_br
+                    min_row_x = min(min_row_x, br_tx0) if min_row_x is not None else br_tx0
+                    max_row_x = max(max_row_x, br_tx1)
+                    min_row_y = min(min_row_y, br_ty0)
+                    max_row_y = max(max_row_y, br_ty1)
+
                 cur_x = x_head + gap
                 max_row_x = max(max_row_x, x_head)
 
@@ -676,6 +925,9 @@ def _layout_reaction_row(
     return {
         "arrows": arrows,
         "captions": captions,
+        "dividers": dividers,
+        "extra_molecules": extra_molecules,
+        "last_item_cx": last_item_cx,
         "min_row_x": min_row_x,
         "min_row_y": min_row_y,
         "max_row_x": max_row_x,
@@ -741,6 +993,183 @@ def _assemble_nested_mol_list(
         irs_out.append(ir_i)
         asms_out.append(assemble_molecule(ir_i, intent=mi, style_override=style, bundle=bundle))
     return irs_out, asms_out
+
+
+def _preassemble_convergent_branch(
+    cb: Dict[str, Any],
+    step_k: int,
+    *,
+    intent: DisplayIntent,
+    style: Dict[str, Any],
+    bundle: PackBundle,
+    bond_len: float,
+    label_size: float,
+    default_gap_bl: float = 1.1,
+) -> Optional[Dict[str, Any]]:
+    """Pre-assemble a convergent branch (1-species reagent or full horizontal reaction) in local coordinates."""
+    cb_eff = dict(cb)
+    cb_eff.pop("convergent_branch", None)
+    cb_eff.pop("convergent_branches", None)
+    cb_eff.pop("steps", None)
+    if "gap_bl" not in cb_eff or cb_eff["gap_bl"] is None:
+        cb_eff["gap_bl"] = default_gap_bl
+
+    raw_br_items = list(cb_eff.get("items") or [])
+    reac_l: List[Any] = []
+    prod_l: List[Any] = []
+    used_reac_prod = False
+
+    if not raw_br_items:
+        smi_raw = cb_eff.get("smiles")
+        if smi_raw is not None:
+            if isinstance(smi_raw, str):
+                raw_br_items = [{"smiles": smi_raw}]
+            else:
+                raw_br_items = [
+                    {"smiles": it} if isinstance(it, str) else dict(it)
+                    for it in smi_raw
+                ]
+        elif cb_eff.get("reactants") or cb_eff.get("products"):
+            used_reac_prod = True
+            reac_l = list(cb_eff.get("reactants") or [])
+            prod_l = list(cb_eff.get("products") or [])
+            raw_br_items = [
+                {"smiles": it} if isinstance(it, str) else dict(it)
+                for it in reac_l + prod_l
+            ]
+            if "connectors" not in cb_eff and reac_l and prod_l:
+                conns: List[Dict[str, Any]] = [{"kind": "plus"} for _ in range(max(0, len(reac_l) - 1))]
+                arr_base = dict((cb_eff.get("arrows") or [{}])[0]) if cb_eff.get("arrows") else {}
+                for k_a in ("reagent", "condition"):
+                    if k_a in cb_eff and cb_eff[k_a] and k_a not in arr_base:
+                        arr_base[k_a] = cb_eff[k_a]
+                conns.append({"kind": "arrow", **arr_base})
+                conns.extend({"kind": "plus"} for _ in range(max(0, len(prod_l) - 1)))
+                cb_eff["connectors"] = conns
+
+    if not raw_br_items:
+        return None
+
+    if "connectors" not in cb_eff and len(raw_br_items) >= 2 and (cb_eff.get("reagent") or cb_eff.get("condition")):
+        arr_list = [dict(a) for a in (cb_eff.get("arrows") or [{}])]
+        for k_a in ("reagent", "condition"):
+            if k_a in cb_eff and cb_eff[k_a] and k_a not in arr_list[0]:
+                arr_list[0][k_a] = cb_eff[k_a]
+        cb_eff["arrows"] = arr_list
+
+    def _as_str_list(v: Any) -> List[str]:
+        if v is None:
+            return []
+        if isinstance(v, str):
+            return [v]
+        return [str(x) if x is not None else "" for x in v]
+
+    r_lbls = _as_str_list(cb_eff.get("reactant_labels"))
+    p_lbls = _as_str_list(cb_eff.get("product_labels"))
+    lbl_titles = [""] * len(raw_br_items)
+    if used_reac_prod:
+        for i in range(min(len(r_lbls), len(reac_l))):
+            lbl_titles[i] = r_lbls[i]
+        for j in range(min(len(p_lbls), len(prod_l))):
+            lbl_titles[len(reac_l) + j] = p_lbls[j]
+    else:
+        for i in range(min(len(r_lbls), len(raw_br_items))):
+            lbl_titles[i] = r_lbls[i]
+        if p_lbls:
+            start_p = max(0, len(raw_br_items) - len(p_lbls))
+            for j, pl in enumerate(p_lbls):
+                if start_p + j < len(lbl_titles) and pl:
+                    lbl_titles[start_p + j] = pl
+
+    base_titles = _as_str_list(cb_eff.get("titles"))
+    merged_titles: List[str] = []
+    for idx in range(len(raw_br_items)):
+        t_val = base_titles[idx] if idx < len(base_titles) and base_titles[idx] else lbl_titles[idx]
+        merged_titles.append(t_val)
+    if len(base_titles) > len(merged_titles):
+        merged_titles.extend(base_titles[len(merged_titles):])
+
+    br_titles, br_subs = _extract_nested_captions(
+        raw_br_items,
+        merged_titles,
+        _as_str_list(cb_eff.get("subtitles")),
+    )
+    cb_eff["titles"] = br_titles
+    cb_eff["subtitles"] = br_subs
+
+    mol_item_specs = [it for it in raw_br_items if not (isinstance(it, dict) and "text" in it)]
+    _, br_asms = _assemble_nested_mol_list(
+        mol_item_specs,
+        intent=intent,
+        style=style,
+        bundle=bundle,
+        prefix=f"cb{step_k}_",
+        per_mol_intents=cb_eff.get("per_molecule_intents"),
+    )
+
+    mol_seq = 0
+    remapped_items: List[Any] = []
+    for it in raw_br_items:
+        if isinstance(it, dict) and "text" in it:
+            remapped_items.append(it)
+        else:
+            remapped_items.append({"mol": mol_seq})
+            mol_seq += 1
+    cb_eff["items"] = remapped_items
+    cb_eff["max_width_pt"] = 1e9
+
+    br_res = _layout_reaction_row(br_asms, cb_eff, style, bond_len, label_size)
+    br_arrows = list(br_res["arrows"])
+    br_captions = list(br_res["captions"])
+    br_dividers = list(br_res.get("dividers", []))
+
+    tmp_br = AssembledScene(
+        style=style,
+        molecules=br_asms,
+        arrows=br_arrows,
+        captions=br_captions,
+        dividers=br_dividers,
+    )
+    bx0, by0, bx1, by1 = _scene_bbox(tmp_br, style, pad=0.0)
+
+    has_multi = bool(br_arrows) or len(br_asms) >= 2 or len(remapped_items) >= 2
+    if has_multi:
+        last_it = remapped_items[-1]
+        if isinstance(last_it, dict) and "mol" in last_it:
+            lb = br_asms[int(last_it["mol"])].bbox(pad=0.0)
+            br_anchor_x = 0.5 * (lb[0] + lb[2])
+        else:
+            br_anchor_x = float(br_res.get("last_item_cx", 0.5 * (bx0 + bx1)))
+    else:
+        if len(br_asms) == 1:
+            b0 = br_asms[0].bbox(pad=0.0)
+            br_anchor_x = 0.5 * (b0[0] + b0[2])
+        else:
+            br_anchor_x = 0.5 * (bx0 + bx1)
+
+    stem_reag = str(cb.get("stem_reagent") or "")
+    stem_cond = str(cb.get("stem_condition") or "")
+    stem_parts = [p for p in (stem_reag, stem_cond) if p]
+    stem_txt = "\n".join(stem_parts)
+    if stem_txt:
+        sp_st = parse_rich_text(stem_txt, default_size=label_size, style=style)
+        stem_lbl_w, stem_lbl_h = estimate_spans_width_height(sp_st, default_size=label_size)
+    else:
+        stem_lbl_w, stem_lbl_h = 0.0, 0.0
+
+    return {
+        "spec": cb,
+        "scene": tmp_br,
+        "bbox": (bx0, by0, bx1, by1),
+        "anchor_x": br_anchor_x,
+        "width": bx1 - bx0,
+        "height": by1 - by0,
+        "left_ext": br_anchor_x - bx0,
+        "right_ext": bx1 - br_anchor_x,
+        "stem_txt": stem_txt,
+        "stem_lbl_w": stem_lbl_w,
+        "stem_lbl_h": stem_lbl_h,
+    }
 
 
 def _place_borderless_mol_grid(
@@ -1064,7 +1493,15 @@ def _layout_minimal_scope_grid(
                                 tgt_len = 0.75 * bond_len
                                 nd["x"] = float(p_rt["x"]) + (dx_s / ln_s) * tgt_len
                                 nd["y"] = float(p_rt["y"]) + (dy_s / ln_s) * tgt_len
-                        inc_bds[0]["display"] = ""
+                        is_stereo_root = any(
+                            st.kind == "tetrahedral"
+                            and st.atoms
+                            and st.atoms[0] == root_id
+                            and (st.value in ("R", "S") or st.params.get("parity") in ("CW", "CCW"))
+                            for st in leg_ir.stereo
+                        )
+                        if not is_stereo_root:
+                            inc_bds[0]["display"] = ""
                         add_wavy_scission_bar(
                             leg_asm, root_id, nid, bond_len,
                             color_idx=cut_col, line_width=1.4, at_tip=True, w_half_bl=0.32,
@@ -1806,9 +2243,20 @@ def _assemble_scene_impl(
         eff_table_spec = {**scene_spec, **(scene_spec.get("optimization_table") or {})}
         is_three_line = str(eff_table_spec.get("table_style", style.get("default_table_style", "card"))).lower() == "three_line"
         if len(asms) > 0:
-            row_res = _layout_reaction_row(asms, scene_spec, style, bond_len, label_size)
+            row_res = _layout_reaction_row(
+                asms,
+                scene_spec,
+                style,
+                bond_len,
+                label_size,
+                intent=intent,
+                bundle=bundle,
+            )
             arrows.extend(row_res["arrows"])
             captions.extend(row_res["captions"])
+            dividers.extend(row_res.get("dividers", []))
+            if row_res.get("extra_molecules"):
+                asms = list(asms) + list(row_res["extra_molecules"])
             min_rx = row_res["min_row_x"]
             rxn_w = row_res["max_row_x"] - (min_rx if min_rx is not None else 0.0)
             tbl_cx = 0.5 * ((min_rx if min_rx is not None else 0.0) + row_res["max_row_x"])
@@ -1830,7 +2278,7 @@ def _assemble_scene_impl(
             arrows=arrows,
             captions=captions,
             frames=tbl["frames"],
-            dividers=tbl["dividers"],
+            dividers=dividers + tbl["dividers"],
             graphics=graphics,
         )
         _apply_annotations(scene, list(intent.annotations or []), style, bond_len, label_size)
@@ -1933,9 +2381,20 @@ def _assemble_scene_impl(
         return _finalize_scene(scene)
 
     if kind == "reaction":
-        row_res = _layout_reaction_row(asms, scene_spec, style, bond_len, label_size)
+        row_res = _layout_reaction_row(
+            asms,
+            scene_spec,
+            style,
+            bond_len,
+            label_size,
+            intent=intent,
+            bundle=bundle,
+        )
         arrows.extend(row_res["arrows"])
         captions.extend(row_res["captions"])
+        dividers.extend(row_res.get("dividers", []))
+        if row_res.get("extra_molecules"):
+            asms = list(asms) + list(row_res["extra_molecules"])
         min_row_x = row_res["min_row_x"]
         min_row_y = row_res["min_row_y"]
         max_row_x = row_res["max_row_x"]

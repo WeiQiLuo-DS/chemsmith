@@ -718,7 +718,7 @@ class FuranoseHaworthPlugin:
             )
             internal_ids.add(ck23)
             ck_subs = [x for x in ir.neighbor_ids(ck23) if x not in (o2, o3)]
-            ang23 = [130.0, 50.0] if len(ck_subs) == 2 else [90.0] if len(ck_subs) == 1 else []
+            ang23 = [128.0, 52.0] if len(ck_subs) == 2 else [90.0] if len(ck_subs) == 1 else []
             for sub, a_deg in zip(ck_subs, ang23):
                 uv_k = (math.cos(math.radians(a_deg)), math.sin(math.radians(a_deg)))
                 coords[sub] = (coords[ck23][0] + uv_k[0] * bond_len, coords[ck23][1] + uv_k[1] * bond_len)
@@ -755,8 +755,8 @@ class FuranoseHaworthPlugin:
             h_c4 = f"__h_{c4}"
             h4_len = 0.95 * bond_len
             coords[h_c4] = (
-                coords[c4][0] + math.cos(math.radians(135.0)) * h4_len,
-                coords[c4][1] + math.sin(math.radians(135.0)) * h4_len,
+                coords[c4][0] + math.cos(math.radians(150.0)) * h4_len,
+                coords[c4][1] + math.sin(math.radians(150.0)) * h4_len,
             )
             h4_disp = "WedgedHashBegin" if c4_up else "WedgeBegin"
             internal_ids.add(h_c4)
@@ -823,16 +823,10 @@ class FuranoseHaworthPlugin:
                         coords[ck56][0] + math.cos(math.radians(54.0)) * bond_len,
                         coords[ck56][1] + math.sin(math.radians(54.0)) * bond_len,
                     )
-                    disp_o5 = _pick_wedge_or_hash_for_cip(
-                        coords[c5],
-                        [(c4, coords[c4], ""), (o5, coords[o5], "WedgeBegin"), (c6, coords[c6], "")],
-                        [4, 8, 6],
-                        target_c5_cip,
-                    )
-                    bond_styles[(c5, o5)] = {"display": disp_o5, "b": c5, "e": o5}
+                    bond_styles[(c5, o5)] = {"display": "", "b": c5, "e": o5}
                     internal_ids.update([o5, c6, o6, ck56])
                     ck_subs = [x for x in ir.neighbor_ids(ck56) if x not in (o5, o6)]
-                    ang56 = [-140.0, 140.0] if len(ck_subs) == 2 else [180.0] if len(ck_subs) == 1 else []
+                    ang56 = [-142.0, 142.0] if len(ck_subs) == 2 else [180.0] if len(ck_subs) == 1 else []
                     for sub, a_deg in zip(ck_subs, ang56):
                         uv_k = (math.cos(math.radians(a_deg)), math.sin(math.radians(a_deg)))
                         coords[sub] = (coords[ck56][0] + uv_k[0] * bond_len, coords[ck56][1] + uv_k[1] * bond_len)
@@ -850,6 +844,37 @@ class FuranoseHaworthPlugin:
                                     is_up=None,
                                 )
                             )
+                    # Emit explicit C5-H (0.88 BL) so endocyclic 5,6-ketal (c5, o5) stays plain
+                    h_c5 = f"__h_{c5}"
+                    h5_len = 0.88 * bond_len
+                    cand_h5_m30 = (
+                        coords[c5][0] + math.cos(math.radians(-30.0)) * h5_len,
+                        coords[c5][1] + math.sin(math.radians(-30.0)) * h5_len,
+                    )
+                    other_pts_c5 = [pt for aid_k, pt in coords.items() if aid_k != c5]
+                    clr_m30 = min(
+                        (math.hypot(cand_h5_m30[0] - px, cand_h5_m30[1] - py) / bond_len for px, py in other_pts_c5),
+                        default=2.0,
+                    )
+                    if clr_m30 >= 0.60:
+                        h5_xy = cand_h5_m30
+                    else:
+                        h5_xy = (
+                            coords[c5][0] + math.cos(math.radians(90.0)) * h5_len,
+                            coords[c5][1] + math.sin(math.radians(90.0)) * h5_len,
+                        )
+                    h5_disp = _pick_wedge_or_hash_for_explicit_h(
+                        coords[c5],
+                        coords[c4],
+                        coords[o5],
+                        coords[c6],
+                        h5_xy,
+                        target_c5_cip,
+                    )
+                    coords[h_c5] = h5_xy
+                    internal_ids.add(h_c5)
+                    bond_styles[(c5, h_c5)] = {"display": h5_disp, "b": c5, "e": h_c5}
+                    extra_display_h[h_c5] = {"parent": c5, "display": h5_disp}
             if not is_cyclic_56:
                 internal_ids.add(c6)
                 exocyclic_sites.append(
@@ -892,8 +917,28 @@ class FuranoseHaworthPlugin:
         def _c1_nb_sort_key(nid: str) -> Tuple[int, str]:
             el = ir.atom_by_id(nid).element
             if el in ("O", "N", "S", "F", "Cl", "Br"):
-                return (0, nid)
-            return (1, nid)
+                return (1, nid)
+            return (0, nid)
+
+        def _place_outward_ch2cf3(nb_id: str, ang_in: float) -> None:
+            if ir.atom_by_id(nb_id).element != "C" or b_ord_flat.get((c1, nb_id), 1.0) != 1.0:
+                return
+            sub_nbs = [x for x in ir.neighbor_ids(nb_id) if x != c1]
+            if len(sub_nbs) != 1:
+                return
+            cf3_c = sub_nbs[0]
+            if ir.atom_by_id(cf3_c).element != "C" or b_ord_flat.get((nb_id, cf3_c), 1.0) != 1.0:
+                return
+            cf3_leaves = [x for x in ir.neighbor_ids(cf3_c) if x != nb_id]
+            if len(cf3_leaves) != 3 or any(
+                ir.atom_by_id(x).element != "F" or len(ir.neighbor_ids(x)) != 1 for x in cf3_leaves
+            ):
+                return
+            # Canonical outward sp3 zigzag: C1->CH2 (-56 deg) then CH2->CF3 (+4 deg, right away from ring)
+            ang_out = ang_in + 60.0
+            uv2 = (math.cos(math.radians(ang_out)), math.sin(math.radians(ang_out)))
+            coords[cf3_c] = (coords[nb_id][0] + uv2[0] * bond_len, coords[nb_id][1] + uv2[1] * bond_len)
+            internal_ids.add(cf3_c)
 
         if len(c1_nbs) >= 2 and (anom_style == "plain" or (anom_style == "auto" and not has_c1_tet)):
             c1_nbs_sorted = sorted(c1_nbs, key=_c1_nb_sort_key)
@@ -915,6 +960,7 @@ class FuranoseHaworthPlugin:
                         display="",
                     )
                 )
+                _place_outward_ch2cf3(nb, ang)
         else:
             for nb in c1_nbs:
                 is_planar_c1 = is_c1_rad or (b_ord_flat.get((c1, nb), 1.0) >= 2.0) or (len(c1_nbs) == 1 and not has_c1_tet)
@@ -946,6 +992,7 @@ class FuranoseHaworthPlugin:
                         display=disp,
                     )
                 )
+                _place_outward_ch2cf3(nb, ang)
 
         return LockedSubgraph(
             match=match,
@@ -1328,6 +1375,62 @@ def _pick_wedge_or_hash_for_cip(
             o4_proxy: (nbrs_xy_disp[0][1][0] + 10.0, -nbrs_xy_disp[0][1][1] + 5.0, 0.0),
             c4_proxy2: (nbrs_xy_disp[0][1][0] + 10.0, -nbrs_xy_disp[0][1][1] - 5.0, 0.0),
             o6_i: (nbrs_xy_disp[2][1][0] - 10.0, -nbrs_xy_disp[2][1][1], 0.0),
+        }
+        m = rw.GetMol()
+        cf = Chem.Conformer(m.GetNumAtoms())
+        for k, pt in pos.items():
+            cf.SetAtomPosition(k, Point3D(*pt))
+        cid_c = m.AddConformer(cf, assignId=True)
+        Chem.SanitizeMol(m)
+        Chem.AssignChiralTypesFromBondDirs(m, cid_c)
+        Chem.AssignStereochemistry(m, cleanIt=True, force=True)
+        cip = dict(Chem.FindMolChiralCenters(m, includeCIP=True)).get(c5_i)
+        if cip == target_cip:
+            return candidate_disp
+    return "WedgeBegin"
+
+
+def _pick_wedge_or_hash_for_explicit_h(
+    center_xy: Tuple[float, float],
+    c4_xy: Tuple[float, float],
+    o5_xy: Tuple[float, float],
+    c6_xy: Tuple[float, float],
+    h_xy: Tuple[float, float],
+    target_cip: str,
+) -> str:
+    """Compute whether WedgeBegin or WedgedHashBegin on (C5 -> explicit H) gives target_cip via 2D bond-dirs."""
+    from rdkit import Chem
+    from rdkit.Geometry import Point3D
+
+    for candidate_disp in ("WedgeBegin", "WedgedHashBegin"):
+        rw = Chem.RWMol()
+        c5_i = rw.AddAtom(Chem.Atom(6))
+        c4_i = rw.AddAtom(Chem.Atom(6))
+        o4_proxy = rw.AddAtom(Chem.Atom(8))
+        c4_proxy2 = rw.AddAtom(Chem.Atom(6))
+        o5_i = rw.AddAtom(Chem.Atom(8))
+        c6_i = rw.AddAtom(Chem.Atom(6))
+        o6_i = rw.AddAtom(Chem.Atom(8))
+        h5_i = rw.AddAtom(Chem.Atom(1))
+        rw.AddBond(c5_i, c4_i, Chem.BondType.SINGLE)
+        rw.AddBond(c4_i, o4_proxy, Chem.BondType.SINGLE)
+        rw.AddBond(c4_i, c4_proxy2, Chem.BondType.SINGLE)
+        rw.AddBond(c5_i, o5_i, Chem.BondType.SINGLE)
+        rw.AddBond(c5_i, c6_i, Chem.BondType.SINGLE)
+        rw.AddBond(c6_i, o6_i, Chem.BondType.SINGLE)
+        rw.AddBond(c5_i, h5_i, Chem.BondType.SINGLE)
+        b_h5 = rw.GetBondBetweenAtoms(c5_i, h5_i)
+        b_h5.SetBondDir(Chem.BondDir.BEGINWEDGE if candidate_disp == "WedgeBegin" else Chem.BondDir.BEGINDASH)
+
+        pos = {
+            c5_i: (center_xy[0], -center_xy[1], 0.0),
+            c4_i: (c4_xy[0], -c4_xy[1], 0.0),
+            o5_i: (o5_xy[0], -o5_xy[1], 0.0),
+            c6_i: (c6_xy[0], -c6_xy[1], 0.0),
+            h5_i: (h_xy[0], -h_xy[1], 0.0),
+            o4_proxy: (c4_xy[0] + 10.0, -c4_xy[1] + 5.0, 0.0),
+            c4_proxy2: (c4_xy[0] + 10.0, -c4_xy[1] - 5.0, 0.0),
+            o6_i: (c6_xy[0] - 10.0, -c6_xy[1], 0.0),
         }
         m = rw.GetMol()
         cf = Chem.Conformer(m.GetNumAtoms())

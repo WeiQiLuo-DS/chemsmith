@@ -642,6 +642,12 @@ def relax_peripheral_energy(
     prior_map: Dict[Tuple[str, str], ExoPrior] = {(ep.core_id, ep.sub_id): ep for ep in exo_priors}
 
     # Movable leaves: degree-1 placed atoms not in frozen_ids (ring cores, bridges, glycerol tails, stitched rings)
+    sp_atoms: Set[str] = {
+        aid_sp
+        for b in ir.bonds
+        if float(b.order or 1.0) >= 2.5
+        for aid_sp in (b.a, b.b)
+    }
     leaves: List[Tuple[str, str, Optional[ExoPrior]]] = []
     for aid in sorted(coords.keys()):
         if aid in frozen_ids:
@@ -650,6 +656,8 @@ def relax_peripheral_energy(
         if len(nbs) != 1:
             continue
         par = nbs[0]
+        if par in sp_atoms:
+            continue
         ep = prior_map.get((par, aid))
         leaves.append((aid, par, ep))
 

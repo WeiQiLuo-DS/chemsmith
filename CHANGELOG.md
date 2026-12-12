@@ -4,6 +4,28 @@ All notable changes to **ChemSmith** are documented in this file.
 
 ## [Unreleased]
 
+## [0.3.2] - 2026-12-12
+
+### Added
+- **Canonical 3D Adamantane Cage & IUPAC Steroid Scaffolds (`scaffolds/adamantane_cage.py`, `scaffolds/steroid_tetracycle.py`, `scaffolds/__init__.py`)**:
+  - Added `AdamantanePlugin` (`priority = 45`) projecting regular Td adamantane cages into crisp 3D chair perspective with uniform `[0.85, 1.10] BL` edges, automatic single interior `CrossingBonds` depth break (`+5/-5`), and RDKit 2D star-verified wedges for chiral cage substituents (`1-adamantanol`, `2-adamantanol`, `1-adamantyl` glycosides).
+  - Added `SteroidPlugin` (`priority = 48`) laying out cyclopentanoperhydrophenanthrene `6-6-6-5` IUPAC A-B-C-D tetracycles at exact `1.000 BL` with strictly vertical `C10`/`C13` angular methyls (`-90°`), automatic `0.88 BL` explicit `C8`/`C9`/`C14` (and `C5`) bridgehead stereochemical H atoms, and star-verified `WedgeBegin`/`WedgedHashBegin` bonds (`cholesterol`, `estradiol`, `testosterone`, cholesteryl glycosides).
+- **Convergent Vertical T-Branch Arrows on Reaction Schemes (`core/ir.py`, `layout/scene_layout.py`)**:
+  - Added `convergent_branch` / `convergent_branches` support (both on `scene` keyed by `step`/`arrow_index` and inline on `scene.arrows[k]`) with strict schema validation (`step`, `arrow_index`, `reactants`, `products`, `reagent`, `condition`, `reactant_labels`, `product_labels`, `stem_x_frac`, `stem_head_type`, `stem_reagent`, `stem_condition`).
+  - Automatically pre-assembles single-species or multi-step horizontal branches above the target reaction arrow, drops a clean vertical T-stem onto the main shaft, and offsets main-arrow reagent captions away from the vertical stem with zero text overlap.
+
+### Changed
+- **Explicit `-CH2-CF3` Zigzag, Quaternary `C1` Slot Ordering, `(4R, 5R)` Furanose `C5-H` & Stereogenic Legend Preservation (`abbreviations.json`, `superatom/fragment_engine.py`, `scaffolds/furanose_haworth.py`, `scaffolds/pyranose_chair.py`, `layout/scene_layout.py`)**:
+  - Marked `CH2CF3` with `"default_collapse": false` (retaining all `72` built-in abbreviations) so `-CH2-CF3` draws as an explicit `-CH2-` carbon zigzag terminated by `-CF3` by default, while `abbreviate.force_abbreviate={"CH2CF3": true}` still collapses it on demand.
+  - Standardized quaternary `C1` slot ordering (carbon branch UP / heteroatom branch DOWN) and emitted explicit `0.88 BL` `C5-H` (`WedgeBegin` for `(4R, 5R)` `2,3:5,6-di-O-isopropylidene-D-Manf`) so endocyclic `5,6`-ketal bonds remain plain while passing exact Gate 1 InChIKey/CIP checks.
+  - Preserved `WedgeBegin`/`WedgedHashBegin` on stereogenic `[*]` wildcard attachment bonds in `scope_grid` `legend` boxes (e.g., `Man =` without glycosidic oxygen) while keeping non-stereogenic `O-[*]` stubs plain with flush-tip wavy caps.
+- **Automatic `1C4` Chairs for L-Sugars, Compact Bis-Dioxolane Galactopyranoses & `2-CF3` Clearance (`scaffolds/pyranose_chair.py`)**:
+  - Resolved `conformer="auto"` dynamically via `C6` orientation and added a 6-deoxy ring-walking tiebreaker so `L-Rhap` and `L-Fucp` automatically render in authentic `1C4` chair conformations.
+  - Tightened fused 5-membered dioxolane ketal leg optimization (`leg_bl` in `[0.96, 1.06]`) for compact `1,2:3,4-di-O-isopropylidene-α-D-Galp` rings and widened reflected equatorial `C2` lobe angle to `118°` so `2-deoxy-2-CF3` substituents clear axial `C1-OMe`.
+- **Symmetric `Ph2P(O)H` Orientation & Exact `180.00°` Internal Alkynes (`layout/mol_assembler.py`, `scaffolds/generic_coordgen.py`, `layout/energy.py`)**:
+  - Oriented acyclic neutral `R2P(=O)H` centers symmetrically with `P=O` straight UP (`-90°`), explicit `P-H` straight DOWN (`+90°`), and mirror-symmetric achiral aryl rings.
+  - Added `_enforce_sp_alkyne_collinearity` and sp-atom relaxation guards across single- and multi-scaffold assembly so internal alkynes (aryl, phosphine-oxide, and glycosyl alkynes) maintain exact `180.00°` linearity.
+
 ## [0.3.1] - 2026-12-11
 
 ### Added

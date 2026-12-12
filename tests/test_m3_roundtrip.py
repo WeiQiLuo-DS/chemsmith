@@ -178,29 +178,33 @@ class TestM3Roundtrip(unittest.TestCase):
                         disp_rt4[(v, u)] = d
 
                     h_nodes = [nid for nid, info in nodes_rt4.items() if info["el"] == 1]
-                    self.assertEqual(len(h_nodes), 1, f"Expected exactly 1 explicit stereo H, got {h_nodes}")
-                    h4_id = h_nodes[0]
-                    c4_id = adj_rt4[h4_id][0]
-                    self.assertIn((c4_id, h4_id, "WedgedHashBegin"), b_list_rt4)
-
-                    # C4-C5 is the neighbor of C4 bonded to O5 (element 8) and degree-2 CH2 (C6)
+                    self.assertEqual(len(h_nodes), 2, f"Expected 2 explicit stereo Hs (C4-H and C5-H), got {h_nodes}")
+                    h_by_parent = {adj_rt4[hid][0]: hid for hid in h_nodes}
+                    # Identify C5 as the H-bearing carbon bonded to O5 (el=8) and a degree-2 CH2 (C6)
                     c5_cands = [
-                        nb for nb in adj_rt4[c4_id]
-                        if nb != h4_id and nodes_rt4[nb]["el"] == 6
-                        and any(nodes_rt4[x]["el"] == 8 and x != nb for x in adj_rt4[nb])
+                        cid for cid in h_by_parent
+                        if nodes_rt4[cid]["el"] == 6
+                        and any(nodes_rt4[x]["el"] == 8 for x in adj_rt4[cid])
                         and any(
                             len(adj_rt4[x]) == 2 and any(nodes_rt4[y]["el"] == 8 for y in adj_rt4[x])
-                            for x in adj_rt4[nb]
-                            if nodes_rt4[x]["el"] == 6 and x != c4_id
+                            for x in adj_rt4[cid]
+                            if nodes_rt4[x]["el"] == 6
                         )
                     ]
                     self.assertEqual(len(c5_cands), 1)
                     c5_id = c5_cands[0]
+                    h5_id = h_by_parent[c5_id]
+                    c4_cands = [cid for cid in h_by_parent if cid != c5_id]
+                    self.assertEqual(len(c4_cands), 1)
+                    c4_id = c4_cands[0]
+                    h4_id = h_by_parent[c4_id]
+                    self.assertIn((c4_id, h4_id, "WedgedHashBegin"), b_list_rt4)
+                    self.assertIn((c5_id, h5_id, "WedgeBegin"), b_list_rt4)
                     self.assertEqual(disp_rt4[(c4_id, c5_id)], "", "C4-C5 inter-ring bond must be plain")
 
                     o5_id = next(nb for nb in adj_rt4[c5_id] if nodes_rt4[nb]["el"] == 8)
-                    c6_id = next(nb for nb in adj_rt4[c5_id] if nb not in (c4_id, o5_id) and nodes_rt4[nb]["el"] == 6)
-                    self.assertIn((c5_id, o5_id, "WedgedHashBegin"), b_list_rt4)
+                    c6_id = next(nb for nb in adj_rt4[c5_id] if nb not in (c4_id, o5_id, h5_id) and nodes_rt4[nb]["el"] == 6)
+                    self.assertEqual(disp_rt4[(c5_id, o5_id)], "", "Endocyclic 5,6-ketal C5-O5 bond must be plain")
                     self.assertEqual(disp_rt4[(c5_id, c6_id)], "")
                     self.assertLess(nodes_rt4[o5_id]["x"], nodes_rt4[c5_id]["x"] - 0.7 * bl_rt4)
                     self.assertLess(nodes_rt4[c6_id]["y"], nodes_rt4[c5_id]["y"] - 0.8 * bl_rt4)

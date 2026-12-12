@@ -199,7 +199,7 @@ def derive_chair_exo_priors(
         min_ext_ax = min(_adiff_deg(ax_deg, ext1), _adiff_deg(ax_deg, ext2))
         if min_ext_ax > 60.0:
             # Reflected alternative equatorial lobe across vertical axis (for avoiding anomeric/neighboring axial crowding)
-            alt_deg = (105.0 if eq_deg > 0 else -105.0) if abs(eq_deg) < 90.0 else (75.0 if eq_deg > 0 else -75.0)
+            alt_deg = (118.0 if eq_deg > 0 else -118.0) if abs(eq_deg) < 90.0 else (75.0 if eq_deg > 0 else -75.0)
             eq_lobes = (round(eq_deg, 1), alt_deg)
         else:
             eq_lobes = (round(eq_deg, 1),)
@@ -496,6 +496,17 @@ class PyranoseChairPlugin:
                 if len(exo_o) == 1 and exo_o[0].GetSymbol() == "C":
                     if any(n.GetSymbol() == "O" or _is_sugar_het_or_generic(n.GetIdx()) for n in exo_o[0].GetNeighbors()):
                         sc += 5
+                    else:
+                        # Clean tiebreaker for 6-deoxy sugars (L-Rhap, L-Fucp, including C-glycosides):
+                        # prefer C5 having an exocyclic C6 (-CH3 / -CH2R) when candidate C1 lacks a matching carbon/methyl.
+                        o_is_me = sum(1 for n in exo_o[0].GetNeighbors() if n.GetAtomicNum() > 1) == 1
+                        c_has_c = any(x.GetSymbol() == "C" for x in exo_c)
+                        c_has_me = any(
+                            x.GetSymbol() == "C" and sum(1 for n in x.GetNeighbors() if n.GetAtomicNum() > 1) == 1
+                            for x in exo_c
+                        )
+                        if (not c_has_c) or (o_is_me and not c_has_me):
+                            sc += 1
                 return sc
 
             if forced_step is not None:
@@ -672,7 +683,12 @@ class PyranoseChairPlugin:
         options: Optional[Dict[str, Any]] = None,
     ) -> LockedSubgraph:
         options = options or {}
-        conformer = str(options.get("conformer", match.params.get("conformer", "4C1")))
+        raw_conf = options.get("conformer")
+        conformer = str(match.params.get("conformer", "4C1") if (not raw_conf or str(raw_conf).lower() == "auto") else raw_conf)
+        if conformer.lower() == "auto":
+            exo_probe = self._resolve_exo_up_map(ir, match)
+            c6_probe = match.atom_map.get("C6")
+            conformer = ("4C1" if exo_probe[c6_probe] else "1C4") if (c6_probe and c6_probe in exo_probe) else "4C1"
         view = str(options.get("view", match.params.get("view", "default")))
         is_1c4 = conformer in ("1C4", "2C5", "5H4", "3H4")
         is_xflip = view == "x_flip"
@@ -843,6 +859,30 @@ class PyranoseChairPlugin:
                             )
                         )
 
+            # For non-spiro quaternary C1 with unassigned stereo, deterministically assign carbon branches
+            # to the UP/equatorial slot and heteroatoms (O/N/S) to the DOWN/axial slot so two branches never collide.
+            quat_c1_up: Dict[str, bool] = {}
+            if (
+                role == "C1"
+                and len(nbs) >= 2
+                and not spiro_placed
+                and cid not in sp2_ring_atoms
+                and all(b_ord_map.get((cid, x), 1.0) < 2.0 for x in nbs)
+            ):
+                missing_exo = [x for x in nbs if x not in exo_up_map]
+                if (cid not in defined_stereo_atoms) or missing_exo:
+                    if len(nbs) == 2 and len(missing_exo) == 1 and cid in defined_stereo_atoms:
+                        known_nb = next(x for x in nbs if x in exo_up_map)
+                        quat_c1_up[missing_exo[0]] = not exo_up_map[known_nb]
+                    else:
+                        c1_sorted = sorted(
+                            nbs,
+                            key=lambda nid: (1 if ir.atom_by_id(nid).element in ("O", "N", "S", "F", "Cl", "Br") else 0, nid),
+                        )
+                        quat_c1_up[c1_sorted[0]] = True
+                        for other_nb in c1_sorted[1:]:
+                            quat_c1_up[other_nb] = False
+
             for nb in nbs:
                 if nb in spiro_placed:
                     continue
@@ -875,7 +915,7 @@ class PyranoseChairPlugin:
                 b_ir = bond_ir_map.get((cid, nb))
                 b_disp_ir = (b_ir.display or "").strip().lower() if (b_ir and b_ir.display) else ""
                 has_stereo_at_c = cid in defined_stereo_atoms
-                is_up = exo_up_map.get(nb, False)
+                is_up = quat_c1_up[nb] if nb in quat_c1_up else exo_up_map.get(nb, False)
                 face_key = "up" if is_up else "down"
                 lobe_degs, len_bl, is_ax = lobes_table[role][face_key]
                 ang_deg = lobe_degs[0]
@@ -1200,8 +1240,9 @@ class PyranoseChairPlugin:
             avoid_pts = [coords[r] for r in ring_order if r not in (ca, cb)]
             if "C6" in amap and amap["C6"] in coords:
                 avoid_pts.append(coords[amap["C6"]])
+            rot_c6_subs = {sub6 for _, sub6 in c6_rotamer_atoms}
             for prev_id, prev_xy in coords.items():
-                if prev_id not in ring_ids and prev_id not in (oa, ob, ck, amap.get("C6")):
+                if prev_id not in ring_ids and prev_id not in (oa, ob, ck, amap.get("C6")) and prev_id not in rot_c6_subs:
                     avoid_pts.append(prev_xy)
             up_a_vecs = [_unit_vec(a) for a in chair_exo_lobes(conformer, "default", glycal=is_endo_glycal, oxocarbenium=is_oxocarbenium)[role_a]["up"][0]]
             dn_a_vecs = [_unit_vec(a) for a in chair_exo_lobes(conformer, "default", glycal=is_endo_glycal, oxocarbenium=is_oxocarbenium)[role_a]["down"][0]]
@@ -1227,63 +1268,83 @@ class PyranoseChairPlugin:
                 dot_p = max(-1.0, min(1.0, (vx_c * pref_v[0] + vy_c * pref_v[1]) / ln_c))
                 return math.degrees(math.acos(dot_p))
 
-            # Small candidate grid preserving face truth and maximizing ring/C6 clearance
+            # Small candidate grid preserving face truth and maximizing ring/C6 clearance.
+            # Prefer compact ketal legs (0.96..1.06 BL); only extend to (1.12..1.24 BL) when
+            # a trans-chair cis-acetal (e.g. 1C4 cis-UP 2,3-acetonide) must clear rear ring bonds.
             best_ac = None
             best_sc = -1e9
-            for tilt in (0.0, -6.0, +6.0, -12.0, +12.0, -20.0, +20.0, -28.0, +28.0, -36.0, +36.0, -44.0, +44.0):
-                b_a_ang = base_ang + tilt
-                for splay in (4.0, 10.0, 16.0, 22.0, 28.0, 34.0):
-                    for leg_bl in (1.00, 1.12, 1.24):
-                        u1 = _unit_vec(b_a_ang + splay)
-                        u2 = _unit_vec(b_a_ang - splay)
-                        cand_oa1 = (pa0[0] + u1[0] * leg_bl * bond_len, pa0[1] + u1[1] * leg_bl * bond_len)
-                        cand_oa2 = (pa0[0] + u2[0] * leg_bl * bond_len, pa0[1] + u2[1] * leg_bl * bond_len)
-                        if _dist(cand_oa1, pb0) >= _dist(cand_oa2, pb0):
-                            poa = cand_oa1
-                            pob = (pb0[0] + u2[0] * leg_bl * bond_len, pb0[1] + u2[1] * leg_bl * bond_len)
-                        else:
-                            poa = cand_oa2
-                            pob = (pb0[0] + u1[0] * leg_bl * bond_len, pb0[1] + u1[1] * leg_bl * bond_len)
-                        if _seg_cross(pa0, poa, pb0, pob):
-                            continue
-                        if not _keeps_face(pa0, poa, exo_up_map.get(oa, False), up_a_vecs, dn_a_vecs):
-                            continue
-                        if not _keeps_face(pb0, pob, exo_up_map.get(ob, False), up_b_vecs, dn_b_vecs):
-                            continue
-                        d_oo = _dist(poa, pob)
-                        if d_oo > 1.90 * bond_len or d_oo < 0.70 * bond_len:
-                            continue
-                        mx_o, my_o = 0.5 * (poa[0] + pob[0]), 0.5 * (poa[1] + pob[1])
-                        ux_o, uy_o = (pob[0] - poa[0]) / d_oo, (pob[1] - poa[1]) / d_oo
-                        no1, no2 = (-uy_o, ux_o), (uy_o, -ux_o)
-                        no = no1 if (no1[0] * pref_dir[0] + no1[1] * pref_dir[1]) >= (no2[0] * pref_dir[0] + no2[1] * pref_dir[1]) else no2
-                        h_ck = math.sqrt(max((0.96 * bond_len) ** 2 - (0.5 * d_oo) ** 2, (0.45 * bond_len) ** 2))
-                        pck = (mx_o + no[0] * h_ck, my_o + no[1] * h_ck)
-                        min_clr = min(
-                            min((_dist(pt, rp) / bond_len for pt in (poa, pob, pck) for rp in avoid_pts), default=2.0),
-                            min((_dist(poa, pa0) / bond_len, _dist(pob, pb0) / bond_len)),
-                        )
-                        cross_cnt = 0
-                        for sg1 in ((ca, oa, pa0, poa), (cb, ob, pb0, pob), (oa, ck, poa, pck), (ob, ck, pob, pck)):
-                            for r_u, r_v in rear_ring_edges:
-                                if sg1[0] in (r_u, r_v) or sg1[1] in (r_u, r_v):
-                                    continue
-                                if _seg_cross(sg1[2], sg1[3], coords[r_u], coords[r_v]):
-                                    cross_cnt += 1
-                        dev_a = _lobe_dev_deg(pa0, poa, va_pref)
-                        dev_b = _lobe_dev_deg(pb0, pob, vb_pref)
-                        ax_pen = (0.35 if (is_ax_a and dev_a > 18.0) or (is_ax_b and dev_b > 18.0) else 0.0)
-                        sc = (
-                            min(min_clr, 1.15)
-                            - 0.015 * abs(tilt)
-                            - 0.010 * (dev_a + dev_b)
-                            - ax_pen
-                            - 0.15 * abs(leg_bl - 1.0)
-                            - 0.50 * cross_cnt
-                        )
-                        if min_clr >= 0.52 and sc > best_sc:
-                            best_sc = sc
-                            best_ac = (poa, pob, pck, no)
+            for leg_tier in ((0.96, 1.00, 1.06), (1.12, 1.18, 1.24)):
+                for tilt in (0.0, -6.0, +6.0, -12.0, +12.0, -20.0, +20.0, -28.0, +28.0, -36.0, +36.0, -44.0, +44.0):
+                    b_a_ang = base_ang + tilt
+                    for splay in (4.0, 10.0, 16.0, 22.0, 28.0, 34.0):
+                        for leg_bl in leg_tier:
+                            u1 = _unit_vec(b_a_ang + splay)
+                            u2 = _unit_vec(b_a_ang - splay)
+                            cand_oa1 = (pa0[0] + u1[0] * leg_bl * bond_len, pa0[1] + u1[1] * leg_bl * bond_len)
+                            cand_oa2 = (pa0[0] + u2[0] * leg_bl * bond_len, pa0[1] + u2[1] * leg_bl * bond_len)
+                            if _dist(cand_oa1, pb0) >= _dist(cand_oa2, pb0):
+                                poa = cand_oa1
+                                pob = (pb0[0] + u2[0] * leg_bl * bond_len, pb0[1] + u2[1] * leg_bl * bond_len)
+                            else:
+                                poa = cand_oa2
+                                pob = (pb0[0] + u1[0] * leg_bl * bond_len, pb0[1] + u1[1] * leg_bl * bond_len)
+                            if _seg_cross(pa0, poa, pb0, pob):
+                                continue
+                            if not _keeps_face(pa0, poa, exo_up_map.get(oa, False), up_a_vecs, dn_a_vecs):
+                                continue
+                            if not _keeps_face(pb0, pob, exo_up_map.get(ob, False), up_b_vecs, dn_b_vecs):
+                                continue
+                            d_oo = _dist(poa, pob)
+                            if d_oo > 1.90 * bond_len or d_oo < 0.70 * bond_len:
+                                continue
+                            mx_o, my_o = 0.5 * (poa[0] + pob[0]), 0.5 * (poa[1] + pob[1])
+                            ux_o, uy_o = (pob[0] - poa[0]) / d_oo, (pob[1] - poa[1]) / d_oo
+                            no1, no2 = (-uy_o, ux_o), (uy_o, -ux_o)
+                            out_vx = mx_o - 0.5 * (pa0[0] + pb0[0])
+                            out_vy = my_o - 0.5 * (pa0[1] + pb0[1])
+                            no = no1 if (no1[0] * out_vx + no1[1] * out_vy) >= (no2[0] * out_vx + no2[1] * out_vy) else no2
+                            h_ck = math.sqrt(max((0.96 * bond_len) ** 2 - (0.5 * d_oo) ** 2, (0.45 * bond_len) ** 2))
+                            pck = (mx_o + no[0] * h_ck, my_o + no[1] * h_ck)
+                            if (
+                                _seg_cross(poa, pck, pb0, pob)
+                                or _seg_cross(pob, pck, pa0, poa)
+                                or _seg_cross(poa, pck, pa0, pb0)
+                                or _seg_cross(pob, pck, pa0, pb0)
+                            ):
+                                continue
+                            min_clr = min(
+                                min((_dist(pt, rp) / bond_len for pt in (poa, pob, pck) for rp in avoid_pts), default=2.0),
+                                _dist(poa, pa0) / bond_len,
+                                _dist(pob, pb0) / bond_len,
+                                _dist(pck, pa0) / bond_len,
+                                _dist(pck, pb0) / bond_len,
+                                _dist(poa, pb0) / bond_len,
+                                _dist(pob, pa0) / bond_len,
+                            )
+                            cross_cnt = 0
+                            for sg1 in ((ca, oa, pa0, poa), (cb, ob, pb0, pob), (oa, ck, poa, pck), (ob, ck, pob, pck)):
+                                for r_u, r_v in rear_ring_edges:
+                                    if sg1[0] in (r_u, r_v) or sg1[1] in (r_u, r_v):
+                                        continue
+                                    if _seg_cross(sg1[2], sg1[3], coords[r_u], coords[r_v]):
+                                        cross_cnt += 1
+                            dev_a = _lobe_dev_deg(pa0, poa, va_pref)
+                            dev_b = _lobe_dev_deg(pb0, pob, vb_pref)
+                            ax_pen = (0.35 if (is_ax_a and dev_a > 18.0) or (is_ax_b and dev_b > 18.0) else 0.0)
+                            sc = (
+                                min(min_clr, 1.15)
+                                - 0.015 * abs(tilt)
+                                - 0.010 * (dev_a + dev_b)
+                                - ax_pen
+                                - 1.2 * abs(leg_bl - 1.0)
+                                - 0.25 * abs(d_oo / bond_len - 1.25)
+                                - 0.50 * cross_cnt
+                            )
+                            if min_clr >= 0.52 and sc > best_sc:
+                                best_sc = sc
+                                best_ac = (poa, pob, pck, no)
+                if best_ac is not None:
+                    break
             if best_ac is None:
                 # Fallback clean outward placement along pref_dir
                 u1 = _unit_vec(base_ang + 18.0)
@@ -1296,9 +1357,14 @@ class PyranoseChairPlugin:
                     poa, pob = cand2, (pb0[0] + u1[0] * bond_len, pb0[1] + u1[1] * bond_len)
                 mx_o, my_o = 0.5 * (poa[0] + pob[0]), 0.5 * (poa[1] + pob[1])
                 d_oo = _dist(poa, pob) or 1.0
+                ux_f, uy_f = (pob[0] - poa[0]) / d_oo, (pob[1] - poa[1]) / d_oo
+                nf1, nf2 = (-uy_f, ux_f), (uy_f, -ux_f)
+                out_fx = mx_o - 0.5 * (pa0[0] + pb0[0])
+                out_fy = my_o - 0.5 * (pa0[1] + pb0[1])
+                nf = nf1 if (nf1[0] * out_fx + nf1[1] * out_fy) >= (nf2[0] * out_fx + nf2[1] * out_fy) else nf2
                 h_ck = math.sqrt(max((0.96 * bond_len) ** 2 - (0.5 * d_oo) ** 2, (0.45 * bond_len) ** 2))
-                pck = (mx_o + pref_dir[0] * h_ck, my_o + pref_dir[1] * h_ck)
-                best_ac = (poa, pob, pck, pref_dir)
+                pck = (mx_o + nf[0] * h_ck, my_o + nf[1] * h_ck)
+                best_ac = (poa, pob, pck, nf)
 
             poa, pob, pck, no_ck = best_ac
             coords[oa] = poa

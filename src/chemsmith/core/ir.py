@@ -195,6 +195,7 @@ _ARROW_ALLOWED_KEYS = frozenset({
     "equilibrium_gap_pt",
     "failed",
     "cross",
+    "convergent_branch",
 })
 
 _CONNECTOR_ALLOWED_KEYS = _ARROW_ALLOWED_KEYS | frozenset({"kind"})
@@ -245,6 +246,7 @@ _SCENE_ALLOWED_KEYS = frozenset({
     "legend", "legend_box", "unsuccessful_items", "unsuccessful",
     "unsuccessful_titles", "unsuccessful_subtitles", "show_bottom_rule",
     "cycle_style", "col_spans",
+    "convergent_branch", "convergent_branches",
 }) | _OPT_TABLE_ALLOWED_KEYS
 
 _SLIDE_FRAME_ALLOWED_KEYS = frozenset({
@@ -326,6 +328,14 @@ _UNSUCCESSFUL_DICT_ALLOWED_KEYS = frozenset({
     "items", "titles", "subtitles", "per_row", "label", "title",
 })
 
+_CONVERGENT_BRANCH_ALLOWED_KEYS = frozenset({
+    "step", "arrow_index", "items", "reactants", "products", "smiles",
+    "arrows", "connectors", "reagent", "condition", "titles", "subtitles",
+    "reactant_labels", "product_labels", "align", "gap_bl", "per_molecule_intents",
+    "stem_length_bl", "stem_x_frac", "stem_head_type", "stem_color", "line_width",
+    "label_side", "stem_reagent", "stem_condition",
+})
+
 
 def _validate_nested_smiles_item(item: Any, path: str) -> None:
     if isinstance(item, str):
@@ -341,6 +351,41 @@ def _validate_nested_smiles_item(item: Any, path: str) -> None:
             raise ValueError(f"Invalid SMILES in '{path}.smiles': {smi!r}")
 
 
+def _validate_convergent_branch(cb: Any, path: str) -> None:
+    if not isinstance(cb, dict):
+        raise ValueError(f"Field '{path}' must be a dict.")
+    reject_unknown_keys(cb, _CONVERGENT_BRANCH_ALLOWED_KEYS, path)
+    for idx_k in ("step", "arrow_index"):
+        if cb.get(idx_k) is not None:
+            v = cb[idx_k]
+            if not isinstance(v, int) or isinstance(v, bool) or v < 0:
+                raise ValueError(f"Field '{path}.{idx_k}' must be a non-negative integer.")
+    if cb.get("stem_x_frac") is not None:
+        fx = cb["stem_x_frac"]
+        if isinstance(fx, bool) or not isinstance(fx, (int, float)) or not (0.0 < float(fx) < 1.0):
+            raise ValueError(f"Field '{path}.stem_x_frac' must be a float strictly between 0.0 and 1.0.")
+    if cb.get("stem_head_type") is not None:
+        ht = cb["stem_head_type"]
+        if not isinstance(ht, str) or ht not in ("", "Full", "HalfLeft", "HalfRight"):
+            raise ValueError(
+                f"Field '{path}.stem_head_type' must be one of '', 'Full', 'HalfLeft', 'HalfRight'."
+            )
+    if "arrows" in cb:
+        _validate_arrow_list(cb["arrows"], f"{path}.arrows", allow_kind=False)
+    if "connectors" in cb:
+        _validate_arrow_list(cb["connectors"], f"{path}.connectors", allow_kind=True)
+    for list_k in ("items", "reactants", "products", "smiles"):
+        if cb.get(list_k) is not None:
+            val = cb[list_k]
+            if list_k == "smiles" and isinstance(val, str):
+                _validate_nested_smiles_item(val, f"{path}.{list_k}")
+            elif isinstance(val, list):
+                for idx, it in enumerate(val):
+                    _validate_nested_smiles_item(it, f"{path}.{list_k}[{idx}]")
+            else:
+                raise ValueError(f"Field '{path}.{list_k}' must be a list.")
+
+
 def _validate_steps_list(steps: Any, path: str) -> None:
     if steps is None:
         return
@@ -352,6 +397,8 @@ def _validate_steps_list(steps: Any, path: str) -> None:
         for bkey in ("failed", "cross"):
             if bkey in st and not isinstance(st[bkey], bool):
                 raise ValueError(f"Field '{path}[{idx}].{bkey}' must be a bool.")
+        if st.get("convergent_branch") is not None:
+            _validate_convergent_branch(st["convergent_branch"], f"{path}[{idx}].convergent_branch")
 
 
 def _validate_scope_extras(sc: Dict[str, Any], path: str) -> None:
@@ -429,6 +476,8 @@ def _validate_arrow_list(items: Any, path: str, *, allow_kind: bool = False) -> 
                 ),
             },
         )
+        if entry.get("convergent_branch") is not None:
+            _validate_convergent_branch(entry["convergent_branch"], f"{path}[{idx}].convergent_branch")
 
 
 def _validate_orientations(orientations: Any, *, path: str) -> Dict[str, Any]:
@@ -486,6 +535,21 @@ def normalize_and_validate_scene(scene_spec: Optional[Dict[str, Any]], *, path: 
         _validate_arrow_list(sc["connectors"], f"{path}.connectors", allow_kind=True)
     if "steps" in sc:
         _validate_steps_list(sc["steps"], f"{path}.steps")
+    if sc.get("convergent_branch") is not None:
+        cb_raw = sc["convergent_branch"]
+        if isinstance(cb_raw, dict):
+            _validate_convergent_branch(cb_raw, f"{path}.convergent_branch")
+        elif isinstance(cb_raw, list):
+            for idx, cb_item in enumerate(cb_raw):
+                _validate_convergent_branch(cb_item, f"{path}.convergent_branch[{idx}]")
+        else:
+            raise ValueError(f"Field '{path}.convergent_branch' must be a dict or list of dicts.")
+    if sc.get("convergent_branches") is not None:
+        cbs_raw = sc["convergent_branches"]
+        if not isinstance(cbs_raw, list):
+            raise ValueError(f"Field '{path}.convergent_branches' must be a list of dicts.")
+        for idx, cb_item in enumerate(cbs_raw):
+            _validate_convergent_branch(cb_item, f"{path}.convergent_branches[{idx}]")
     if "col_spans" in sc and sc["col_spans"] is not None:
         c_spans = sc["col_spans"]
         if not isinstance(c_spans, list) or not all(
